@@ -731,6 +731,130 @@ fn a_body_declared_huge_and_never_read_aborts_nothing() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The next answer on a connection that stays open: its head, then a body as long as the
+/// head says, and nothing past it.
+fn next_answer(reader: &mut impl BufRead) -> String {
+    let mut answer = String::new();
+    let mut length = 0;
+    loop {
+        let from = answer.len();
+        let read = reader.read_line(&mut answer).unwrap();
+        let line = answer[from..].trim_end();
+        if read == 0 || line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("Content-Length")
+        {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    answer + &String::from_utf8_lossy(&body)
+}
+
+/// A body sent in chunks that the server answers without reading (an upload, refused for
+/// saying no length) is read to its end and thrown away by tiny_http as it drops the
+/// request, as a body with a length is (`vendor/tiny_http`, VENDORED.md). 0.12.0 left it
+/// where it was. The connection then closed on what was unread, or under a client still
+/// sending, and the system resets a connection closed so: a client slower than the answer
+/// found its sending side gone ("Transport endpoint is not connected" in 4 of 800 runs of
+/// `an_upload_says_how_long_it_is` beside busy loops), and a reset can cost a client the
+/// answer itself (RFC 9112, section 9.6). On a connection kept open, the next request was
+/// read from the middle of the body instead. A client refused now sends its body to the end,
+/// however late and however long, hears the whole answer, and is answered again after it.
+#[test]
+fn a_body_in_chunks_and_never_read_resets_nothing() {
+    let dir = scratch("unread-chunks");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let put = format!(
+        "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Transfer-Encoding: chunked\r\n"
+    );
+    let info = "GET /api/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let connect = || {
+        let stream = TcpStream::connect(address).unwrap();
+        // A server that stopped reading, or answering, fails the test rather than hold it.
+        let wait = Some(Duration::from_secs(30));
+        stream.set_read_timeout(wait).unwrap();
+        stream.set_write_timeout(wait).unwrap();
+        stream
+    };
+    let refused = |answer: &str| {
+        assert!(answer.starts_with("HTTP/1.1 411"), "{answer}");
+        assert!(answer.contains("Content-Length"), "{answer}");
+    };
+
+    // The whole answer first, to the connection's end, and the body only then: the order a
+    // busy machine arrives at by itself, here every time. The body is more than a
+    // connection's buffers hold (16 MiB, in chunks of 64 KiB), so that sending all of it
+    // takes a server that reads it.
+    let stream = connect();
+    let (mut reader, mut writer) = (BufReader::new(&stream), &stream);
+    write!(writer, "{put}Connection: close\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    reader.read_to_string(&mut answer).unwrap();
+    refused(&answer);
+    let chunk = [&b"10000\r\n"[..], &[7; 1 << 16], b"\r\n"].concat();
+    for sent in 0..256 {
+        writer
+            .write_all(&chunk)
+            .unwrap_or_else(|e| panic!("after {sent} chunks of 64 KiB: {e}"));
+    }
+    writer.write_all(b"0\r\n\r\n").unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    // The connection has ended, as it had: a reset would be an error here.
+    let mut more = Vec::new();
+    reader.read_to_end(&mut more).unwrap();
+    assert!(more.is_empty(), "{}", String::from_utf8_lossy(&more));
+
+    // On a connection kept open the body is read to its end and no further, come when it
+    // may: the request after it is answered, where it was read from the middle of the body
+    // (a 400, and the connection closed). In chunks of a few bytes, of more than the server
+    // reads at a time, and of one byte.
+    let stream = connect();
+    let (mut reader, mut writer) = (BufReader::new(&stream), &stream);
+    write!(writer, "{put}\r\n").unwrap();
+    refused(&next_answer(&mut reader));
+    let body = [
+        &b"5\r\nwhole\r\n2710\r\n"[..],
+        &[7; 10_000],
+        b"\r\n1\r\n.\r\n0\r\n\r\n",
+    ]
+    .concat();
+    writer.write_all(&body).unwrap();
+    writer.write_all(info.as_bytes()).unwrap();
+    let mut answer = String::new();
+    reader.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+    // And with the body and the next request already there when the first is answered.
+    let mut stream = connect();
+    let requests = [put.as_bytes(), b"\r\n", &body, info.as_bytes()].concat();
+    stream.write_all(&requests).unwrap();
+    let mut answers = String::new();
+    stream.read_to_string(&mut answers).unwrap();
+    let codes: Vec<&str> = answers
+        .split("HTTP/1.1 ")
+        .skip(1)
+        .map(|r| &r[..3])
+        .collect();
+    assert_eq!(codes, ["411", "200"], "{answers}");
+
+    // Nothing of all that was taken for the file.
+    let (_, status) = api.call("GET", &format!("runs/{id}"));
+    let needs = status["needs"].as_array().unwrap();
+    assert!(needs.iter().any(|n| n == "model/vp.npy"), "{status}");
+    assert!(!data.join(&id).join("model/vp.npy").exists());
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What the server at `url` answers a request of `line` (`GET / HTTP/1.1`) with `headers`
 /// (each a whole field line) and `body`, on a connection of its own that it then closes: the
 /// status code and the body.
@@ -1710,6 +1834,199 @@ fn deleting_a_run_waits_for_no_upload() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A model file is the run's once an upload of it has ended well, and served from then: one
+/// broken off (the client gone mid-body) ended with no error, so the part that came was
+/// taken for the file, the run ready to start on it, and sent to whoever asked.
+#[test]
+fn a_file_is_the_runs_once_its_upload_has_ended_well() {
+    let dir = scratch("upload-broken");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let get = |name: &str| {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(get("model/vp.npy").0, 404);
+    // 4 KiB of 64: tiny_http hands the request on once it has 1 KiB.
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Content-Length: 65536\r\n\r\n"
+    )
+    .unwrap();
+    stream.write_all(&[7; 4096]).unwrap();
+    let file = data.join(&id).join("model/vp.npy");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::metadata(&file).map_or(0, |m| m.len()) < 4096 {
+        assert!(Instant::now() < deadline, "the upload didn't begin");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(get("model/vp.npy").0, 404, "served while on its way");
+    // Broken off: answered 400 to nobody, the run needing the file as before.
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
+    let needs = |file: &str| {
+        let (_, status) = api.call("GET", &format!("runs/{id}"));
+        let needs = status["needs"].as_array().unwrap();
+        needs.iter().any(|n| n == file)
+    };
+    for _ in 0..20 {
+        assert!(needs("model/vp.npy"), "a part taken for the file");
+        assert_eq!(get("model/vp.npy").0, 404, "served though broken off");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::metadata(&file).unwrap().len(), 4096);
+    let (code, s) = api.call("POST", &format!("runs/{id}/start"));
+    assert!(code == 409 && error(&s).contains("model/vp.npy"), "{s}");
+    // Sent whole, it is the run's and served.
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp.npy"), "whole");
+    assert_eq!(code, 200, "{s}");
+    assert!(!needs("model/vp.npy") && needs("model/vs.npy"));
+    assert_eq!(get("model/vp.npy"), (200, b"whole".to_vec()));
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// An upload says how long it is. A body sent in chunks ends, for all the server can tell,
+/// wherever its connection does, so a file cut off inside a chunk was taken for the whole;
+/// and a body with no length at all is empty, taken for an empty file. Both are refused
+/// before anything is written, the run needing the file as before.
+#[test]
+fn an_upload_says_how_long_it_is() {
+    let dir = scratch("upload-length");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let needs = |file: &str| {
+        let (_, status) = api.call("GET", &format!("runs/{id}"));
+        let needs = status["needs"].as_array().unwrap();
+        needs.iter().any(|n| n == file)
+    };
+    // What the server answers to a request written out by hand, the connection's sending
+    // side then closed: all of it, to the end.
+    let answer = |headers: &str, body: &[u8]| {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+             Connection: close\r\n{headers}\r\n"
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    let file = data.join(&id).join("model/vp.npy");
+    for (what, headers, body) in [
+        // 4 KiB of a chunk declared 64 KiB long, then nothing.
+        (
+            "cut off inside a chunk",
+            "Transfer-Encoding: chunked\r\n",
+            [&b"10000\r\n"[..], &[7; 4096]].concat(),
+        ),
+        // Whole, as far as its chunks say: refused alike, since the one above read the same.
+        (
+            "in chunks, whole",
+            "Transfer-Encoding: chunked\r\n",
+            b"5\r\nwhole\r\n0\r\n\r\n".to_vec(),
+        ),
+        ("with no length", "", Vec::new()),
+        (
+            "with a length that isn't one",
+            "Content-Length: some\r\n",
+            Vec::new(),
+        ),
+    ] {
+        let answer = answer(headers, &body);
+        assert!(answer.starts_with("HTTP/1.1 411"), "{what}: {answer}");
+        assert!(answer.contains("Content-Length"), "{what}: {answer}");
+        assert!(needs("model/vp.npy"), "{what}: taken for the file");
+        assert!(!file.exists(), "{what}: written");
+        let (code, s) = api.call("POST", &format!("runs/{id}/start"));
+        assert!(
+            code == 409 && error(&s).contains("model/vp.npy"),
+            "{what}: {s}"
+        );
+    }
+    // With its length it is the run's, as before.
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp.npy"), "whole");
+    assert_eq!(code, 200, "{s}");
+    assert!(!needs("model/vp.npy") && needs("model/vs.npy"));
+    assert_eq!(fs::read(&file).unwrap(), b"whole");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A plus sign in a file's name is a plus, sent as it is or escaped: it was read as the
+/// space a form writes as one, so the run "didn't need" the file and never got it.
+#[test]
+fn a_plus_sign_in_a_files_name_is_a_plus() {
+    let dir = scratch("plus");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let config = files_config().replace("model/vp.npy", "model/vp+1.npy");
+    let id = api.create("files.toml", &config);
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp+1.npy"), "vp");
+    assert_eq!(code, 200, "{s}");
+    let needs = s["needs"].as_array().unwrap();
+    assert!(!needs.iter().any(|n| n == "model/vp+1.npy"), "{s}");
+    for (name, found) in [
+        ("model/vp+1.npy", true),
+        ("model/vp%2B1.npy", true),
+        ("model/vp%201.npy", false),
+    ] {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        let answer = (r.status().as_u16(), r.body_mut().read_to_vec().unwrap());
+        if found {
+            assert_eq!(answer, (200, b"vp".to_vec()), "{name}");
+        } else {
+            assert_eq!(answer.0, 404, "{name}");
+        }
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A plane's index, a gather's rows and first sample and a volume's blocks are whole numbers
+/// from 0, and anything else is refused in words: `-1`, `1.5` and `nan` were read as 0, 1 and
+/// 0, and drew another plane than the one asked for.
+#[test]
+fn counts_and_indices_must_be_whole_numbers() {
+    let dir = scratch("whole");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let id = api.create("run.toml", CONFIG);
+    api.post(&id, "start?paused=true");
+    for (path, key) in [
+        ("section?field=vz&plane=xz", "index"),
+        ("underlay?plane=xz", "index"),
+        ("gather?component=vz", "rows"),
+        ("gather?component=vz&format=f32", "from"),
+        ("volume?", "blocks"),
+    ] {
+        for bad in ["-1", "1.5", "nan", "1e2", "", "+3"] {
+            let (code, answer) = api.call("GET", &format!("runs/{id}/{path}&{key}={bad}"));
+            assert_eq!(code, 400, "{path} with {key}={bad:?}: {answer}");
+            let wanted = format!("{key} must be a whole number");
+            assert!(error(&answer).contains(&wanted), "{answer}");
+        }
+        let url = format!("{}/api/runs/{id}/{path}&{key}=3", server.url);
+        let good = api.agent.get(&url).call().unwrap();
+        assert_eq!(good.status().as_u16(), 200, "{path} with {key}=3");
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Waits for `dir` to be removed: a run forgotten is taken off the list first.
 fn removed(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -2230,6 +2547,20 @@ fn values_come_as_the_runs_own_floats() {
     assert_eq!(tail, want);
     let (code, ..) = get("section?field=p&plane=xz&index=12&format=rgb");
     assert_eq!(code, 400);
+    // The traces as a file and the configuration the run was made from, as the page asks
+    // for them.
+    let file = |what: &str| {
+        let mut r = agent
+            .get(&format!("{u}/api/runs/{id}/{what}"))
+            .call()
+            .unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(file("traces/vz.npy"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vz"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vw.npy").0, 400);
+    assert_eq!(file("config"), (200, CONFIG.as_bytes().to_vec()));
+    assert_eq!(file("configuration").0, 404);
     // |v| in a volume, a byte a block, with its shape and scale.
     let mut r = agent
         .get(&format!("{u}/api/runs/{id}/volume?blocks=1000"))

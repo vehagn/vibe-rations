@@ -2365,20 +2365,30 @@ fn the_hessian_between_nodes_is_the_products() {
     );
 }
 
-/// The same in media that attenuate, the quality factors held
+/// The same in media that attenuate
 /// ([`the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate`]'s models
-/// and the nodes above): a column's Born run scatters what the forward steps' relaxations
-/// made of their strain rates, kept at the positions as the steps are replayed, and is
-/// correlated with what the adjoint run's had made of its strain; and what the gradient's
-/// sums gain as 1/Q of a modulus changes with the model comes from the sums for 1/Q and
-/// from the strain rates summed against the relaxations' second derivative there, where a
-/// product's changed adjoint run keeps it.
+/// and the nodes above), with five parameters a node, 1/Qp and 1/Qs after the speeds and
+/// density: a column's Born run scatters what the forward steps' relaxations made of their
+/// strain rates, kept at the positions as the steps are replayed, and is correlated with
+/// what the adjoint run's had made of its strain; and what the gradient's sums gain as 1/Q
+/// of a modulus changes with the model comes from the sums for 1/Q and from the strain
+/// rates summed against the relaxations' second derivative there, where a product's
+/// changed adjoint run keeps it. A column of 1/Q changes the node's own 1/Q by itself, or
+/// by 0.01 where the node loses nothing, the speeds held.
 ///
-/// Measured as above: order 8, the Hessian 1.0e-7 and the term 2.1e-8; walls and water
-/// 6.8e-8 and 4.4e-8, as without Q. The block's own asymmetry 2.5e-9 and 1.4e-9;
-/// Gauss–Newton is 0.77 and 2.4 of the Hessian apart. What each of the two new terms is
-/// worth, left out, is measured where every node weighs alike, in the library's
-/// `the_block_in_a_medium_that_attenuates_is_the_products`.
+/// Measured as above over the speeds' 12 × 12 part: order 8, the Hessian 1.0e-7 and the
+/// term 2.1e-8; walls and water 6.8e-8 and 4.4e-8, as without Q. Over the entries where
+/// 1/Qp or 1/Qs takes part, each per unit relative change of the speeds and density and
+/// per unit of 1/Q at its two ends (the inversion's unknowns): order 8 2.3e-7 and 2.1e-7,
+/// walls and water 4.4e-7 and 2.8e-7. The block's own asymmetry 1.7e-9 and 1.9e-9;
+/// Gauss–Newton is 0.77 and 2.4 of the speeds' part apart. Per unit of the Gauss–Newton
+/// diagonal's root, as the library's test weighs them, walls and water's entries came out
+/// 0.49 apart, every one of the largest at the node on the water's surface and its 1/Qp:
+/// on the free surface a fluid node's plane-stress modulus is zero, so its 1/Qp changes
+/// nothing, both sides' entries there are round-off, and the diagonal's tiny root made
+/// them the largest of all.
+/// What each new term is worth, left out, is measured where every node weighs alike, in
+/// the library's `the_block_in_a_medium_that_attenuates_is_the_products`.
 #[test]
 fn the_hessian_between_nodes_is_the_products_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -2434,14 +2444,13 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
         .map(|&[i, j, k]| g.interior_idx(i, j, k))
         .collect();
     let n = nodes.len();
-    let side = 3 * n;
     let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-    assert_eq!(
-        sim.solver.relaxation().is_some(),
-        label.starts_with("with Q"),
-        "{label}"
-    );
+    let lossy = label.starts_with("with Q");
+    assert_eq!(sim.solver.relaxation().is_some(), lossy, "{label}");
     let block = hessian_block(&mut sim, &nodes, |r| misfit(&r.traces), curvature, None, 2).unwrap();
+    // Where the model attenuates, five parameters a node: vp, vs, ρ, 1/Qp and 1/Qs.
+    let side = block.side();
+    assert_eq!(side, if lossy { 5 * n } else { 3 * n }, "{label}");
     let hessian = block.velocities(&model);
     let scattered = block.in_velocities(&model, &block.scattered);
     let norm = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -2455,39 +2464,104 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
     for column in 0..side {
         let (p, b) = (column / n, nodes[column % n]);
         let mut speeds = [(); 3].map(|_| vec![0.0; g.interior_len()]);
+        let mut losses = [(); 2].map(|_| vec![0.0; g.interior_len()]);
         // A change the size of the parameter, or of vp where vs is zero, for a Born
-        // wavefield of the forward one's size; the product is per unit of it.
-        let scale = [
-            model.vp[b],
-            model.vs[b].max(model.vp[b] / 2.0),
-            model.rho[b],
-        ][p] as f64;
-        speeds[p][b] = scale;
+        // wavefield of the forward one's size; the product is per unit of it. For 1/Q the
+        // node's own, or a Q of 100's where it loses nothing.
+        let scale = match p {
+            0..3 => [
+                model.vp[b],
+                model.vs[b].max(model.vp[b] / 2.0),
+                model.rho[b],
+            ][p] as f64,
+            _ => {
+                let lost = model.loss.as_ref().expect("a model that attenuates");
+                let own = [&lost.p, &lost.s][p - 3][b] as f64;
+                if own > 0.0 { own } else { 0.01 }
+            }
+        };
+        match p {
+            0..3 => speeds[p][b] = scale,
+            _ => losses[p - 3][b] = scale,
+        }
         let by_ref = speeds.each_ref().map(Vec::as_slice);
-        let change = Change::from_velocities(&model, by_ref);
+        let mut change = Change::from_velocities(&model, by_ref);
+        if lossy {
+            change = change.with_losses(losses);
+        }
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
         let product =
             hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None).unwrap();
-        // The conversion's own change is linear in the change of the model too.
+        // The conversion's own change is linear in the change of the model too; the rows for
+        // 1/Q, the speeds held, take none.
         let whole = product.velocities(&model, by_ref);
         let term = product.terms[0].velocities(&model);
+        let none = [Vec::new(), Vec::new()];
+        let (whole_q, term_q) = (
+            product.losses().unwrap_or(&none),
+            product.terms[0].loss.as_ref().unwrap_or(&none),
+        );
         for row in 0..side {
             let (q, a) = (row / n, nodes[row % n]);
-            products[row * side + column] = whole[q][a] / scale;
-            terms[row * side + column] = term[q][a] / scale;
+            let (of_whole, of_term) = match q {
+                0..3 => (whole[q][a], term[q][a]),
+                _ => (whole_q[q - 3][a], term_q[q - 3][a]),
+            };
+            products[row * side + column] = of_whole / scale;
+            terms[row * side + column] = of_term / scale;
         }
     }
+    // The speeds' part, as it was measured before the quality factors were parameters.
+    let speeds = 3 * n;
+    let of_speeds = |m: &[f64]| -> Vec<f64> {
+        (0..speeds * speeds)
+            .map(|i| m[(i / speeds) * side + i % speeds])
+            .collect()
+    };
     let apart = |ours: &[f64], theirs: &[f64]| {
         let diff: Vec<f64> = ours.iter().zip(theirs).map(|(a, b)| a - b).collect();
         norm(&diff) / norm(theirs)
     };
-    let (whole, term) = (apart(&hessian, &products), apart(&scattered, &terms));
+    let (whole, term) = (
+        apart(&of_speeds(&hessian), &of_speeds(&products)),
+        apart(&of_speeds(&scattered), &of_speeds(&terms)),
+    );
     let gauss_newton = block.in_velocities(&model, &block.gauss_newton);
+    // Where 1/Qp or 1/Qs takes part, each entry per unit relative change of the speeds and
+    // density at its ends and per unit of 1/Q, the inversion's own unknowns, which the data
+    // feel about alike. (Per unit of the Gauss–Newton diagonal's root, as the library's
+    // test takes them, a node on the surface of water would weigh most: the free surface
+    // leaves its 1/Qp nothing to change but round-off.)
+    let unit: Vec<f64> = (0..side)
+        .map(|i| {
+            let b = nodes[i % n];
+            [model.vp[b], model.vs[b], model.rho[b], 1.0, 1.0][i / n] as f64
+        })
+        .collect();
+    let of_losses = |m: &[f64]| -> Vec<f64> {
+        (0..side * side)
+            .map(|i| {
+                let (a, b) = (i / side, i % side);
+                match a < speeds && b < speeds {
+                    true => 0.0,
+                    false => m[i] * unit[a] * unit[b],
+                }
+            })
+            .collect()
+    };
+    let (for_q, term_for_q) = match lossy {
+        true => (
+            apart(&of_losses(&hessian), &of_losses(&products)),
+            apart(&of_losses(&scattered), &of_losses(&terms)),
+        ),
+        false => (0.0, 0.0),
+    };
     println!(
         "Hessian between {n} nodes, {label}: the block and the products {whole:.1e} apart, \
-         their Born-against-adjoint terms {term:.1e}; the block's asymmetry {asymmetry:.1e}; \
-         Gauss–Newton {:.1e} of the Hessian apart",
-        apart(&gauss_newton, &hessian)
+         their Born-against-adjoint terms {term:.1e}; where 1/Q takes part {for_q:.1e} and \
+         {term_for_q:.1e}; the block's asymmetry {asymmetry:.1e}; Gauss–Newton {:.1e} of the \
+         Hessian apart",
+        apart(&of_speeds(&gauss_newton), &of_speeds(&hessian))
     );
     // The report's table is of the elastic cases.
     if !label.starts_with("with Q") {
@@ -2507,9 +2581,12 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
         record().worst("hessian_block", whole.max(term));
     } else {
         record().worst("hessian_block_with_q", whole.max(term));
+        record().worst("hessian_block_for_q", for_q.max(term_for_q));
     }
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
+    assert!(for_q < 2e-6, "{label}: {for_q}");
+    assert!(term_for_q < 2e-6, "{label}: {term_for_q}");
     assert!(asymmetry < 2e-6, "{label}: {asymmetry}");
     assert_eq!(block.jacobian.len(), side);
 }

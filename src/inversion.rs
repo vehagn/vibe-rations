@@ -25,9 +25,12 @@
 //! the scale from, and by more than `max_step` ever; trial models projected onto the bounds;
 //! Armijo backtracking with misfit-only forward runs, shortening the step by quadratic
 //! interpolation; then the gradient at the accepted model, whose change is remembered if it
-//! has positive curvature (sᵀy > 0).
+//! has positive curvature (sᵀy > 0). A step scaled by such changes is mostly taken whole, so
+//! its first trial is a gradient run at once, which is the iteration's gradient if the step
+//! is taken ([`Inversion::iterate`]).
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,7 +42,7 @@ use serde::Serialize;
 use crate::attenuation::{BULK_LOSS_SLACK, MIN_Q};
 use crate::born::{Change, born};
 use crate::config::{Coefficients, Config, InversionConfig, Parameter, StageConfig, shot_dir};
-use crate::gradient::{Strategy, gradient_with, illuminate};
+use crate::gradient::{Strategy, illuminate};
 use crate::grid::Grid;
 use crate::hessian::hessian_product;
 use crate::maths;
@@ -47,8 +50,8 @@ use crate::memory::extremes;
 use crate::misfit::{Measure, Misfit};
 use crate::model::{Files, Model};
 use crate::npy;
-use crate::shots::{Pace, ShotGradient, Worker, spread};
-use crate::simd::Kernels;
+use crate::shots::{Pace, ShotGradient, Worker, gradient_here, spread};
+use crate::simd::{Kernels, Subnormals};
 use crate::simulation::{Simulation, stable_dt, timing};
 use crate::solver::Solver;
 use crate::speed::{self, Speed};
@@ -159,16 +162,54 @@ fn unknown_of(p: Parameter, m0: f64, v: f64) -> f64 {
     }
 }
 
-/// Adds a run's derivative for 1/Qp and 1/Qs to their sums over the shots, where a quality
-/// factor is an unknown.
-fn add_losses(sums: &mut Option<[Vec<f64>; 2]>, of: Option<&[Vec<f64>; 2]>) -> Result<()> {
-    if let Some(sums) = sums {
-        let of = of.context("a run gave nothing for the quality factors")?;
-        for (s, g) in sums.iter_mut().zip(of) {
-            s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
+/// Values at the nodes for what the unknowns are of: a change of the model, or a derivative
+/// summed over the shots.
+struct AtNodes {
+    /// For vp, vs and ρ, in the order of `Parameter::ALL`.
+    speeds: [Vec<f64>; 3],
+    /// For 1/Qp and 1/Qs, in the order of `Parameter::LOSSES`, where a quality factor is an
+    /// unknown.
+    losses: Option<[Vec<f64>; 2]>,
+}
+
+impl AtNodes {
+    /// Zeros at `n` nodes, for the quality factors too if `losses`.
+    fn zeros(n: usize, losses: bool) -> Self {
+        Self {
+            speeds: [vec![0.0; n], vec![0.0; n], vec![0.0; n]],
+            losses: losses.then(|| [vec![0.0; n], vec![0.0; n]]),
         }
     }
-    Ok(())
+
+    /// Adds a run's derivative, which must have the quality factors' where they are summed.
+    fn add(&mut self, speeds: &[Vec<f64>; 3], losses: Option<&[Vec<f64>; 2]>) -> Result<()> {
+        for (s, g) in self.speeds.iter_mut().zip(speeds) {
+            s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
+        }
+        if let Some(sums) = &mut self.losses {
+            let losses = losses.context("a run gave nothing for the quality factors")?;
+            for (s, g) in sums.iter_mut().zip(losses) {
+                s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
+            }
+        }
+        Ok(())
+    }
+
+    /// The values `p`'s unknowns are of.
+    fn of(&self, p: Parameter) -> &[f64] {
+        match (p.loss(), &self.losses) {
+            (Some(which), Some(losses)) => &losses[which],
+            _ => &self.speeds[p as usize],
+        }
+    }
+
+    /// [`AtNodes::of`], to write them.
+    fn of_mut(&mut self, p: Parameter) -> &mut [f64] {
+        match (p.loss(), &mut self.losses) {
+            (Some(which), Some(losses)) => &mut losses[which],
+            _ => &mut self.speeds[p as usize],
+        }
+    }
 }
 
 /// A parameter's change per unit of its unknown, ∂m/∂x, where it starts at `m0`.
@@ -225,29 +266,35 @@ pub fn line_search(
     let Some(pinned) = pinned_unknowns(x, g, &project) else {
         return Ok(None);
     };
-    let reduced: Vec<f64> = g
-        .iter()
-        .zip(&pinned)
-        .map(|(&g, &p)| if p { 0.0 } else { g })
-        .collect();
 
     let mut restarted = false;
     let mut last_error = None;
     let mut errors = 0;
     let mut trials = 0;
     loop {
-        let mut d = lbfgs.direction(&reduced, preconditioner);
-        if dot(&reduced, &d) >= 0.0 && !lbfgs.is_empty() {
-            lbfgs.clear();
-            restarted = true;
-            d = lbfgs.direction(&reduced, preconditioner);
-        }
-        d.iter_mut()
-            .zip(&pinned)
-            .filter(|(_, p)| **p)
-            .for_each(|(d, _)| *d = 0.0);
+        // The gradient without the pinned unknowns is held no longer than the direction
+        // takes: the trials' runs are what an inversion's memory peaks in ([`search_bytes`]).
+        let (mut d, uphill) = {
+            let reduced: Vec<f64> = g
+                .iter()
+                .zip(&pinned)
+                .map(|(&g, &p)| if p { 0.0 } else { g })
+                .collect();
+            let mut d = lbfgs.direction(&reduced, preconditioner);
+            if dot(&reduced, &d) >= 0.0 && !lbfgs.is_empty() {
+                lbfgs.clear();
+                restarted = true;
+                d = lbfgs.direction(&reduced, preconditioner);
+            }
+            d.iter_mut()
+                .zip(&pinned)
+                .filter(|(_, p)| **p)
+                .for_each(|(d, _)| *d = 0.0);
+            let uphill = dot(&reduced, &d) >= 0.0;
+            (d, uphill)
+        };
         let largest = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        if largest == 0.0 || dot(&reduced, &d) >= 0.0 {
+        if largest == 0.0 || uphill {
             return Ok(None);
         }
         let cap = if lbfgs.is_empty() {
@@ -285,6 +332,12 @@ pub fn line_search(
         Some(e) if errors == trials => Err(e),
         _ => Ok(None),
     }
+}
+
+/// Bytes a search over `n` unknowns holds while it asks for a trial's value: its direction,
+/// the trial, and which unknowns a bound holds.
+fn search_bytes(n: usize) -> usize {
+    (8 + 8 + 1) * n
 }
 
 /// What a search along one direction tried.
@@ -337,9 +390,11 @@ fn armijo(
         tries.trials += 1;
         let mut t: Vec<f64> = x.iter().zip(d).map(|(a, b)| a + alpha * b).collect();
         project(&mut t);
-        let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
         // What the gradient predicts for the step actually taken, after projection.
-        let predicted = dot(g, &s);
+        let predicted = {
+            let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
+            dot(g, &s)
+        };
         let ft = match value(&t) {
             Ok(v) if v.is_finite() => v,
             Ok(_) => {
@@ -582,7 +637,7 @@ pub struct Iteration {
     pub misfit: f64,
     /// The fraction of the scaled L-BFGS direction taken.
     pub step: f64,
-    /// Forward runs spent finding the step.
+    /// Points tried to find the step, each a run per shot.
     pub trials: usize,
     /// The largest relative change of any value (of a quality factor, the largest change of
     /// 1/Q itself).
@@ -592,22 +647,23 @@ pub struct Iteration {
     pub restarted: bool,
 }
 
-/// An inversion in progress.
 /// Where an inversion's forward and gradient runs step.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Compute {
     /// This machine's CPU.
     #[default]
     Cpu,
-    /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs
-    /// replay checkpoints unless `reconstruct = true` is written, and every run is the CPU's
-    /// bit for bit unless the device fuses products into sums. That includes the Hessian's
-    /// probes and its products, Gauss–Newton's and the full one's, which replay checkpoints
-    /// whatever `reconstruct` says; the receivers' runs still step on the CPU.
+    /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs,
+    /// the Hessian's probes among them, replay checkpoints unless `reconstruct = true` is
+    /// written, and every run is the CPU's bit for bit unless the device fuses products into
+    /// sums. That includes the Hessian's products, Gauss–Newton's and the full one's, which
+    /// replay checkpoints whatever `reconstruct` says; the receivers' runs still step on the
+    /// CPU.
     #[cfg(unix)]
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
 
+/// An inversion in progress.
 pub struct Inversion {
     shots: Vec<Shot>,
     /// The model as it now stands.
@@ -638,6 +694,10 @@ pub struct Inversion {
     hessian_diagonal: Option<Vec<f64>>,
     preconditioner: Option<Vec<f64>>,
     lbfgs: Lbfgs,
+    /// Whether the last step L-BFGS scaled by its pairs was taken whole, at its first trial,
+    /// as before any in a stage: the next such step's first trial is then a gradient run
+    /// ([`Inversion::iterate`]).
+    full_steps: bool,
     x: Vec<f64>,
     misfit: f64,
     g: Vec<f64>,
@@ -665,6 +725,7 @@ pub struct Inversion {
     order: usize,
     points: [usize; 3],
     kernels: Kernels,
+    subnormals: Subnormals,
 }
 
 /// An inversion's runs so far, and the seconds they took, each run's set-up included (none
@@ -868,6 +929,7 @@ impl Inversion {
         }
         let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
         let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
+        let subnormals = first.info.subnormals;
         // Its memory would only add to the first gradient run's.
         drop(first);
         let bounds = bounds(settings, &start, &free, vp_limit)?;
@@ -899,6 +961,7 @@ impl Inversion {
             hessian_diagonal: None,
             preconditioner: None,
             lbfgs: Lbfgs::new(settings.memory),
+            full_steps: true,
             x: vec![0.0; n],
             misfit: 0.0,
             g: vec![0.0; n],
@@ -916,6 +979,7 @@ impl Inversion {
             order,
             points,
             kernels,
+            subnormals,
         };
         inversion.setup_seconds = speed::since(clock);
         inversion.start_stage()?;
@@ -1001,6 +1065,8 @@ impl Inversion {
         self.g = e.gradient;
         self.preconditioner = self.preconditioner_for(&e.illumination);
         self.stage_misfits.push(e.misfit);
+        // None of this stage's steps has been shortened yet.
+        self.full_steps = true;
         Ok(())
     }
 
@@ -1013,18 +1079,12 @@ impl Inversion {
     /// interior node (for a quality factor with respect to 1/Q itself): zero where `p` may
     /// not change, None if it isn't inverted.
     pub fn gradient_of(&self, p: Parameter) -> Option<Vec<f32>> {
-        let mut offset = 0;
-        for (q, nodes) in &self.free {
-            if *q == p {
-                let mut g = vec![0.0; self.model.grid.interior_len()];
-                for (i, &n) in nodes.iter().enumerate() {
-                    g[n] = self.g[offset + i] as f32;
-                }
-                return Some(g);
-            }
-            offset += nodes.len();
+        let (_, nodes, range) = self.parts().find(|(q, ..)| *q == p)?;
+        let mut g = vec![0.0; self.model.grid.interior_len()];
+        for (&n, of) in nodes.iter().zip(&self.g[range]) {
+            g[n] = *of as f32;
         }
-        None
+        Some(g)
     }
 
     /// Unknowns: the inverted parameters at their free nodes.
@@ -1038,16 +1098,24 @@ impl Inversion {
         &self.free
     }
 
+    /// Each inverted parameter with its free nodes and where its unknowns lie among them all.
+    fn parts(&self) -> impl Iterator<Item = (Parameter, &[usize], Range<usize>)> {
+        let mut end = 0;
+        self.free.iter().map(move |(p, nodes)| {
+            let range = end..end + nodes.len();
+            end = range.end;
+            (*p, nodes.as_slice(), range)
+        })
+    }
+
     /// The model the unknowns `x` describe, within the bounds.
     pub fn model_at(&self, x: &[f64]) -> Model {
         let mut m = self.model.clone();
-        let mut offset = 0;
-        for (p, nodes) in &self.free {
-            let (now, start) = (m.values_mut(*p), self.start.values(*p));
-            for (i, &n) in nodes.iter().enumerate() {
-                now[n] = value_at(*p, start[n] as f64, x[offset + i]) as f32;
+        for (p, nodes, range) in self.parts() {
+            let (now, start) = (m.values_mut(p), self.start.values(p));
+            for (&n, &x) in nodes.iter().zip(&x[range]) {
+                now[n] = value_at(p, start[n] as f64, x) as f32;
             }
-            offset += nodes.len();
         }
         m
     }
@@ -1057,12 +1125,7 @@ impl Inversion {
     /// where vs isn't inverted, vp is kept at or above √2 vs instead. The quality factors go
     /// last ([`Inversion::project_losses`]).
     fn project(&self, x: &mut [f64]) {
-        let mut offsets = Vec::with_capacity(self.free.len());
-        let mut offset = 0;
-        for (_, nodes) in &self.free {
-            offsets.push(offset);
-            offset += nodes.len();
-        }
+        let offsets: Vec<usize> = self.parts().map(|(.., range)| range.start).collect();
         let find = |p: Parameter| self.free.iter().position(|(q, _)| *q == p);
         let (vp, vs) = (find(Parameter::Vp), find(Parameter::Vs));
         let order = [Parameter::Vp, Parameter::Rho, Parameter::Vs]
@@ -1245,11 +1308,9 @@ impl Inversion {
         let clock = speed::clock();
         let n = model.grid.interior_len();
         let mut total = 0.0;
-        let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-        // And of 1/Qp and 1/Qs, where a quality factor is an unknown.
-        let mut loss_sum = self.inverts_losses().then(|| [vec![0.0; n], vec![0.0; n]]);
+        let mut sums = self.zeros(n);
         let mut illumination = vec![0.0; n];
-        let held = self.memory_held() + extra + 8 * (4 + 2 * loss_sum.iter().len()) * n;
+        let held = self.memory_held() + extra + 8 * (self.summed() + 1) * n;
         let here = Worker::Here(self.compute);
         let workers = self.workers(&here);
         // The most each worker here held in a run; they may all hold it at once.
@@ -1273,40 +1334,13 @@ impl Inversion {
                     .iter_mut()
                     .zip(&run.illumination)
                     .for_each(|(a, b)| *a += b);
-                for (s, g) in sum.iter_mut().zip(&run.velocities) {
-                    s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-                }
-                if let Some(sum) = &mut loss_sum {
-                    let loss = run
-                        .loss
-                        .as_ref()
-                        .context("a gradient run gave nothing for the quality factors")?;
-                    for (s, g) in sum.iter_mut().zip(loss) {
-                        s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-                    }
-                }
-                Ok(())
+                sums.add(&run.velocities, run.loss.as_ref())
             },
         )?;
         self.worked(clock, 0, self.shots.len());
-        let mut g = Vec::with_capacity(self.x.len());
-        for (p, nodes) in &self.free {
-            // The sums are of vp, vs and ρ, in the order of `Parameter::ALL`, and of 1/Qp
-            // and 1/Qs in that of `Parameter::LOSSES`.
-            let grad = match (p.loss(), &loss_sum) {
-                (Some(which), Some(sum)) => &sum[which],
-                _ => &sum[*p as usize],
-            };
-            let start = self.start.values(*p);
-            g.extend(
-                nodes
-                    .iter()
-                    .map(|&n| grad[n] * per_unknown(*p, start[n] as f64)),
-            );
-        }
         Ok(Evaluation {
             misfit: total,
-            gradient: g,
+            gradient: self.unknowns_of(&sums),
             illumination,
             memory_bytes: held + largest.iter().sum::<usize>(),
         })
@@ -1316,16 +1350,13 @@ impl Inversion {
     /// quality factor, the largest change of 1/Q itself.
     fn largest_change(&self, x: &[f64]) -> f64 {
         let mut largest = 0.0f64;
-        let mut offset = 0;
-        for (p, nodes) in &self.free {
-            let range = offset..offset + nodes.len();
+        for (p, _, range) in self.parts() {
             for (a, b) in x[range.clone()].iter().zip(&self.x[range]) {
                 largest = largest.max(match p.loss() {
                     Some(_) => (a - b).abs(),
                     None => ((1.0 + a) / (1.0 + b) - 1.0).abs(),
                 });
             }
-            offset += nodes.len();
         }
         largest
     }
@@ -1333,6 +1364,17 @@ impl Inversion {
     /// Whether a quality factor is among the unknowns.
     fn inverts_losses(&self) -> bool {
         self.free.iter().any(|(p, _)| p.loss().is_some())
+    }
+
+    /// Arrays on the nodes that hold what the unknowns are of ([`AtNodes`]): for vp, vs and ρ,
+    /// and for 1/Qp and 1/Qs where a quality factor is an unknown.
+    fn summed(&self) -> usize {
+        if self.inverts_losses() { 5 } else { 3 }
+    }
+
+    /// Zeros at `n` nodes for what the unknowns are of.
+    fn zeros(&self, n: usize) -> AtNodes {
+        AtNodes::zeros(n, self.inverts_losses())
     }
 
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
@@ -1407,14 +1449,11 @@ impl Inversion {
         // What each unknown's energy is taken relative to: the largest of all, or with
         // `hessian_balance` its parameter's largest.
         let mut maxima = Vec::with_capacity(energy.len());
-        let mut offset = 0;
-        for (_, nodes) in &self.free {
-            let part = &energy[offset..offset + nodes.len()];
-            let own = part.iter().copied().fold(0.0, f64::max);
-            let balance = self.hessian_diagonal.is_some() && self.settings.hessian_balance;
+        let balance = self.hessian_diagonal.is_some() && self.settings.hessian_balance;
+        for (_, nodes, range) in self.parts() {
+            let own = energy[range].iter().copied().fold(0.0, f64::max);
             let m = if balance && own > 0.0 { own } else { max };
             maxima.extend(std::iter::repeat_n(m, nodes.len()));
-            offset += nodes.len();
         }
         match self.water_level {
             Some(level) if max > 0.0 => Some(
@@ -1437,12 +1476,10 @@ impl Inversion {
     /// does: rebuilt backwards, its drift made the products 1.4·10⁻⁵ asymmetric, against
     /// 1.5·10⁻⁶ replayed.
     pub fn gauss_newton_product(&self, model: &Model, v: &[f64]) -> Result<Vec<f64>> {
-        let (speeds, losses) = self.change_of(model, v)?;
+        let AtNodes { speeds, losses } = self.change_of(model, v)?;
         let mut change = Change::from_velocities(model, speeds.each_ref().map(Vec::as_slice));
         change.loss = losses;
-        let n = model.grid.interior_len();
-        let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-        let mut loss_sum = self.loss_sums(n);
+        let mut sums = self.zeros(model.grid.interior_len());
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
             let scattered = match self.compute {
@@ -1451,21 +1488,12 @@ impl Inversion {
                 Compute::Device(open) => crate::cuda::born(&mut sim, &change, open()?)?,
             };
             let source = shot.misfit.gauss_newton_source(&scattered.traces)?;
-            let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let adjoint_source = |_: &crate::receiver::Receivers| Ok((0.0, source));
-            let run = match self.compute {
-                Compute::Cpu => gradient_with(&mut sim, adjoint_source, Strategy::default())?,
-                #[cfg(unix)]
-                Compute::Device(open) => {
-                    crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
-                }
-            };
-            for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
-                s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-            }
-            add_losses(&mut loss_sum, run.gradient.loss.as_ref())?;
+            let adjoint_source = |_: &[Vec<f32>]| Ok((0.0, source));
+            let replayed = Strategy::default();
+            let run = gradient_here(self.compute, &shot.config, model, adjoint_source, replayed)?;
+            sums.add(&run.velocities, run.loss.as_ref())?;
         }
-        Ok(self.unknowns_of(&sum, loss_sum.as_ref()))
+        Ok(self.unknowns_of(&sums))
     }
 
     /// The Hessian of the misfit with respect to the unknowns at `model`, applied to `v`, the
@@ -1474,13 +1502,11 @@ impl Inversion {
     /// forward wavefields replayed from checkpoints whatever `reconstruct` says. At zero
     /// residual it is [`Inversion::gauss_newton_product`].
     pub fn hessian_product(&self, model: &Model, v: &[f64]) -> Result<Vec<f64>> {
-        let (speeds, losses) = self.change_of(model, v)?;
+        let AtNodes { speeds, losses } = self.change_of(model, v)?;
         let speeds = speeds.each_ref().map(Vec::as_slice);
         let mut change = Change::from_velocities(model, speeds);
         change.loss = losses;
-        let n = model.grid.interior_len();
-        let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-        let mut loss_sum = self.loss_sums(n);
+        let mut sums = self.zeros(model.grid.interior_len());
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
             let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
@@ -1499,64 +1525,40 @@ impl Inversion {
                     open()?,
                 )?,
             };
-            for (s, g) in sum.iter_mut().zip(product.velocities(model, speeds)) {
-                s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-            }
-            add_losses(&mut loss_sum, product.losses())?;
+            sums.add(&product.velocities(model, speeds), product.losses())?;
         }
-        Ok(self.unknowns_of(&sum, loss_sum.as_ref()))
-    }
-
-    /// Sums over the shots for 1/Qp and 1/Qs at `n` nodes, if a quality factor is an unknown.
-    fn loss_sums(&self, n: usize) -> Option<[Vec<f64>; 2]> {
-        self.inverts_losses().then(|| [vec![0.0; n], vec![0.0; n]])
+        Ok(self.unknowns_of(&sums))
     }
 
     /// δvp, δvs and δρ at the nodes for a change `v` of the unknowns, x = m/m₀ - 1, so
     /// δm = m₀ v; and, where a quality factor is an unknown, δ(1/Qp) and δ(1/Qs), whose
     /// unknown is the change itself ([`per_unknown`]).
-    #[allow(clippy::type_complexity)]
-    fn change_of(
-        &self,
-        model: &Model,
-        v: &[f64],
-    ) -> Result<([Vec<f64>; 3], Option<[Vec<f64>; 2]>)> {
+    fn change_of(&self, model: &Model, v: &[f64]) -> Result<AtNodes> {
         ensure!(
             v.len() == self.x.len(),
             "{} values for {} unknowns",
             v.len(),
             self.x.len()
         );
-        let n = model.grid.interior_len();
-        let mut speeds = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-        let mut losses = self.loss_sums(n);
-        let mut offset = 0;
-        for (p, nodes) in &self.free {
-            let start = self.start.values(*p);
-            for (i, &node) in nodes.iter().enumerate() {
-                let d = v[offset + i] * per_unknown(*p, start[node] as f64);
-                match (p.loss(), &mut losses) {
-                    (Some(which), Some(losses)) => losses[which][node] = d,
-                    _ => speeds[*p as usize][node] = d,
-                }
+        let mut change = self.zeros(model.grid.interior_len());
+        for (p, nodes, range) in self.parts() {
+            let (values, start) = (change.of_mut(p), self.start.values(p));
+            for (&node, v) in nodes.iter().zip(&v[range]) {
+                values[node] = v * per_unknown(p, start[node] as f64);
             }
-            offset += nodes.len();
         }
-        Ok((speeds, losses))
+        Ok(change)
     }
 
     /// The unknowns' share of a derivative in vp, vs and ρ at the nodes, and in 1/Qp and
     /// 1/Qs where a quality factor is an unknown: the transpose of [`Inversion::change_of`].
-    fn unknowns_of(&self, nodes: &[Vec<f64>; 3], losses: Option<&[Vec<f64>; 2]>) -> Vec<f64> {
+    fn unknowns_of(&self, derivative: &AtNodes) -> Vec<f64> {
         let mut out = Vec::with_capacity(self.x.len());
-        for (p, free) in &self.free {
-            let values = match (p.loss(), losses) {
-                (Some(which), Some(losses)) => &losses[which],
-                _ => &nodes[*p as usize],
-            };
-            let start = self.start.values(*p);
+        for (p, nodes) in &self.free {
+            let (values, start) = (derivative.of(*p), self.start.values(*p));
             out.extend(
-                free.iter()
+                nodes
+                    .iter()
                     .map(|&node| values[node] * per_unknown(*p, start[node] as f64)),
             );
         }
@@ -1616,30 +1618,24 @@ impl Inversion {
         let n = model.grid.interior_len();
         let mut diagonal = vec![0.0; self.x.len()];
         // Besides the inversion: the diagonal and one probe's sums over the shots.
-        let sums = if self.inverts_losses() { 5 } else { 3 };
-        let held = self.memory_held() + 8 * diagonal.len() + 8 * sums * n;
+        let held = self.memory_held() + 8 * diagonal.len() + 8 * self.summed() * n;
         let mut peak = held;
         for _ in 0..probes {
-            let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-            let mut loss_sum = self.loss_sums(n);
+            let mut sums = self.zeros(n);
             for shot in &self.shots {
-                let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-                let adjoint_source =
-                    |_: &crate::receiver::Receivers| Ok((0.0, shot.misfit.probe(draw)));
-                let run = match self.compute {
-                    Compute::Cpu => gradient_with(&mut sim, adjoint_source, self.strategy())?,
-                    #[cfg(unix)]
-                    Compute::Device(open) => {
-                        crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
-                    }
-                };
+                // A gradient run as a shot's own, on the same device and with the forward
+                // wavefield got back the same way, driven by the probe instead of a residual.
+                let run = gradient_here(
+                    self.compute,
+                    &shot.config,
+                    model,
+                    |_| Ok((0.0, shot.misfit.probe(draw))),
+                    self.strategy(),
+                )?;
                 peak = peak.max(held + run.memory_bytes);
-                for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
-                    s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-                }
-                add_losses(&mut loss_sum, run.gradient.loss.as_ref())?;
+                sums.add(&run.velocities, run.loss.as_ref())?;
             }
-            let probe = self.unknowns_of(&sum, loss_sum.as_ref());
+            let probe = self.unknowns_of(&sums);
             for (d, g) in diagonal.iter_mut().zip(probe) {
                 *d += g * g / probes as f64;
             }
@@ -1649,11 +1645,8 @@ impl Inversion {
         if sigma > 0.0 {
             // The values, the region's indicator and a row's worth of scratch, on the grid.
             peak = peak.max(self.memory_held() + 8 * diagonal.len() + 8 * 2 * n);
-            let mut offset = 0;
-            for (_, nodes) in &self.free {
-                let part = &mut diagonal[offset..offset + nodes.len()];
-                smooth_within(&model.grid, nodes, part, sigma);
-                offset += nodes.len();
+            for (_, nodes, range) in self.parts() {
+                smooth_within(&model.grid, nodes, &mut diagonal[range], sigma);
             }
         }
         Ok((diagonal, peak))
@@ -1766,8 +1759,29 @@ impl Inversion {
 
     /// One iteration, or None if no step along the L-BFGS direction (or, after a restart,
     /// down the gradient) lowers the misfit.
+    ///
+    /// A trial of the search is a forward run per shot, and the gradient at the step taken a
+    /// gradient run per shot, whose forward part is the trial's run again. A step L-BFGS
+    /// scales by its pairs is mostly taken whole, so its first trial is a gradient run at
+    /// once: taken, it is the iteration's gradient, and the trial's runs are saved, a forward
+    /// run in the five or six a gradient run costs ([`speed::gradient_runs`]); shortened, the
+    /// gradient run's way back was for nothing, so the searches after it start with a forward
+    /// run again until such a step is taken whole. A stage's first step, the gradient scaled
+    /// to `initial_step`, is a guess, tried with a forward run. The misfits, steps and models
+    /// are the same bits either way, a gradient run's misfit being its forward run's.
     pub fn iterate(&mut self) -> Result<Option<Iteration>> {
         let mut lbfgs = std::mem::take(&mut self.lbfgs);
+        // Whether L-BFGS scales this step by its pairs, and whether its first trial is then
+        // a gradient run.
+        let scaled = !lbfgs.is_empty();
+        let eager = scaled && self.full_steps;
+        // What an eager first trial holds besides the inversion, whose L-BFGS pairs are out
+        // of it for the search; the trial's model and gradient while its step may be taken;
+        // and the most memory that run held.
+        let searching = lbfgs.memory_bytes() + search_bytes(self.x.len());
+        let mut first: Option<(Model, Evaluation)> = None;
+        let mut peak = 0;
+        let mut tried = 0;
         let step = {
             let this = &*self;
             line_search(
@@ -1778,36 +1792,81 @@ impl Inversion {
                 this.preconditioner.as_deref(),
                 this.limits,
                 |t| this.project(t),
-                |t| this.misfit_of(&this.model_at(t)),
+                |t| {
+                    tried += 1;
+                    // A trial that wasn't taken: nothing of it is held through another's run.
+                    first = None;
+                    let model = this.model_at(t);
+                    if tried == 1 && eager {
+                        let extra = searching + model.memory_bytes();
+                        // A gradient run that fails is left to the forward run to speak
+                        // for, as a search without it would have.
+                        if let Ok(e) = this.evaluate_holding(&model, extra) {
+                            let misfit = e.misfit;
+                            peak = e.memory_bytes;
+                            first = Some((model, e));
+                            return Ok(misfit);
+                        }
+                    }
+                    this.misfit_of(&model)
+                },
             )
         };
         self.lbfgs = lbfgs;
+        self.memory_bytes = self.memory_bytes.max(peak);
         let Some(step) = step? else {
             return Ok(None);
         };
-        let model = self.model_at(&step.x);
-        // Besides the inversion: the step and the model it leads to.
-        let extra = 8 * step.x.len() + model.memory_bytes();
+        let (model, evaluation) = match first {
+            // The step is the first trial, whose gradient is made.
+            Some(taken) if step.trials == 1 => taken,
+            _ => {
+                let model = self.model_at(&step.x);
+                // Besides the inversion: the step and the model it leads to.
+                let extra = 8 * step.x.len() + model.memory_bytes();
+                let evaluation = self.evaluate_holding(&model, extra)?;
+                (model, evaluation)
+            }
+        };
+        // A search that dropped the pairs took a guess's step, which says nothing of theirs.
+        let whole = (scaled && !step.restarted).then_some(step.trials == 1);
+        let it = self.take(step, model, evaluation, true)?;
+        if let Some(whole) = whole {
+            self.full_steps = whole;
+        }
+        Ok(Some(it))
+    }
+
+    /// Moves to `step`, `model` its model and `evaluation` its misfit and gradient there, and
+    /// records the iteration. `remember`: whether L-BFGS learns from the change.
+    fn take(
+        &mut self,
+        step: Step,
+        model: Model,
+        evaluation: Evaluation,
+        remember: bool,
+    ) -> Result<Iteration> {
         let Evaluation {
             misfit,
-            gradient: g_new,
+            gradient,
             illumination,
             memory_bytes,
-        } = self.evaluate_holding(&model, extra)?;
+        } = evaluation;
         self.memory_bytes = self.memory_bytes.max(memory_bytes);
-        if !misfit.is_finite() {
-            bail!(
-                "the misfit isn't finite after iteration {}",
-                self.iteration + 1
-            );
-        }
-        let s: Vec<f64> = step.x.iter().zip(&self.x).map(|(a, b)| a - b).collect();
-        let y: Vec<f64> = g_new.iter().zip(&self.g).map(|(a, b)| a - b).collect();
+        ensure!(
+            misfit.is_finite(),
+            "the misfit isn't finite after iteration {}",
+            self.iteration + 1
+        );
         let largest_change = self.largest_change(&step.x);
-        self.lbfgs.update(s, y);
+        if remember {
+            let s: Vec<f64> = step.x.iter().zip(&self.x).map(|(a, b)| a - b).collect();
+            let y: Vec<f64> = gradient.iter().zip(&self.g).map(|(a, b)| a - b).collect();
+            self.lbfgs.update(s, y);
+        }
         self.preconditioner = self.preconditioner_for(&illumination);
         self.x = step.x;
-        self.g = g_new;
+        self.g = gradient;
         self.misfit = misfit;
         self.model = model;
         self.iteration += 1;
@@ -1822,7 +1881,7 @@ impl Inversion {
             restarted: step.restarted,
         };
         self.history.push(it.clone());
-        Ok(Some(it))
+        Ok(it)
     }
 
     /// One truncated Newton iteration in place of L-BFGS's: the direction from
@@ -1876,7 +1935,7 @@ impl Inversion {
                 &mut tries,
             )
         };
-        let Some((x, _, length)) = found else {
+        let Some((x, value, length)) = found else {
             return match tries.last_error {
                 Some(e) if tries.errors == tries.trials => Err(e),
                 _ => Ok((None, inner)),
@@ -1884,36 +1943,15 @@ impl Inversion {
         };
         let model = self.model_at(&x);
         let extra = 8 * x.len() + model.memory_bytes();
-        let Evaluation {
-            misfit,
-            gradient,
-            illumination,
-            memory_bytes,
-        } = self.evaluate_holding(&model, extra)?;
-        self.memory_bytes = self.memory_bytes.max(memory_bytes);
-        ensure!(
-            misfit.is_finite(),
-            "the misfit isn't finite after iteration {}",
-            self.iteration + 1
-        );
-        let largest_change = self.largest_change(&x);
-        self.preconditioner = self.preconditioner_for(&illumination);
-        self.x = x;
-        self.g = gradient;
-        self.misfit = misfit;
-        self.model = model;
-        self.iteration += 1;
-        let it = Iteration {
-            iteration: self.iteration,
-            stage: self.stage,
-            misfit,
-            step: length,
+        let evaluation = self.evaluate_holding(&model, extra)?;
+        let step = Step {
+            x,
+            value,
+            length,
             trials: tries.trials,
-            largest_change,
-            memory: self.lbfgs.len(),
             restarted: false,
         };
-        self.history.push(it.clone());
+        let it = self.take(step, model, evaluation, false)?;
         Ok((Some(it), inner))
     }
 
@@ -1991,6 +2029,9 @@ impl Inversion {
             "kernels": self.kernels,
             "setup_seconds": self.setup_seconds,
         });
+        if !self.subnormals.kept() {
+            summary["subnormals"] = serde_json::json!(self.subnormals);
+        }
         if let Some(speed) = self.speed() {
             speed::merge(&mut summary, &speed);
         }
@@ -2926,6 +2967,105 @@ mod tests {
         assert_eq!(probed.speed().unwrap().forward_runs, 3.0 * gradient);
     }
 
+    /// A search's first trial made as a gradient run changes the runs and nothing else. An
+    /// inversion whose searches all start with a forward run, one that follows the rule, and
+    /// one that makes the first trial a gradient run wherever L-BFGS has pairs, have the same
+    /// misfits, steps, gradients and models, bit for bit. A first trial taken saves the
+    /// trial's forward run; one shortened costs a gradient run more, and the rule's next
+    /// search then starts with a forward run. A stage's first search, a guess's, starts with
+    /// a forward run whatever.
+    #[test]
+    fn a_first_trial_as_the_gradient_run_changes_the_runs_and_nothing_else() {
+        let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
+        // A first step too long for the misfit to fall, so that the first search shortens it.
+        let cfg = survey(SOLID, "initial_step = 0.2\nmax_step = 0.2");
+        let settings = cfg.inversion.clone().unwrap();
+        let make = || {
+            let observed = vec![recorded(&truth)];
+            Inversion::new(&cfg, start(&cfg), observed, &settings, Compute::Cpu).unwrap()
+        };
+        let runs = |inv: &Inversion| {
+            let work = inv.work.lock().unwrap();
+            (work.forward, work.gradients)
+        };
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let state = |inv: &Inversion| {
+            let m = &inv.model;
+            let model: Vec<u32> = [&m.vp, &m.vs, &m.rho]
+                .into_iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect();
+            let pairs: Vec<_> = inv
+                .lbfgs
+                .pairs
+                .iter()
+                .map(|(s, y)| (bits(s), bits(y)))
+                .collect();
+            let preconditioner = inv.preconditioner.as_deref().map(bits);
+            let history = format!("{:?}", inv.history);
+            (
+                (bits(&inv.x), bits(&inv.g), inv.misfit.to_bits()),
+                (model, pairs, preconditioner, history),
+            )
+        };
+        // Whether the next search's first trial is a gradient run.
+        let eager = |inv: &Inversion| inv.full_steps && !inv.lbfgs.is_empty();
+        let (mut plain, mut ruled, mut always) = (make(), make(), make());
+        assert!(ruled.full_steps && !eager(&ruled));
+        let (mut saved, mut spent, mut held_back) = (0, 0, 0);
+        for _ in 0..7 {
+            plain.full_steps = false;
+            always.full_steps = true;
+            let (scaled, was, held) = (!ruled.lbfgs.is_empty(), eager(&ruled), ruled.full_steps);
+            assert_eq!(eager(&always), scaled);
+            let before = [runs(&plain), runs(&ruled), runs(&always)];
+            let it = plain.iterate().unwrap().expect("a step");
+            ruled.iterate().unwrap().expect("a step");
+            always.iterate().unwrap().expect("a step");
+            assert!(state(&plain) == state(&ruled), "iteration {}", it.iteration);
+            assert!(
+                state(&plain) == state(&always),
+                "iteration {}",
+                it.iteration
+            );
+            let since = |inv: &Inversion, before: (usize, usize)| {
+                let now = runs(inv);
+                (now.0 - before.0, now.1 - before.1)
+            };
+            // A forward run a trial and the gradient where the search ends; with the first
+            // trial a gradient run, its forward run saved, or a gradient run more.
+            let took = |eager: bool| match (eager, it.trials) {
+                (false, trials) => (trials, 1),
+                (true, 1) => (0, 1),
+                (true, trials) => (trials - 1, 2),
+            };
+            assert_eq!(since(&plain, before[0]), took(false));
+            assert_eq!(since(&always, before[2]), took(scaled));
+            assert_eq!(since(&ruled, before[1]), took(was));
+            // The rule learns from the steps the pairs scaled alone.
+            let learnt = if scaled && !it.restarted {
+                it.trials == 1
+            } else {
+                held
+            };
+            assert_eq!(ruled.full_steps, learnt, "iteration {}", it.iteration);
+            saved += usize::from(was && it.trials == 1);
+            spent += usize::from(was && it.trials > 1);
+            held_back += usize::from(scaled && !was);
+        }
+        assert!(
+            saved > 0 && spent > 0 && held_back > 0,
+            "{saved} saved, {spent} spent, {held_back} held back: {:?}",
+            plain.history
+        );
+        // A new stage starts from a guess, with none of its steps shortened.
+        assert!(!ruled.lbfgs.is_empty());
+        ruled.full_steps = false;
+        ruled.begin_stage(0).unwrap();
+        assert!(ruled.full_steps && !eager(&ruled));
+    }
+
     /// vs stays zero in a water layer; the time step and the layers are fixed at the start's;
     /// the illumination preconditions every unknown.
     #[test]
@@ -3005,7 +3145,10 @@ mod tests {
 
     /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
     /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
-    /// replayed on both, in a model that attenuates too.
+    /// replayed on both, in a model that attenuates too; and so are the probes with the
+    /// forward wavefield rebuilt on both, where `reconstruct = true` is written: they are
+    /// gradient runs as the shots' are. (Until 2026-12-22 a device's probes replayed whatever
+    /// it said, so its preconditioner then wasn't the CPU's.)
     #[cfg(unix)]
     #[test]
     fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
@@ -3021,17 +3164,14 @@ mod tests {
                 Ok(Box::new(crate::cuda::Host::build()?))
             }
             let settings = cfg.inversion.clone().unwrap();
-            let on = |compute| {
-                Inversion::new(
-                    &cfg,
-                    model.clone(),
-                    vec![recorded(&cfg)],
-                    &settings,
-                    compute,
-                )
-                .unwrap()
+            let on = |compute, settings: &InversionConfig| {
+                Inversion::new(&cfg, model.clone(), vec![recorded(&cfg)], settings, compute)
+                    .unwrap()
             };
-            let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+            let (cpu, device) = (
+                on(Compute::Cpu, &settings),
+                on(Compute::Device(host), &settings),
+            );
             let mut rng = 5u64;
             let u: Vec<f64> = (0..cpu.unknowns())
                 .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
@@ -3049,10 +3189,29 @@ mod tests {
             let product = full(&cpu);
             assert!(product != gauss_newton(&cpu), "no residual to compare with");
             assert!(product == full(&device), "the full products{quality}");
+            let replayed = diagonal(&cpu);
             assert!(
-                diagonal(&cpu) == diagonal(&device),
+                replayed == diagonal(&device),
                 "the probes' diagonal{quality}"
             );
+            // A step back has no mechanisms' memory to undo, so only without attenuation.
+            if quality.is_empty() {
+                let rebuilding = InversionConfig {
+                    reconstruct: Some(true),
+                    ..settings.clone()
+                };
+                let (cpu, device) = (
+                    on(Compute::Cpu, &rebuilding),
+                    on(Compute::Device(host), &rebuilding),
+                );
+                assert_eq!(device.strategy(), Strategy::Reconstruct { segment: None });
+                let rebuilt = diagonal(&cpu);
+                assert!(rebuilt != replayed, "no drift to tell the two ways apart");
+                assert!(
+                    rebuilt == diagonal(&device),
+                    "the probes' diagonal, rebuilt"
+                );
+            }
         }
     }
 
@@ -3769,10 +3928,8 @@ mod tests {
         // A node between the source and the receivers, and one off to the side.
         for node in [[7, 8, 4], [10, 6, 3]] {
             let n = node[0] + nx * (node[1] + ny * node[2]);
-            let mut offset = 0;
-            for (p, nodes) in &inv.free {
-                let i = offset + nodes.binary_search(&n).unwrap();
-                offset += nodes.len();
+            for (p, nodes, range) in inv.parts() {
+                let i = range.start + nodes.binary_search(&n).unwrap();
                 let exact = diagonal[i] * samples as f64;
                 let mut unit = vec![0.0; inv.unknowns()];
                 unit[i] = 1.0;
@@ -4057,13 +4214,13 @@ mod tests {
         let g = inv.model.grid;
         let [nx, ny, _] = g.n;
         let mut worst = 0.0f64;
-        let mut offset = 0;
-        for (p, nodes) in &inv.free {
-            let range = offset..offset + nodes.len();
-            let largest = diagonal[range].iter().fold(0.0f64, |m, &d| m.max(d));
+        for (p, nodes, range) in inv.parts() {
+            let largest = diagonal[range.clone()]
+                .iter()
+                .fold(0.0f64, |m, &d| m.max(d));
             for node in [[7, 8, 4], [10, 6, 3]] {
                 let n = node[0] + nx * (node[1] + ny * node[2]);
-                let i = offset + nodes.binary_search(&n).unwrap();
+                let i = range.start + nodes.binary_search(&n).unwrap();
                 let mut unit = vec![0.0; inv.unknowns()];
                 unit[i] = 1.0;
                 let column = inv.gauss_newton_product(&inv.model, &unit).unwrap();
@@ -4072,7 +4229,6 @@ mod tests {
                 assert!(apart < 1e-6, "{p:?} at {node:?}: {apart}");
                 worst = worst.max(apart);
             }
-            offset += nodes.len();
         }
         println!("with Q, unit probes against the products' diagonal: {worst:.1e}");
 

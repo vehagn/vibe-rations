@@ -116,6 +116,58 @@ impl From<IoError> for RequestCreationError {
     }
 }
 
+/// vibe-rations (VENDORED.md): a body sent in chunks, read to its end and thrown away when
+/// it is dropped before that, as `EqualReader` reads on what is left of a body with a
+/// length. Upstream left such a body where the handler left it. A request answered before
+/// its body was read (a refusal) then had the connection's next request read from the
+/// middle of that body; and where the connection closed instead, it closed on unread data
+/// or under a client still sending, which resets it, and a reset can cost the client the
+/// response it was sent (RFC 9112, section 9.6).
+struct ReadOut<R: Read> {
+    reader: R,
+    // nothing is left to read: the body's end was read, or an error, past which the decoder
+    // reads nothing sound
+    ended: bool,
+}
+
+impl<R: Read> ReadOut<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            ended: false,
+        }
+    }
+}
+
+impl<R: Read> Read for ReadOut<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Past its end the decoder would take the connection's next request for a chunk,
+        // and nothing read into no room would look like the end.
+        if self.ended || buf.is_empty() {
+            return Ok(0);
+        }
+
+        let read = self.reader.read(buf);
+        match &read {
+            Ok(0) => self.ended = true,
+            Ok(_) => (),
+            Err(e) => self.ended = e.kind() != ErrorKind::Interrupted,
+        }
+        read
+    }
+}
+
+impl<R: Read> Drop for ReadOut<R> {
+    fn drop(&mut self) {
+        // a few KiB at a time, as `EqualReader` does: the body is as long as its client likes
+        let mut buf = [0u8; 4096];
+
+        while !self.ended {
+            let _ = self.read(&mut buf);
+        }
+    }
+}
+
 /// Builds a new request.
 ///
 /// After the request line and headers have been read from the socket, a new `Request` object
@@ -218,7 +270,8 @@ where
     } else if transfer_encoding.is_some() {
         // if a transfer-encoding was specified, then "chunked" is ALWAYS applied
         // over the message (RFC2616 #3.6)
-        Box::new(FusedReader::new(Decoder::new(source_data))) as Box<dyn Read + Send + 'static>
+        Box::new(FusedReader::new(ReadOut::new(Decoder::new(source_data))))
+            as Box<dyn Read + Send + 'static>
     } else {
         // if we have neither a Content-Length nor a Transfer-Encoding,
         // assuming that we have no data

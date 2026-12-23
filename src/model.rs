@@ -365,44 +365,56 @@ fn model_files(cfg: &ModelConfig) -> Result<Option<&ModelFiles>> {
     }
 }
 
-/// Hands `take` each node's (vp, vs, 1/Qp, 1/Qs) from the files' arrays, read a piece at a
-/// time; an error if they differ in shape. `open` opens a file's array.
+/// One of a model's files read a row of nodes along x at a time: the whole grid's rows, or a
+/// section's, each the row at every y.
+struct Rows<R> {
+    stream: npy::Stream<R>,
+    section: bool,
+    row: Vec<f32>,
+}
+
+/// Hands `take` each node's (vp, vs, 1/Qp, 1/Qs) from the files' arrays on `grid`, read a row
+/// at a time. Each file is the whole grid or a section by itself, as [`Model::from_files`]
+/// reads them, so a section of Q may lie beside whole grids of speeds; where every file is a
+/// section its nodes are handed over once, not again for every y. `open` opens a file's array.
 fn scan<R: std::io::Read>(
+    grid: Grid,
     open: impl Fn(&Path) -> Result<npy::Stream<R>>,
     names: &ModelFiles,
     take: &mut impl FnMut(f64, f64, f64, f64),
 ) -> Result<()> {
-    let (mut vp, mut vs) = (open(&names.vp)?, open(&names.vs)?);
-    let shape = vp.shape.clone();
-    let same = |a: &npy::Stream<R>, name: &Path| -> Result<()> {
-        ensure!(
-            shape == a.shape,
-            "{} and {} differ in shape",
-            names.vp.display(),
-            name.display()
-        );
-        Ok(())
-    };
-    same(&vs, &names.vs)?;
-    let quality = |name: &Option<std::path::PathBuf>| -> Result<Option<npy::Stream<R>>> {
-        let Some(name) = name else { return Ok(None) };
+    let [nx, ny, nz] = grid.n;
+    let rows = |name: &Path| -> Result<Rows<R>> {
         let stream = open(name)?;
-        same(&stream, name)?;
-        Ok(Some(stream))
+        let section = is_section(&stream.shape, grid, name)?;
+        Ok(Rows {
+            stream,
+            section,
+            row: Vec::new(),
+        })
     };
+    let quality = |name: &Option<std::path::PathBuf>| name.as_deref().map(rows).transpose();
+    let (mut vp, mut vs) = (rows(&names.vp)?, rows(&names.vs)?);
     let (mut qp, mut qs) = (quality(&names.qp)?, quality(&names.qs)?);
-    let (mut a, mut b, mut c, mut d) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    while vp.next_chunk(&mut a, 1 << 16)? {
-        vs.next_chunk(&mut b, 1 << 16)?;
-        if let Some(q) = &mut qp {
-            q.next_chunk(&mut c, 1 << 16)?;
-        }
-        if let Some(q) = &mut qs {
-            q.next_chunk(&mut d, 1 << 16)?;
-        }
-        for (i, (&p, &s)) in a.iter().zip(&b).enumerate() {
-            let [lp, ls] = file_losses(p, s, c.get(i).copied(), d.get(i).copied(), "a node")?;
-            take(p as f64, s as f64, lp as f64, ls as f64);
+    let sections = [Some(&vp), Some(&vs), qp.as_ref(), qs.as_ref()]
+        .into_iter()
+        .flatten()
+        .all(|f| f.section);
+    for _ in 0..nz {
+        for j in 0..if sections { 1 } else { ny } {
+            for f in [Some(&mut vp), Some(&mut vs), qp.as_mut(), qs.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                if j == 0 || !f.section {
+                    f.stream.next_chunk(&mut f.row, nx)?;
+                }
+            }
+            let at = |f: &Option<Rows<R>>, i: usize| f.as_ref().map(|f| f.row[i]);
+            for (i, (&p, &s)) in vp.row.iter().zip(&vs.row).enumerate() {
+                let [lp, ls] = file_losses(p, s, at(&qp, i), at(&qs, i), "a node")?;
+                take(p as f64, s as f64, lp as f64, ls as f64);
+            }
         }
     }
     Ok(())
@@ -587,28 +599,23 @@ impl Model {
                     take(narrow(vp), narrow(vs), narrow(lp), narrow(ls));
                 }
             }
-            // A section's values are the grid's, so its extremes are too. Read through a piece
+            // A section's values are the grid's, so its extremes are too. Read through a row
             // at a time, on disk or in memory (a page's 32-bit WebAssembly holds the files
             // once, not decoded again).
             Some(names) => match files {
                 Files::Dir(base) => {
                     let open = |p: &Path| -> Result<npy::Stream> {
                         let path = base.join(p);
-                        let s = npy::stream(&path)
-                            .with_context(|| format!("reading {}", path.display()))?;
-                        is_section(&s.shape, grid, p)?;
-                        Ok(s)
+                        npy::stream(&path).with_context(|| format!("reading {}", path.display()))
                     };
-                    scan(open, names, &mut take)?;
+                    scan(grid, open, names, &mut take)?;
                 }
                 Files::Memory(_) => {
                     let open = |p: &Path| -> Result<npy::Stream<&[u8]>> {
-                        let s = npy::stream_in(files.held(p)?)
-                            .with_context(|| format!("reading {}", p.display()))?;
-                        is_section(&s.shape, grid, p)?;
-                        Ok(s)
+                        npy::stream_in(files.held(p)?)
+                            .with_context(|| format!("reading {}", p.display()))
                     };
-                    scan(open, names, &mut take)?;
+                    scan(grid, open, names, &mut take)?;
                 }
             },
         }
@@ -1571,6 +1578,10 @@ mod tests {
             &[2, 4],
             &[20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0],
         );
+        // And sections of vs and qp, to lie beside whole grids of vp and qs.
+        let section = |base: f32, step: f32| ramp(base, step)[..8].to_vec();
+        write("vs-section.npy", &[2, 4], &section(1500.0, 1.0));
+        write("qp-section.npy", &[2, 4], &section(40.0, 4.0));
         let cfg = |qp: Option<&str>, qs: Option<&str>| ModelConfig {
             layers: vec![],
             files: Some(ModelFiles {
@@ -1628,14 +1639,26 @@ mod tests {
         let e = format!("{:#}", Model::from_config(g, &both, &dir).unwrap_err());
         assert!(e.contains("[2, 1, 0]") && e.contains("qp = 3"), "{e}");
         assert!(Model::extremes_in(g, &both, Files::Dir(&dir), Some(&mech)).is_err());
-        // Files that differ in shape are refused by the plan as by the model.
-        npy::write(&dir.join("qp.npy"), &[2, 4], &[50.0; 8]).unwrap();
-        assert!(Model::from_config(g, &both, &dir).is_ok());
-        let e = format!(
-            "{:#}",
-            Model::extremes_in(g, &both, Files::Dir(&dir), Some(&mech)).unwrap_err()
-        );
-        assert!(e.contains("differ in shape"), "{e}");
+        // Each file is the whole grid or a section by itself, and the plan pairs their nodes
+        // as the model does: here every node is a medium of its own, so its fastest wave is
+        // the model's only if they are paired so.
+        let mixed = ModelConfig {
+            files: Some(ModelFiles {
+                vp: "vp.npy".into(),
+                vs: "vs-section.npy".into(),
+                rho: "rho.npy".into(),
+                qp: Some("qp-section.npy".into()),
+                qs: Some("qs.npy".into()),
+            }),
+            ..cfg(None, None)
+        };
+        let m = Model::from_config(g, &mixed, &dir).unwrap();
+        let (vs, lp) = (&m.vs, &m.loss.as_ref().unwrap().p);
+        assert!(vs[g.interior_idx(1, 2, 1)] == 1505.0 && lp[g.interior_idx(3, 1, 0)] > 0.0);
+        for files in [Files::Dir(&dir), Files::Memory(&held)] {
+            let planned = Model::extremes_in(g, &mixed, files, Some(&mech)).unwrap();
+            assert_eq!(planned, [m.fastest(Some(&mech)), m.slowest_wave()]);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

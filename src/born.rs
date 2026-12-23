@@ -605,14 +605,17 @@ impl MaterialChange {
     }
 
     /// The change of 1/Q at the positions `points` alone, in a medium that attenuates: per
-    /// position the bulk modulus's and the three shear moduli's ([`MaterialChange::at`]'s
+    /// position the bulk modulus's, the three shear moduli's and the shear modulus's own at
+    /// the node, zero where the quality factors are held ([`MaterialChange::at`]'s
     /// companion). `None` if it is not zero everywhere else.
-    pub(crate) fn loss_at(&self, points: &[usize]) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn loss_at(&self, points: &[usize]) -> Option<Vec<[f32; 5]>> {
         let loss = self.loss.as_ref().expect("a medium that attenuates");
-        let arrays = [&loss.bulk, &loss.shear[0], &loss.shear[1], &loss.shear[2]];
+        let mut arrays = vec![&loss.bulk, &loss.shear[0], &loss.shear[1], &loss.shear[2]];
+        arrays.extend(&loss.deviator);
         let count = |values: &mut dyn Iterator<Item = f32>| values.filter(|&v| v != 0.0).count();
         let all: usize = arrays.iter().map(|a| count(&mut a.iter().copied())).sum();
-        let here: Vec<[f32; 4]> = points.iter().map(|&p| arrays.map(|a| a[p])).collect();
+        let at = |p: usize| std::array::from_fn(|c| arrays.get(c).map_or(0.0, |a| a[p]));
+        let here: Vec<[f32; 5]> = points.iter().map(|&p| at(p)).collect();
         (count(&mut here.iter().flatten().copied()) == all).then_some(here)
     }
 
@@ -760,15 +763,15 @@ pub(crate) fn add_stress_at(
 /// that attenuates: `forward` holds, per position, after the velocities' change, what the
 /// forward step's relaxations made of its strain rates (the dilatation's, the xx and yy
 /// deviators', the three shears'), and `lost` that's derivative with respect to 1/Q for the
-/// dilatation and the three shears. The same additions, so the same Born run bit for bit;
-/// `noted` gains the strain a free surface takes up, as there.
+/// six strains in the order of [`crate::gradient::LOSSY`]. The same additions, so the same
+/// Born run bit for bit; `noted` gains the strain a free surface takes up, as there.
 pub(crate) fn add_relaxed_stress_at(
     born: &mut Solver,
     points: &[usize],
     change: &[[f32; 8]],
-    loss: &[[f32; 4]],
+    loss: &[[f32; 5]],
     forward: &[[f32; 9]],
-    lost: &[[f32; 4]],
+    lost: &[[f32; 6]],
     noted: Option<&mut [f32]>,
 ) {
     let g = born.grid();
@@ -785,7 +788,11 @@ pub(crate) fn add_relaxed_stress_at(
         let d_two_mu = d[3] - d[4];
         let d_kappa = d_two_mu * THIRD + d[4];
         let pressure = d_kappa * u[3] + kappa * (ds[0] * lost[0]);
-        let (x, y) = (d_two_mu * u[4], d_two_mu * u[5]);
+        let (mut x, mut y) = (d_two_mu * u[4], d_two_mu * u[5]);
+        if ds[4] != 0.0 {
+            x += two_mu * (ds[4] * lost[4]);
+            y += two_mu * (ds[4] * lost[5]);
+        }
         f.sxx[p] += x + pressure;
         f.syy[p] += y + pressure;
         if surface && p / sz == hz {
