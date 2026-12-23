@@ -995,9 +995,36 @@ doesn't show.
   speeds' are, and $5.8 \times 10^{-4}$ for a hat of $1/Q_p$ alone, which the data barely
   feel; $1/Q_p$'s rows alone come to $7.8 \times 10^{-5}$–$7.1 \times 10^{-4}$, about as
   close as its gradient is to $J^T \delta d$: the run's error, magnified in rows so weak.
-  The Hessian's block still has no rows for the quality factors, and no card has run a
-  product for $Q$. The host's
-  chain rule runs on one thread and keeps the last node's medium, so a layered model pays
+  **The Hessian between nodes has rows and columns for them** (`hessian_block`: five
+  parameters a node where the model attenuates, `Block::parameters`; the log's "The
+  Hessian between nodes for a change of $Q$", 2026-12-21). A column of $1/Q_p$ or $1/Q_s$
+  changes the node's own by its own $1/Q$ (a $Q$ of 100's where it loses nothing,
+  `column_change`), and a column of $1/Q_s$ also changes the deviators' $1/Q$ at the node,
+  which a change of the speeds never moves. So the gradient run keeps the derivatives with
+  respect to $1/Q$ of all six strains at the positions where it kept four (`LOSSY`: the
+  deviators last, so the first four are what they were), the deviators' sum for $1/Q$ is
+  summed there (`correlate_relaxed_at`), and what the sums gain has the deviators' share
+  (`Column::relaxed`, `Lossy::curved`'s fifth). A column's moduli rows take
+  `add_lossy_factors_change` where the change has $\delta(1/Q)$ and the old
+  `add_relaxed_factors_change` where it hasn't (`add_lossy_factors_changes`, which the
+  products share), so the speeds' part keeps its bits. Against the products, the entries
+  where $1/Q$ takes part are $1.8 \times 10^{-7}$ apart in the library's test and
+  $2.3$–$4.4 \times 10^{-7}$ in the physics test's 3D models (bounded at $2 \times
+  10^{-6}$, as the speeds' are); their Born-against-adjoint terms $8.5 \times 10^{-8}$ to
+  $2.8 \times 10^{-7}$, more than the speeds' ($5.7 \times 10^{-10}$ to $4.4 \times
+  10^{-8}$), not traced. **Weigh the entries in the inversion's units, not by the
+  Gauss–Newton diagonal**, wherever a node lies on the surface of water: the library's
+  test, all rock, takes each entry per unit of the diagonal's root at its ends, but in
+  the physics test's walls and water that put the entries 0.49 apart, every one of the
+  largest at the surface node's $1/Q_p$. A fluid node's plane-stress modulus is zero on
+  the free surface, so its $1/Q_p$ changes nothing and both sides' entries there are
+  round-off, which the diagonal's tiny root made the largest of all. Per unit relative
+  change of the speeds and density and per unit of $1/Q$ they agree as above.
+  Nine faults left in one at a time failed the library's check, eight by 0.65 to 1.2
+  where $1/Q$ takes part and the ninth, in what the block and the products share, by
+  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. No card
+  has run a product or a block for $Q$. The host's chain rule runs on one thread and
+  keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
   a cloud core): not timed in a large inversion. **The page's FWI tab offers both as
@@ -1133,8 +1160,9 @@ doesn't show.
   its module and `tests/common`, so a change to the elastic study's file makes an hour
   and a half of data stale: change it on purpose, in one commit, then rerun both.
   (13) **Since then:** $Q$ as an unknown of the inversion, from the five sums for $1/Q$
-  the gradient already made (`Losses`): the note above. **Not done:** what a product of
-  the Hessian with $Q$ costs beside an elastic one.
+  the gradient already made (`Losses`), with the Born run, the products and the block
+  between nodes for a change of it: the note above. **Not done:** what a product of the
+  Hessian with $Q$ costs beside an elastic one.
 
 - **Misfits against cycle skipping** (`misfit = "envelope"`, `"wasserstein"`, `"awi"`;
   `src/misfit.rs`, `src/fft.rs`; the log's "Marmousi2: remedies for cycle skipping at long
@@ -1576,9 +1604,9 @@ doesn't show.
   memory, its Run choice greys out the two gradients that rebuild the forward wavefield,
   saying why (`offerModes`, since 2026-12-19), and its Settings form edits `qp`, `qs` and
   `[attenuation]` since 2026-12-17 (the note "The Settings form reaches what the
-  configuration holds"); the Hessian's block for a change of $Q$ (gradients with $Q$
-  known, $Q$ as an unknown of the inversion and the Born run and products for a change
-  of it are the two notes above).
+  configuration holds"). Gradients with $Q$ known, $Q$ as an unknown of the inversion,
+  and the Born run, products and block between nodes for a change of it are the two
+  notes above.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
