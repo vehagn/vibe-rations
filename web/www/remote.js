@@ -1,8 +1,10 @@
 // The solver on the server that served this page (`vibe-rations serve`), behind the same
 // messages as worker.js, so the page drives either the same way. Runs live on the server: they
 // carry on when the page is closed, and the page can attach to them again. So do inversions,
-// which are runs of their own (kind=inversion) that the server steps a unit at a time. The
-// messages: protocol.js.
+// which are runs of their own (kind=inversion) that the server steps a unit at a time. A
+// configuration is planned on the page (config.js's `planned`) and shown as a set-up would
+// show it before its first step, with nothing on the server; the first Run makes its run
+// there (`create`). The messages: protocol.js.
 
 import { files } from "./files.js";
 import { cuts, gathered, showsVolume } from "./scheduler.js";
@@ -24,6 +26,11 @@ const MAX_RETRY_MS = 10_000;
 // Without it, one such request held the page at "Reconnecting…" for good, since a run's
 // frames go one after the other (`frames`).
 export const PATIENCE_MS = 20_000;
+// Run's model files said one by one once sending them has taken this long.
+const SENDING_SAID_MS = 1000;
+// The most nodes a plane planned on the page has a model under (planned.rs's MOST_NODES):
+// 4096 × 4096.
+const MOST_NODES = 2 ** 24;
 
 /// A request; an answer other than 2xx throws an Error with the server's message and `status`.
 /// With `patience`, a request not answered within that many milliseconds throws a
@@ -80,12 +87,33 @@ const forgetRun = (id) =>
 
 /// @implements {import("./protocol.js").Solver}
 export class RemoteSolver {
-  constructor() {
+  /// `planned(toml)`: the run of `toml` planned on the page, with the model files it names
+  /// (config.js's `planned`, which app.js gives them to): {info, underlay(plane, index),
+  /// tracesNpy(), free()}; it throws as a set-up would refuse the configuration, and with
+  /// `fallback` set where only the server can show it (`load`).
+  constructor({ planned = null } = {}) {
     this.onmessage = null;
     this.onerror = null;
+    this.planned = planned;
+    // The run the page follows on the server: none before the first Run of a configuration.
     this.id = null;
+    // The configuration planned and shown, not yet a run on the server ({toml, name, info,
+    // planned}): the first Run makes its run (`create`).
+    this.config = null;
+    // Run making that run ({generation, id, startSent, forgotten, request}): `id` once the
+    // server has made it, `startSent` from the moment its start is sent. Until then it is the
+    // page's to call off (a load, Pause, the page going), and the server is asked to forget
+    // what it made; after, the run is the visitor's, started, and outlives the page (D7).
+    this.making = null;
+    // Bumped by everything that puts another run or configuration in place of the one shown
+    // (load, attach, an inversion's, a delete of it, the solver ended): Run making a run, and
+    // a request pressed before, find their generation gone and do nothing more of it.
+    this.generation = 0;
+    // What the server said of itself (GET /api/info): its kernels go in a planned run's info.
+    this.server = null;
     // Whether this page set the run up and nobody has started it since: the server is asked to
-    // forget such a run when the page replaces it or goes (`forget`, `leave`).
+    // forget such a run when the page replaces it or goes (`forget`, `leave`). Only a run set
+    // up to show a configuration the page couldn't plan (`load`'s fallback) is one.
     this.unstarted = false;
     // The latest Run asked for and not yet answered ({run, …}): the server may start that run
     // any moment, so it is not the page's to forget meanwhile (`forgettable`).
@@ -126,7 +154,8 @@ export class RemoteSolver {
     // How long a request that follows a run waits for an answer (`patient`): PATIENCE_MS,
     // shorter in the tests.
     this.patience = PATIENCE_MS;
-    this.ready();
+    // Answered once the server has said what it is (or failed to).
+    this.known = this.ready();
   }
 
   /// A request with no body that follows a run or inversion (a status, a picture, a Run or
@@ -165,10 +194,20 @@ export class RemoteSolver {
       delete: this.delete,
     }[message.type];
     if (message.type === "run" || message.type === "pause") {
-      // For the run there is when the page asks: a load meanwhile replaces it.
-      const request = { ...message, run: this.id };
-      // From the press on, even while it waits its turn: the visitor started the run.
-      if (message.type === "run") this.starting = request;
+      // For the run there is when the page asks, and for what it shows then (`load`, the
+      // generation): a load or an attach meanwhile replaces either, and a request pressed before
+      // the first Run made its run does nothing to what is shown after.
+      const request = { ...message, run: this.id, load: this.generation };
+      if (message.type === "run") {
+        // The first Run of the configuration shown makes its run.
+        if (!this.id && this.config) request.create = this.config;
+        // From the press on, even while it waits its turn: the visitor started the run.
+        this.starting = request;
+      } else {
+        // Pause before Run's start is sent calls Run off, at once; after, the run is paused
+        // once it has started.
+        this.callOff();
+      }
       this.controls = this.controls.then(() => handler.call(this, request));
     } else {
       handler?.call(this, message);
@@ -177,7 +216,32 @@ export class RemoteSolver {
 
   terminate() {
     this.stopped = true;
+    this.generation += 1;
     this.forget();
+    this.release();
+  }
+
+  /// Calls off the first Run of the configuration shown, if its start isn't sent yet (Pause, the
+  /// page going): what it made is forgotten at once, the rest of its files and its start
+  /// aren't sent, and nothing more is said of it but the answer to its request. Whether it did.
+  callOff() {
+    const run = this.starting;
+    if (!run?.create || run.startSent) return false;
+    run.cancelled = true;
+    const m = this.making;
+    if (m?.request === run && m.id && !m.forgotten) {
+      m.forgotten = true;
+      forgetRun(m.id);
+    }
+    return true;
+  }
+
+  /// Lets the configuration planned go, its WebAssembly with it: once, when a run, another
+  /// configuration or nothing takes its place.
+  release() {
+    const c = this.config;
+    this.config = null;
+    c?.planned.free();
   }
 
   /// Sends a run or pause request, counted in `changes` and `pending` while it is on its way.
@@ -222,26 +286,36 @@ export class RemoteSolver {
   async ready() {
     try {
       const info = await json("GET", "/api/info");
+      this.server = info;
       this.send({ type: "ready", threads: info.threads, isolated: true, server: info });
     } catch (e) {
       this.fail("init", e);
     }
   }
 
-  /// Whether the server may be asked to forget the run this page is on: the page set it up,
-  /// nobody has started it, and no Run of it is on its way. A forget sent after a Run can reach
-  /// the server first (another connection, a Run retried or waiting its turn) and delete the
-  /// run the visitor started; if that Run never arrives, the server forgets the run in its time.
+  /// Whether the server may be asked to forget a run of this page's: one Run made and hasn't
+  /// sent its start yet, or one set up to show a configuration (`load`'s fallback) that nobody
+  /// has started and no Run of is on its way. A forget sent after a start or Run can reach the
+  /// server first (another connection, a request retried or waiting its turn) and delete the
+  /// run the visitor started; if that never arrives, the server forgets the run in its time.
   forgettable() {
+    const m = this.making;
+    if (m?.id && !m.startSent && !m.forgotten) return true;
     return Boolean(this.id && this.unstarted && this.starting?.run !== this.id);
   }
 
-  /// Has the server forget the run this page set up if it never ran, so trying configurations
-  /// leaves nothing; the server keeps it if anyone has started it meanwhile. It asks once the
-  /// pictures of the run already on their way are in, which would find it gone (404s), or, as
-  /// the page goes (`now`), at once.
+  /// Has the server forget what this page made and never ran, so trying configurations leaves
+  /// nothing; the server keeps a run if anyone has started it meanwhile. A run set up to show a
+  /// configuration is asked for once the pictures of it already on their way are in, which
+  /// would find it gone (404s), or, as the page goes (`now`), at once; one Run made isn't drawn
+  /// before it starts, and is asked for at once.
   forget(now = false) {
-    if (this.forgettable()) {
+    const m = this.making;
+    if (m?.id && !m.startSent && !m.forgotten) {
+      m.forgotten = true;
+      forgetRun(m.id);
+    }
+    if (this.id && this.unstarted && this.starting?.run !== this.id) {
       const id = this.id;
       if (now) forgetRun(id);
       else this.frames.then(() => forgetRun(id));
@@ -250,27 +324,62 @@ export class RemoteSolver {
     this.unstarted = this.resultsOnly = false;
   }
 
-  /// The page is going (pagehide): the server is asked to forget the run this page set up and
-  /// never started, and nothing else. A started run, running or paused, outlives the page: a
-  /// long run on another machine is what the server is for, and the solver goes on following
-  /// it, for a page the browser brings back (its back-forward cache). Whether it asked: a page
-  /// brought back then has no run, and sets its configuration up again (app.js).
+  /// The page is going (pagehide): Run, if its start isn't sent yet, is called off, and the
+  /// server is asked to forget what this page made and never started, and nothing else. A
+  /// started run, running or paused, outlives the page: a long run on another machine is what
+  /// the server is for, and the solver goes on following it, for a page the browser brings
+  /// back (its back-forward cache). Whether it let anything go: a page brought back then sets
+  /// its configuration up again (app.js), and the configuration planned goes with Run.
   leave() {
-    if (!this.forgettable()) return false;
     // Inside the event: a request sent later may not be sent at all.
+    const calledOff = this.callOff();
+    if (calledOff) this.release();
+    else if (!this.forgettable()) return false;
     this.forget(true);
     return true;
   }
 
+  /// Plans `toml` on the page and shows it: its info (`loaded`, with no run) and, when the page
+  /// asks for its view, a planned frame (`redraw`), asking the server nothing. Run makes the
+  /// run (`create`). A configuration the page can't plan though it may run (`fallback`: model
+  /// files too large for its WebAssembly, or layers that are unphysical under spheres that may
+  /// hide them) is set up on the server, paused, to show it, as it was before the page planned
+  /// (`setUpToShow`), and the info list says why.
   async load({ toml, name }) {
     this.forget();
+    this.generation += 1;
+    this.release();
     this.changes += 1;
     // The page keeps the model under each plane for a run, from its set-up on.
     this.underlaysSent = { run: null, keys: new Set() };
-    // A newer load replaces this one: it deletes the run this one set up, or this one does,
-    // and nothing is reported for it.
-    const mine = (this.loads = (this.loads ?? 0) + 1);
-    const replaced = () => mine !== this.loads;
+    // A newer load, or anything else put in its place, replaces this one: nothing is reported
+    // for it, and what it planned or set up goes.
+    const generation = this.generation;
+    const replaced = () => this.stopped || generation !== this.generation;
+    let planned;
+    try {
+      planned = await this.planned(toml);
+    } catch (e) {
+      if (replaced()) return;
+      if (e?.fallback) return this.setUpToShow({ toml, name }, generation, FALLBACK[e.fallback] ?? FALLBACK.large);
+      this.send({ type: "state", running: false });
+      return this.fail("load", e);
+    }
+    await this.known;
+    if (replaced()) return planned.free();
+    // What only the server's set-up says, its kernels, is what the server says of itself.
+    const info = { ...planned.info, kernels: this.server?.machine?.kernels ?? null };
+    this.config = { toml, name, info, planned };
+    this.send({ type: "loaded", info, id: null, ...withNote(tooLargeForModel(info)) });
+    this.send({ type: "state", running: false });
+  }
+
+  /// Sets `toml` up on the server, paused, to show it (a configuration the page couldn't plan,
+  /// said in the info list as `note`), as `load` did before it planned: a run, its model files,
+  /// its set-up. Left to the server to forget if the page sets another up, goes, or Run finds it
+  /// forgotten (`resuming`).
+  async setUpToShow({ toml, name }, generation, note) {
+    const replaced = () => this.stopped || generation !== this.generation;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "page.toml")}`, toml);
       if (replaced()) return forgetRun(created.id);
@@ -280,12 +389,11 @@ export class RemoteSolver {
       // visitor's, or fetched from beside the examples).
       for (const name of created.needs) {
         const bytes = await files.get(name);
-        const path = name.split("/").map(encodeURIComponent).join("/");
-        await call("PUT", run(created.id, `/files/${path}`), bytes);
+        await call("PUT", run(created.id, `/files/${filePath(name)}`), bytes);
       }
       const s = await json("POST", run(created.id, "/start?paused=true"));
       if (replaced()) return;
-      this.send({ type: "loaded", info: s.info, id: s.id });
+      this.send({ type: "loaded", info: s.info, id: s.id, note });
       this.send({ type: "state", running: false });
     } catch (e) {
       if (replaced()) return;
@@ -301,6 +409,8 @@ export class RemoteSolver {
       if (!s.info) throw new Error("that run hasn't been set up yet");
       if (s.kind === "inversion") return await this.attachInversion(s);
       this.forget();
+      this.generation += 1;
+      this.release();
       this.changes += 1;
       this.underlaysSent = { run: null, keys: new Set() };
       this.id = id;
@@ -321,6 +431,8 @@ export class RemoteSolver {
   /// answering `deleted`. The run this page follows, or its inversion, is let go first, so that
   /// nothing asks after it; one the server no longer has (404) is as good as deleted.
   async delete({ id }) {
+    // The run shown, or the one Run is making: what it was is gone.
+    if (this.id === id || this.making?.id === id) this.generation += 1;
     if (this.id === id) {
       this.id = null;
       this.unstarted = this.resultsOnly = false;
@@ -348,7 +460,15 @@ export class RemoteSolver {
     }
   }
 
-  async resuming({ id, run: of }) {
+  async resuming(request) {
+    const { id } = request;
+    let of = request.run;
+    // Pressed before the configuration shown had a run: its first Run makes it; one pressed
+    // again once Run has (Run, then Pause after its start was sent, then Run) runs that.
+    if (!of && request.load === this.generation) {
+      if (!this.id && request.create && request.create === this.config) return this.create(request);
+      of = this.id;
+    }
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
@@ -372,6 +492,110 @@ export class RemoteSolver {
     }
   }
 
+  /// The first Run of the configuration shown (`request.create`): the server makes its run, takes
+  /// its model files and starts it, not paused (`started`, with the server's info), and the page
+  /// follows it from then on. Each request through a lost connection waits and tries again.
+  /// After each wait, Run replaced (a load, an attach…: the generation), called off (Pause, the
+  /// page going) or gone sends nothing more of it: before its start is sent, what it made is
+  /// forgotten; after, it is the visitor's started run, and the server keeps it (D7). A run the
+  /// server refuses to make or start (507: not the memory now; 400: the set-up's words; 409: a
+  /// file it still needs) is forgotten and said in words; the picture planned stays, and Run
+  /// can be pressed again.
+  async create(request) {
+    const { id } = request;
+    const c = request.create;
+    const generation = this.generation;
+    const making = (this.making = { generation, id: null, startSent: false, forgotten: false, request });
+    const replaced = () => this.stopped || generation !== this.generation;
+    const off = () => replaced() || request.cancelled || making.forgotten;
+    // What it made, unless its start was sent (or answered, `answered`): the server forgets it.
+    const giveUp = (answered = false) => {
+      if (making.id && (!making.startSent || answered) && !making.forgotten) forgetRun(making.id);
+      making.forgotten = true;
+    };
+    try {
+      if (off()) return this.send({ type: "state", running: false, id });
+      // The request that makes the run, with the configuration, and those of its model files
+      // have no patience (`patient`): it counts to the answer's headers, which come once the
+      // whole body is up, and a model file may take longer than that to go up a slow line.
+      const made = await this.changing(() =>
+        this.retrying(() => json("POST", `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}`, c.toml), () => !off()),
+      );
+      making.id = made.id;
+      if (!off()) await this.sendFiles(made, off);
+      if (off()) {
+        giveUp();
+        return this.send({ type: "state", running: false, id });
+      }
+      // From here on the run is the visitor's, started: it outlives the page.
+      making.startSent = request.startSent = true;
+      const s = await this.changing(() => this.startMade(made.id, () => !replaced()));
+      if (replaced()) return this.send({ type: "state", running: false, id });
+      this.id = made.id;
+      this.unstarted = this.resultsOnly = false;
+      this.underlaysSent = { run: null, keys: new Set() };
+      if (this.config === c) this.release();
+      this.send({ type: "started", id: made.id, info: s.info });
+      this.send({ type: "state", running: true, id });
+      this.poll();
+    } catch (e) {
+      const said = !off();
+      // Refused (the server answered), or called off while the connection was down: it never
+      // started. A start sent and never answered may have: it is left to the server.
+      if (!making.startSent || (e?.status && !transient(e))) giveUp(true);
+      this.send({ type: "state", running: false, id });
+      if (said) this.fail("start", startWords(e));
+    } finally {
+      if (this.making === making) this.making = null;
+    }
+  }
+
+  /// Sends the model files run `made` needs, as the browser's solver takes them (files.js: the
+  /// visitor's, or fetched from beside the examples), until `off()`. Once they have taken a
+  /// second, the page is told which is on its way (`sending`), and when they are all there.
+  async sendFiles(made, off) {
+    const needs = made.needs;
+    let at = 0;
+    let said = false;
+    const say = () => {
+      said = true;
+      this.send({ type: "sending", file: needs[at].split("/").at(-1), index: at + 1, count: needs.length });
+    };
+    const timer = needs.length ? setTimeout(() => !off() && say(), SENDING_SAID_MS) : null;
+    try {
+      for (at = 0; at < needs.length && !off(); at++) {
+        if (said) say();
+        const bytes = await files.get(needs[at]);
+        if (off()) return;
+        await this.changing(() => this.retrying(() => call("PUT", run(made.id, `/files/${filePath(needs[at])}`), bytes), () => !off()));
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (said && !off()) this.send({ type: "sending", file: null });
+  }
+
+  /// Starts run `id`, made and given its files, not paused: its status. Through a lost connection
+  /// it tries again while `going()`, and a start that reached the server before the connection
+  /// went, which the next finds started (409), is answered by the run's status. The start and
+  /// that status follow a run, as Run and Pause do, and are given up after `patience` with no
+  /// answer (`patient`). The server answers a start once it has set the run up: one that takes
+  /// longer reads as a lost connection, and the start sent again is answered by the status.
+  async startMade(id, going) {
+    let tries = 0;
+    try {
+      return await this.retrying(() => {
+        tries += 1;
+        return this.patientJson("POST", run(id, "/start"));
+      }, going);
+    } catch (e) {
+      if (e?.status !== 409 || tries < 2) throw e;
+      const s = await this.retrying(() => this.patientJson("GET", run(id)), going);
+      if (!s.started) throw e;
+      return s;
+    }
+  }
+
   /// Lets go of run `of`, never started, which can't be run: the server forgot it, or a restart
   /// interrupted it. Run request `id` is answered with `forgotten`: the page sets its
   /// configuration up again and runs that. The server is asked to forget it too (`forget`), once
@@ -383,7 +607,11 @@ export class RemoteSolver {
     this.send({ type: "state", running: false, id, forgotten: true });
   }
 
-  async pause({ id, run: of }) {
+  async pause({ id, run: of, load }) {
+    // Pressed before the configuration shown had a run: Run, if its start was sent, has made
+    // it by now (this waited for Run's answer), and it is paused; called off before, there is
+    // none.
+    if (!of && load === this.generation) of = this.id;
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
@@ -425,9 +653,11 @@ export class RemoteSolver {
     if (on) await this.redraw();
   }
 
-  /// Draws the run as it is now, unless the poll does.
+  /// Draws the run as it is now, unless the poll does; before the first Run of the configuration
+  /// shown has made its run (and while Run makes it), the run planned, asking the server nothing.
   async redraw() {
     const id = this.id;
+    if (!id && this.config) return this.plannedFrame(this.config);
     if (!id || this.polling) return;
     const current = () => !this.stopped && this.id === id;
     try {
@@ -448,6 +678,15 @@ export class RemoteSolver {
 
   async npy({ component }) {
     const id = this.id;
+    // Before the first Run made a run: the planned run's traces, none recorded, as a run set
+    // up has them.
+    if (!id && this.config) {
+      try {
+        return this.send({ type: "npy", component, bytes: this.config.planned.tracesNpy() });
+      } catch (e) {
+        return this.fail("download", e);
+      }
+    }
     const written = () => call("GET", run(id, `/outputs/${component}.npy`));
     try {
       // A run's traces as they are, or, once its wavefield is gone (results only, or let go
@@ -475,6 +714,7 @@ export class RemoteSolver {
 
   /// Starts an inversion on the server: the start's configuration, then its true model.
   async invert({ start, truth, name }) {
+    this.generation += 1;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "inversion.toml")}&kind=inversion`, start);
       await call("PUT", run(created.id, "/files/truth.toml"), truth);
@@ -490,6 +730,7 @@ export class RemoteSolver {
 
   /// Picks up an inversion already on the server: its start, its truth, where it is.
   async attachInversion(s) {
+    this.generation += 1;
     const start = await (await call("GET", run(s.id, "/config"))).text();
     const truth = await (await call("GET", run(s.id, "/files/truth.toml"))).text();
     this.inversion = s.id;
@@ -727,6 +968,48 @@ export class RemoteSolver {
     this.send({ ...progress, ...(peak === undefined ? {} : { peak }), view: v, section, slices, volume, clip, underlays, gather });
   }
 
+  /// The frame a run of configuration `c` set up and not yet stepped would send, planned on the
+  /// page: its progress at step 0 and, if pictures are live, the wavefield's zero sections (a
+  /// 3D view's three, |v| in a volume of one block that holds nothing), the model under each
+  /// the last frame didn't show, but a plane of more than MOST_NODES nodes', which has none
+  /// until Run (the info list says so), and the traces, none recorded. One after the other with
+  /// the frames, and only while `c` is still the configuration shown and has no run.
+  plannedFrame(c) {
+    const turn = this.frames.then(() => {
+      const current = () => !this.stopped && !this.id && this.config === c;
+      if (!current()) return;
+      const progress = { type: "frame", step: 0, totalSteps: c.info.steps, time: 0, speed: 0 };
+      if (!this.live) return this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
+      const { field, plane, index, at, show, gather: component } = this.view;
+      const v = { field, plane, index, at: [...at], show, gather: component };
+      const [nx, ny, nz] = c.info.points;
+      const size = { xy: [nx, ny], xz: [nx, nz], yz: [ny, nz] };
+      const sections = [];
+      const underlays = [];
+      const sent = this.underlaysSent.run === c ? this.underlaysSent.keys : new Set();
+      const keys = [];
+      for (const [plane, index] of cuts(v)) {
+        const [width, height] = size[plane];
+        sections.push({ width, height, clip: 0, values: new Float32Array(width * height) });
+        const key = `${plane} ${index}`;
+        keys.push(key);
+        if (sent.has(key)) continue;
+        const model = c.planned.underlay(plane, index);
+        if (model) underlays.push(underlayOf(key, model.width, model.height, model.values));
+      }
+      const volume = showsVolume(v) ? { width: 1, height: 1, depth: 1, stride: Math.max(nx, ny, nz), max: 0, clip: 0, values: new Uint8Array(1) } : null;
+      const { receivers, samples } = c.info;
+      const gather = v.gather ? { component: v.gather, receivers, samples, recorded: 0, values: new Float32Array(receivers * samples) } : null;
+      this.underlaysSent = { run: c, keys: new Set(keys) };
+      const { section, slices, clip } = gathered(v, sections, volume);
+      this.send({ ...progress, peak: 0, view: v, section, slices, volume, clip, underlays, gather });
+    });
+    this.frames = turn.catch(() => {});
+    return turn.catch((e) => {
+      if (!this.stopped && this.config === c) this.fail("view", e);
+    });
+  }
+
   /// The traces of `component` of run `of` as status `s` has them, fetching only the samples
   /// recorded since the last time, unless the run has ended (its traces are un-warped then,
   /// every sample changed) or the run or component is another: a copy of what is kept, for the
@@ -748,6 +1031,42 @@ export class RemoteSolver {
     return { component, receivers, samples, recorded, values: values.slice() };
   }
 }
+
+/// Why a configuration the page couldn't plan is set up on the server to show it (`load`), by
+/// config.js's `fallback`, for the info list.
+const FALLBACK = {
+  large: "These model files are too large for this page to plan; the server sets the run up to show it.",
+  spheres: "Its layers alone are unphysical, and only setting it up can say whether its spheres cover them; the server sets the run up to show it.",
+};
+
+/// What the info list says of planes the page planned no model under (more than MOST_NODES
+/// nodes), or null.
+function tooLargeForModel(info) {
+  const [nx, ny, nz] = info.points;
+  const over = [
+    ["x–y", nx * ny],
+    ["x–z", nx * nz],
+    ["y–z", ny * nz],
+  ].filter(([, nodes]) => nodes > MOST_NODES);
+  if (!over.length) return null;
+  const names = over.map(([name]) => name);
+  const planes = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} planes` : `${names[0]} plane`;
+  return `The model under the ${planes}, more than 4096 × 4096 nodes, is drawn once Run sets the run up.`;
+}
+
+const withNote = (note) => (note ? { note } : {});
+
+/// Why the server didn't make or start a run, in words: short of memory now (507), or what
+/// setting it up found (400); else as it says.
+function startWords(e) {
+  const message = String(e?.message ?? e);
+  if (e?.status === 507) return `the server hasn't the memory for it now (${message}); finished runs it holds can be deleted from the list of runs`;
+  if (e?.status === 400) return `the configuration has a problem: ${message}`;
+  return message;
+}
+
+/// A model file's name as a path under a run's `files/`.
+const filePath = (name) => name.split("/").map(encodeURIComponent).join("/");
 
 /// The note for an inversion the server no longer holds.
 const RESULTS_ONLY =
@@ -850,6 +1169,17 @@ export function runLabel(r, room = Infinity, width = (text) => text.length) {
   let label = `${whole} · ${rest}`;
   for (let keep = whole.length - 1; keep >= 3 && width(label) > room; keep--) label = `${whole.slice(0, keep)}… · ${rest}`;
   return label;
+}
+
+/// What the status line says of Run's model file `file` on its way to the server, the `index`th
+/// of `count` (a `sending` message): "Sending vp.npy, 2 of 3", the name cut short from its start
+/// (…, its end kept: the visitor's files tend to differ there) where the words would be wider
+/// than `room` by `width` (a canvas's measureText in the status line's font).
+export function sendingWords({ file, index, count }, room = Infinity, width = (text) => text.length) {
+  const words = (name) => `Sending ${name}, ${index} of ${count}`;
+  let said = words(file);
+  for (let keep = file.length - 1; keep >= 1 && width(said) > room; keep--) said = words(`…${file.slice(file.length - keep)}`);
+  return said;
 }
 
 /// An Underlay from the server's `/underlay` answer, `all` its floats: the shade, then vp, vs

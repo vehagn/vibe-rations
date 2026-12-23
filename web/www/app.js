@@ -4,7 +4,7 @@
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
 // and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
-import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, serverInfo } from "./remote.js";
+import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, sendingWords, serverInfo } from "./remote.js";
 import {
   ready as configReady,
   browserMemory,
@@ -17,6 +17,7 @@ import {
   modelFiles,
   modelOf,
   plan,
+  planned,
   withPrefix,
   readSettings,
   sizeOf,
@@ -262,7 +263,11 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   worker?.terminate();
   const url = new URL("./worker.js", import.meta.url);
   url.searchParams.set("threads", threads);
-  const solver = kind === "server" ? new RemoteSolver() : new Worker(url, { type: "module" });
+  // The server's solver shows a configuration as planned here, with its model files, until Run.
+  const solver =
+    kind === "server"
+      ? new RemoteSolver({ planned: async (text) => planned(text, await files.all(modelFiles(text))) })
+      : new Worker(url, { type: "module" });
   worker = solver;
   counted(solver);
   // The browser's inversion was this solver's configuration's; the server keeps its own.
@@ -442,7 +447,7 @@ const on = {
     } else state.restarting = null;
     state.switched = true;
   },
-  loaded({ info, toml, name, id }) {
+  loaded({ info, toml, name, id, note }) {
     if (toml !== undefined) {
       // An attached run: show its configuration, and its example if it is one, where it looks.
       state.fresh = true;
@@ -469,7 +474,7 @@ const on = {
     const fresh = state.fresh;
     setupView(info, { fresh });
     state.fresh = false;
-    showInfo(info);
+    showInfo(info, note);
     state.step = 0;
     state.totalSteps = info.steps;
     state.done = false;
@@ -491,6 +496,30 @@ const on = {
       if (document.hidden) state.autoplay = state.setups;
       else ask("run");
     }
+  },
+  /// The first Run of a configuration on the server has made its run and started it: the run
+  /// the page is on from now on, with the server's info, which may count other steps than the
+  /// plan where spheres hide a layer (AGENTS.md, "The model before Run is planned on the page").
+  started({ id, info }) {
+    state.runId = state.listed = id;
+    setInfo(info);
+    showInfo(info);
+    state.totalSteps = info.steps;
+    state.done = false;
+    updateProgress({ step: state.step, totalSteps: info.steps, time: state.progress?.time ?? 0, speed: 0 });
+    refreshRuns();
+    refreshPlan();
+  },
+  /// Run's model files on their way to the server, once they have taken a second: which one,
+  /// its name cut to the room of the widest status the line says otherwise, which a 320 px
+  /// phone holds; then the set-up.
+  sending({ file, index, count }) {
+    if (!state.running) return;
+    if (!file) return setStatus("busy", "Setting up on the server");
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = getComputedStyle($("#status")).font;
+    const width = (text) => ctx.measureText(text).width;
+    setStatus("busy", sendingWords({ file, index, count }, width("Starting the solver again"), width));
   },
   state({ running, done, id, forgotten }) {
     // Asked to run a run the solver has let go, never started and gone from the server or
@@ -649,6 +678,7 @@ const on = {
       view: "The picture failed",
       download: "The download failed",
       delete: "The run wasn't deleted",
+      start: "The run didn't start",
     }[during];
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
@@ -666,6 +696,8 @@ const on = {
       if (state.compute === "server") refreshRuns();
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
+    // Refused by the server at Run: nothing is left there, and Run can be pressed again.
+    if (during === "start") setStatus("error", "Not started");
     if (during === "run" && /blew up/.test(message)) {
       state.energy.blewUp = true;
       drawSpark();
@@ -1693,6 +1725,8 @@ function ask(type) {
   state.running = type === "run";
   state.asked = (state.requests += 1);
   if (type === "run") state.lead = "run";
+  // The first Run of a configuration on the server makes its run there, which takes a moment.
+  if (type === "run" && state.compute === "server" && !state.runId && state.info) setStatus("busy", "Setting up on the server");
   // The browser's inversion has a worker of its own: it stops after the unit under way.
   if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
   const until = type === "run" ? debug?.stop ?? undefined : undefined;
@@ -2833,8 +2867,10 @@ function setInfo(info) {
   syncMoveSource();
 }
 
-/// The run's grid, model and accuracy; none (null) when nothing is set up.
-function showInfo(info) {
+/// The run's grid, model and accuracy; none (null) when nothing is set up. `note`: what the
+/// server's solver says of how it is shown (remote.js: set up on the server to show it, or a
+/// plane too large for the page to draw the model under before Run).
+function showInfo(info, note = null) {
   if (!info) {
     $("#info").replaceChildren();
     $("#warnings").replaceChildren();
@@ -2865,6 +2901,7 @@ function showInfo(info) {
     ["Memory", formatBytes(info.memory_bytes)],
     // What steps it: the compiled update loops (plain, or AVX2 on the server's CPU), or a GPU.
     ["Kernels", info.device ?? `${info.kernels} loops`],
+    ...(note ? [["Note", note]] : []),
   ];
   $("#info").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));

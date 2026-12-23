@@ -1,11 +1,12 @@
 // The page's runs on `vibe-rations serve` (target/release/vibe-rations, or VIBE_RATIONS_BIN)
-// over their lives (decision D7): a run the page set up and never started goes with the page,
-// and is set up again when the page is brought back or is asked to run it once the server has
-// forgotten it or a restart has interrupted it; a started one, running or paused, outlives the
-// page; the list of the server's runs says what each is, in words that fit it, and shows the
-// one the page is on; a finished run attached from it shows what it has, its results only
-// once the server has let its wavefield go, with its files to download, and is deleted once
-// the visitor confirms. Each test file that serves the page has a server of its own (here
+// over their lives (decision D7): a configuration the page planned leaves nothing on the
+// server until Run; one it couldn't plan, set up there to show it and never started, goes with
+// the page, and is set up again when the page is brought back or is asked to run it once the
+// server has forgotten it or a restart has interrupted it; a started one, running or paused,
+// outlives the page; the list of the server's runs says what each is, in words that fit it,
+// and shows the one the page is on; a finished run attached from it shows what it has, its
+// results only once the server has let its wavefield go, with its files to download, and is
+// deleted once the visitor confirms. Each test file that serves the page has a server of its own (here
 // one, others where a test stops and starts one again, and one that forgets quickly).
 // Skipped, saying why, when the binary isn't built: `cargo build --release` first.
 
@@ -31,6 +32,23 @@ const long = (await readFile(new URL("../../examples/explosion.toml", import.met
   "duration = 4.0",
 );
 assert.match(long, /^duration = 4\.0/m);
+// A thin layer no rock could be (vs over 0.87 vp), which a sphere covers whole: the page can't
+// plan it (only a set-up can say whether the sphere hides every node of it), so the server
+// sets it up, paused, to show it (remote.js's `setUpToShow`), as it did every configuration
+// before the page planned. Not among fixtures/, whose every configuration planned.rs's tests
+// plan.
+const hidden = [
+  "[grid]\npoints = [41, 37, 33]\nspacing = 10.0\n[time]\nduration = 0.05",
+  "[boundary]\npml_width = 6\nfree_surface = true\n[model]\ninterfaces = \"nodes\"",
+  ...[
+    [0, 2000, 1000, 2000],
+    [95, 4800, 4500, 2600],
+    [115, 2200, 1100, 2050],
+  ].map(([top, vp, vs, rho]) => `[[model.layer]]\ntop = ${top}.0\nvp = ${vp}.0\nvs = ${vs}.0\nrho = ${rho}.0`),
+  "[[model.sphere]]\ncenter = [200.0, 180.0, 105.0]\nradius = 270.2313823384332\nvp = 2500.0\nvs = 1300.0\nrho = 2100.0",
+  '[[source]]\nposition = [200.0, 180.0, 160.0]\nexplosion = 1e12\nwavelet = { kind = "ricker", frequency = 25.0 }',
+  '[receivers]\ncomponents = ["vz"]\n[[receivers.line]]\nfrom = [80.0, 180.0, 0.0]\nto = [320.0, 180.0, 0.0]\ncount = 9',
+].join("\n");
 
 /// `vibe-rations serve` on `data` with `args` besides, listening on `listen` (any free port by
 /// default): { url, stop() }.
@@ -174,17 +192,67 @@ async function onPage(name, { url = server.url, ...options }, check) {
   assert.deepEqual(errors, [], "unexpected errors");
 }
 
-test("a page closed with the run it set up never started leaves no run on the server", SLOW, () =>
+/// Shows `hidden`, which the server sets up to show, on `page`, and waits until it is: its run.
+async function showHidden(page, base = server.url) {
+  const mark = await lib.statusMark(page);
+  await lib.applyConfig(page, hidden);
+  await lib.waitStatus(page, "Ready to run", { since: mark });
+  const run = await newest(base);
+  assert.deepEqual([run.phase, run.started], ["paused", false]);
+  return run;
+}
+
+test("a page closed before Run leaves nothing on the server, as it made nothing there", SLOW, async () => {
+  const before = (await api("GET", "api/runs")).body.map((r) => r.id);
+  const asked = [];
+  const prepare = (page) => page.on("request", (r) => /\/api\/runs/.test(r.url()) && r.method() !== "GET" && asked.push(`${r.method()} ${r.url()}`));
+  await onPage("runs-close-planned", { prepare }, async (page) => {
+    await lib.waitReady(page);
+    await page.close();
+  });
+  await lib.sleep(500);
+  assert.deepEqual(asked, []);
+  assert.deepEqual((await api("GET", "api/runs")).body.map((r) => r.id), before);
+});
+
+test("a page closed with the run it set up to show never started leaves no run on the server", SLOW, () =>
   onPage("runs-close-unstarted", {}, async (page) => {
     await lib.waitReady(page);
-    const run = await newest();
-    assert.equal(run.phase, "paused");
-    assert.equal(run.started, false);
+    const run = await showHidden(page);
+    // The info list says why it is on the server.
+    await page.click("#tab-run");
+    const note = await page.evaluate(() => [...document.querySelectorAll("#info dt")].find((dt) => dt.textContent === "Note")?.nextSibling.textContent);
+    assert.match(note ?? "", /^Its layers alone are unphysical, .*; the server sets the run up to show it\.$/);
     await page.close();
     // The page asked as it went: the server forgets such a run itself only after an hour.
     await until("the run to be forgotten", async () => (await api("GET", `api/runs/${run.id}`)).status === 404, 5000);
   }),
 );
+
+test("a page brought back from the back-forward cache asks the server nothing for what it planned", SLOW, () => {
+  const asked = [];
+  const prepare = (page) => page.on("request", (r) => /\/api\/runs/.test(r.url()) && r.method() !== "GET" && asked.push(`${r.method()} ${r.url()}`));
+  return onPage("runs-back-planned", { prepare }, async (page) => {
+    await lib.waitReady(page);
+    // Headless Chromium under Playwright keeps no page in its back-forward cache (going back
+    // loads it afresh), so the page is told it was hidden and brought back as it would be.
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await lib.sleep(500);
+    assert.deepEqual(asked, []);
+    assert.equal(await page.textContent("#status"), "Ready to run");
+    // And Run makes its run: one, its start not paused.
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    assert.equal(asked.filter((r) => /^POST \S*\/api\/runs\?name=/.test(r)).length, 1, asked.join(", "));
+    assert.deepEqual(asked.filter((r) => /\/start\b/.test(r)).map((r) => r.replace(/^.*\/start/, "start")), ["start"]);
+    // Gone with the page, which it outlives: runs share the machine with the other tests.
+    const run = await newest();
+    await page.close();
+    await api("DELETE", `api/runs/${run.id}`);
+  });
+});
 
 test("a page brought back from the back-forward cache sets up again the run that went as it left", SLOW, () => {
   // Pictures of the run that went, on their way as it went, find it gone.
@@ -192,7 +260,7 @@ test("a page brought back from the back-forward cache sets up again the run that
   const allow = { test: (error) => gone !== null && / 404 /.test(error) && error.includes(`/api/runs/${gone}/`) };
   return onPage("runs-back", { allow }, async (page) => {
     await lib.waitReady(page);
-    const run = await newest();
+    const run = await showHidden(page);
     gone = run.id;
     // Headless Chromium under Playwright keeps no page in its back-forward cache (going back
     // loads it afresh), so the page is told it was hidden and brought back as it would be.
@@ -211,7 +279,7 @@ test("a page brought back from the back-forward cache sets up again the run that
   });
 });
 
-test("Run on the run the page set up, once the server has forgotten it, sets it up again and runs it", SLOW, async () => {
+test("Run on the run the page set up to show, once the server has forgotten it, sets it up again and runs it", SLOW, async () => {
   // A server that forgets a run never started a second after the last word about it, where
   // the default waits an hour.
   const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
@@ -220,7 +288,7 @@ test("Run on the run the page set up, once the server has forgotten it, sets it 
     // The 404 that Run gets for the run gone is how the page learns of it.
     await onPage("runs-forgotten", { url: quick.url, allow: /404\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
       await lib.waitReady(page);
-      const run = await newest(quick.url);
+      const run = await showHidden(page, quick.url);
       // The list of runs is no word about any of them.
       const listed = async () => (await api("GET", "api/runs", quick.url)).body.some((r) => r.id === run.id);
       await until("the server to forget the run", async () => !(await listed()), 10_000);
@@ -245,9 +313,10 @@ test("Run on the run the page set up, once the server has forgotten it, sets it 
 });
 
 /// Opens the page on a server of its own, stopped and started again on the same address under
-/// the open page once the page has set its run up, and runs `check(page, run, base)`: the
-/// page's run, interrupted before anyone started it, and the server's address. The 409 that
-/// Run gets for the run interrupted is how the page learns of it.
+/// the open page once the page has set its run up to show a configuration it couldn't plan
+/// (`hidden`), and runs `check(page, run, base)`: the page's run, interrupted before anyone
+/// started it, and the server's address. The 409 that Run gets for the run interrupted is how
+/// the page learns of it.
 async function afterRestart(name, check) {
   const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
   let other = await serve(where);
@@ -261,7 +330,7 @@ async function afterRestart(name, check) {
   try {
     await onPage(name, { url: other.url, prepare, allow: /409\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
       await lib.waitReady(page);
-      const run = await newest(other.url);
+      const run = await showHidden(page, other.url);
       let since = Date.now();
       await until("the page's requests to be in", async () => {
         if (pending) since = Date.now();
@@ -382,12 +451,13 @@ test("a page closed with its run started, running or paused, leaves the run goin
         let mark = await lib.statusMark(page);
         await lib.applyConfig(page, long);
         await lib.waitStatus(page, "Ready to run", { since: mark });
-        const run = await newest();
-        runs.push(run.id);
         await page.click("#tab-run");
         mark = await lib.statusMark(page);
         await page.click("#run");
         await lib.waitStatus(page, "Running", { since: mark });
+        // Made by Run.
+        const run = await newest();
+        runs.push(run.id);
         await lib.waitStep(page, 5);
         if (paused) {
           mark = await lib.statusMark(page);
@@ -412,12 +482,11 @@ test("the list of runs says what each is in words that fit it, on a phone and a 
   try {
     await onPage("runs-list", { viewport: { width: 360, height: 800 } }, async (page) => {
       await lib.waitReady(page);
-      const own = await newest();
       let list = await listed(page, done.id);
-      // The run the page set up, never started, shown; the one run to its end, named.
-      assert.equal(list.shown, own.id);
+      // The configuration the page shows isn't a run before Run: none shown; the one run to
+      // its end, named.
+      assert.equal(list.shown, "");
       const text = new Map(list.options);
-      assert.equal(text.get(own.id), "explosion · not started");
       assert.match(text.get(done.id), /^a-config.* · done$/);
       assert.match(list.options[0][1], /^\d+ runs? on the server$/);
       assert.deepEqual(await page.evaluate(unfitting), [], "on a 360 px phone");
@@ -431,8 +500,6 @@ test("the list of runs says what each is in words that fit it, on a phone and a 
       assert.ok(await page.isVisible("#server-run"));
       assert.ok(await page.isHidden("#server-run-note"));
       await lib.waitUntil(page, "its outputs", () => /^Outputs: \d+ files?, /.test(document.querySelector("#server-run-summary").textContent));
-      // The run the page had set up to show and never started went when this one came.
-      await until("the page's run never started to go", async () => (await api("GET", `api/runs/${own.id}`)).status === 404);
       // Drawn in a laptop's sidebar, the narrowest it is drawn, its words are fitted again.
       await page.setViewportSize({ width: 1280, height: 900 });
       await lib.waitUntil(page, "the list's words to fit a laptop's sidebar", `(${unfitting})().length === 0`);
@@ -458,16 +525,7 @@ test("a finished run whose wavefield the server let go shows its results only, i
     const before = (await api("GET", `api/runs/${done.id}`, other.url)).body;
     assert.deepEqual([before.phase, before.live], ["done", false]);
     const asked = [];
-    const prepare = async (page) => {
-      page.on("request", (r) => asked.push(new URL(r.url())));
-      // The model under the section of the run the page sets up, held back, is still on its way
-      // when the page attaches to another: the run it set up is forgotten once that is in, not
-      // before (it would find the run gone, a 404).
-      await page.route(/\/underlay\?/, async (route) => {
-        await lib.sleep(1500);
-        await route.continue();
-      });
-    };
+    const prepare = (page) => page.on("request", (r) => asked.push(new URL(r.url())));
     await onPage("runs-results-only", { url: other.url, prepare }, async (page) => {
       await lib.waitReady(page);
       assert.match(new Map((await listed(page, done.id)).options).get(done.id), /^tiny · done · results only$/);
@@ -481,8 +539,6 @@ test("a finished run whose wavefield the server let go shows its results only, i
       assert.equal(await page.inputValue("#server-runs"), done.id);
       assert.ok(await page.isVisible("#server-run-note"));
       await lib.waitUntil(page, "its outputs", () => /^Outputs: \d+ files?, /.test(document.querySelector("#server-run-summary").textContent));
-      // Asked of it, not of the run the page set up, whose first frame may still be asking for
-      // its own after `from` (one run in 10 to 16 counted its underlay).
       const drawn = asked.slice(from).filter((u) => u.pathname.startsWith(`/api/runs/${done.id}/`) && /\/(section|underlay|gather|volume)$/.test(u.pathname));
       assert.deepEqual(drawn.map(String), []);
       // Its files, each a download: vz's traces as the server has them.
@@ -498,7 +554,7 @@ test("a finished run whose wavefield the server let go shows its results only, i
       await page.click("#server-run-delete");
       await lib.sleep(500);
       assert.equal((await api("GET", `api/runs/${done.id}`, other.url)).status, 200);
-      // Confirmed: it goes, and the page sets its configuration up afresh, a run of its own.
+      // Confirmed: it goes, and the page shows its configuration afresh, planned, with no run.
       let question;
       page.once("dialog", (dialog) => {
         question = dialog.message();
@@ -512,12 +568,11 @@ test("a finished run whose wavefield the server let go shows its results only, i
       // From the keyboard, the place kept: the list, not the page.
       assert.equal(await page.evaluate(() => document.activeElement.id), "server-runs");
       assert.equal((await api("GET", `api/runs/${done.id}`, other.url)).status, 404);
-      const again = await newest(other.url);
-      assert.notEqual(again.id, done.id);
-      assert.equal(again.started, false);
-      const list = await listed(page, again.id);
-      assert.ok(!list.options.some(([id]) => id === done.id));
-      assert.equal(list.shown, again.id);
+      assert.deepEqual((await api("GET", "api/runs", other.url)).body, []);
+      await page.$eval("#server-runs", (select) => select.blur());
+      await page.focus("#server-runs");
+      await lib.waitUntil(page, "the list without it", (id) => ![...document.querySelector("#server-runs").options].some((o) => o.value === id), done.id);
+      assert.equal(await page.inputValue("#server-runs"), "");
       assert.ok(await page.isHidden("#server-run"));
     });
   } finally {

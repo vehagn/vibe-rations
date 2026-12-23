@@ -242,7 +242,7 @@ test("where the page may not write the clipboard, Copy link shows the link, sele
   }
 });
 
-test("on a run server's page, a link opened waits for Apply to set its run up there, and Copy link says so", { ...SLOW, skip: unbuilt }, async () => {
+test("on a run server's page, a link opened waits for Apply, and Run sets its run up there, as Copy link says", { ...SLOW, skip: unbuilt }, async () => {
   const served = await runServer();
   try {
     const clipboard = { context: { permissions: ["clipboard-read", "clipboard-write"] } };
@@ -256,12 +256,12 @@ test("on a run server's page, a link opened waits for Apply to set its run up th
       await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
       assert.equal(
         await page.textContent("#share-said"),
-        "Copied a link that opens this configuration as it is now; opened on this run server, it is set up there once Apply is pressed.",
+        "Copied a link that opens this configuration as it is now; opened on this run server, it waits for Apply, and Run sets it up there.",
       );
       link = await page.evaluate(() => navigator.clipboard.readText());
     });
-    // Whoever sends a link chooses its size, and a run set up takes the server's memory, which
-    // other people's runs share: nothing is asked of the server until the visitor applies it.
+    // Opened, nothing is asked of the server: the link's configuration waits for Apply, then
+    // is planned on the page, and Run makes its run.
     const runs = (await served.api("api/runs")).map((r) => r.id);
     const asked = [];
     const prepare = (page) => page.on("request", (r) => r.method() === "POST" && asked.push(new URL(r.url()).pathname));
@@ -278,7 +278,12 @@ test("on a run server's page, a link opened waits for Apply to set its run up th
       await lib.waitStatus(page, "Ready to run", { since: mark });
       assert.equal(await page.inputValue("#editor"), text);
       assert.ok(await page.isHidden("#changes"));
-      // Set up on the server, as the file it is listed as.
+      assert.deepEqual(asked.filter((path) => path.startsWith("/api/runs")), []);
+      // Run sets it up on the server, as the file it is listed as.
+      const ran = await lib.statusMark(page);
+      await page.click("#tab-run");
+      await page.click("#run");
+      await lib.waitStatus(page, "Running", { since: ran });
       const run = (await served.api("api/runs")).find((r) => !runs.includes(r.id));
       assert.equal(run.name, "shared.toml");
       assert.equal(await served.api(`api/runs/${run.id}/config`), text);
