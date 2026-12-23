@@ -464,9 +464,21 @@ test("on a laptop's screen the gather is on the first screen, beside the section
   ]) {
     await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
       await lib.waitReady(page);
-      await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
-      await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
-      const [gather, section] = [await box(page, "#gather"), await box(page, "#section")];
+      // Measured in the page once the scale, the key and the gather's axes are drawn, while
+      // the run plays: done (or paused), the replay's controls sit under the section and the
+      // gather starts lower (at 1100 × 800, 18% of it on the first screen against 35%), and a
+      // slow page measured a request at a time found the paced run over (23% in CI, twice).
+      const measured = await lib.waitUntil(page, "the scale, the key and the gather's axes", () => {
+        if (document.querySelector("#section-legend").hidden || document.querySelector("#key").hidden) return null;
+        if (!(window.__drawn.gather ?? []).some((d) => d.rotated)) return null;
+        const box = (selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
+        };
+        return { gather: box("#gather"), section: box("#section"), playing: document.querySelector("#replay").hidden };
+      });
+      assert.ok(measured.playing, "the run was over before the gather was drawn");
+      const { gather, section } = measured;
       const at = `at ${viewport.width} × ${viewport.height}`;
       if (viewport.width >= 1200) {
         assert.ok(gather.bottom <= viewport.height, `the gather ends at ${gather.bottom} ${at}`);
