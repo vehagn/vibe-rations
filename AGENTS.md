@@ -778,8 +778,8 @@ doesn't show.
   fill and again after a plan: the points' table is shown only after its rows are filled,
   and the badge above can change its lines when a plan comes.
 
-- **A link waits for Apply on a run server's page** (M7, the form's review, 2026-12-18; the
-  `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
+- **A link opens at once on a run server's page, unless the page can't plan it** (M7, the
+  form's review, 2026-12-18, and B3's, 2026-12-23; the `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
   opened it, as an opened file is; on a page `vibe-rations serve` serves, that set the run
   up on the server with no click: a link of 1.49 KB for a 301 × 301 × 201 grid took the
   server from 7 to 795 MiB as the page loaded, held until the page was left. Whoever sends a
@@ -796,10 +796,21 @@ doesn't show.
   "Edited, not applied yet" is. **Since B3 (2026-12-23) the reason is gone, the wait not**:
   Apply plans the link's configuration on the page and nothing reaches the server until Run
   (the note "The page's runs on the server"), so what a link costs is the visitor's own page,
-  a plan and a plane at most 4096 × 4096 nodes; whether a link may now open at once is the
-  owner's decision, not taken. Copy link's words follow what Apply does now: "opened on this
-  run server, it waits for Apply, and Run sets it up there" (they said it was "set up there
-  once Apply is pressed").
+  a plan and a plane at most 4096 × 4096 nodes. **So a link opens at once there too**
+  (2026-12-23, the owner's decision), planned on the page and nothing on the server before
+  Run, **except one the page can't plan** (`planned()`'s `fallback`: model files too large
+  for its WebAssembly, layers unphysical under spheres), which the server would set up,
+  paused, to show it, and which still waits for Apply. `openShared` puts the text in the
+  editor without setting it up, plans it (`serverDecides`), then sets it up if the page can
+  plan it and nothing has taken its place meanwhile (a ticket of `exampleLoads`, the
+  editor's text); the plan and its survey are the next `planned()`'s, so the check costs
+  nothing more. The Apply bar is hidden while it plans (`state.linkPlanning`), else it
+  flashed "From a link" for every link. Any other refusal (a missing model file, a model no
+  rock could be) is the set-up's to say, as in the browser. Copy link's words: "opened on
+  this run server, Run sets it up there" (they said "it waits for Apply, and Run sets it up
+  there", and before B3 "set up there once Apply is pressed"). `editor.test.mjs` holds both:
+  a link opened with nothing asked of the server before Run, and runs.test's `hidden`
+  waiting with "From a link, not set up yet" until Apply sets it up there, paused.
 
 - **A configuration's error is said at its place, under the editor** (M7, the editor,
   2026-12-18; the `web-app` skill, "The editor"). (1) **The place as the editor counts it**
@@ -861,8 +872,9 @@ doesn't show.
   doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.
   (3) **Opened as a file is**: under "Yours" as `shared.toml` (`openConfiguration`), its
   model files the visitor's to open (a link can't carry them, and Copy link says so, naming
-  them); on a run server's page it waits for Apply (the note above, "A link waits for Apply
-  on a run server's page"). The refusal is said again once the example set up in its place is (`state.notice`), as
+  them); on a run server's page too, unless the page can't plan it, which waits for Apply
+  (the note above, "A link opens at once on a run server's page, unless the page can't plan
+  it"). The refusal is said again once the example set up in its place is (`state.notice`), as
   that set-up clears the error box. (4) **The address keeps the link until another
   configuration takes its place** (an example chosen, a `.toml` opened, a server's run
   attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the

@@ -160,8 +160,10 @@ in the page's address (after `#config=`, compressed as raw DEFLATE by the browse
 `CompressionStream` and written in base64url; a hash isn't sent when the page is fetched)
 and copies that link. Opened, it puts the same text in the editor and sets it up as an
 opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations serve`
-serves, it waits for **Apply** to set the run up on that server ("From a link, not set up
-yet"), since whoever sent the link chose its size and the server's memory is shared. A link
+serves too, planned on the page, and **Run** sets its run up on that server. One the page
+can't plan, which the server would set up to show it, waits for **Apply** ("From a link,
+not set up yet"), since whoever sent the link chose its size and the server's memory is
+shared. A link
 can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
 names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
 refused in words, and the page's example is set up instead. A configuration that doesn't

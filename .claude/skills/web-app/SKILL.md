@@ -219,11 +219,13 @@ solver…". Check:
 - **The editor:** Copy link (`#share-link`, under the configuration) puts it in the
   address as `#config=…` and copies it (or shows it in `#share-text`, selected, where the
   page may not write the clipboard), saying so in `#share-said` (on a run server's page,
-  that opened there it waits for Apply, and Run sets it up there; with model files, that a
+  that opened there Run sets it up there; with model files, that a
   link can't
   carry them, naming them); the link opened in a new page has the same text, set up, under
-  "Yours" as `shared.toml` (on a run server's page, not set up until Apply, the Apply bar
-  saying "From a link, not set up yet", and nothing asked of the server before); a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
+  "Yours" as `shared.toml` (on a run server's page too, planned there, nothing asked of the
+  server before Run; one the page can't plan, `planned()`'s `fallback`, not set up until
+  Apply, the Apply bar saying "From a link, not set up yet", and hidden while `openShared`
+  plans it to find out); a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
   refused in the red box, which stays after the example set up instead, and a link pasted
   over the page's own address opens without a reload; a text that doesn't read says why
   in `#editor-error` under it ("Line 22, column 1: unknown field `durationx`, …", a polite

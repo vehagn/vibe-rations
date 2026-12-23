@@ -10294,8 +10294,9 @@ goes a depth at a time for 30 ms between the page's turns and is kept for the sa
 files. AGENTS.md's notes "The model before Run is planned on the page" and "The page's runs
 on the server" say the rest. Not done: the plan of whole-grid files is still one task (182
 ms, 965 slowed); a set-up longer than the start's patience (20 s) reads "Reconnecting…"
-until the start sent again finds it started; whether a link may now open at once, rather
-than wait for Apply, is the owner's decision.
+until the start sent again finds it started. Whether a link may now open at once, rather
+than wait for Apply, was the owner's decision: at once (2026-12-23), but for a link the
+page can't plan, which the server would set up to show it and which still waits.
 
 **Reproduce.** `cargo test --release -p vibe-rations-web planned` (Marmousi2's after `just
 marmousi2`); `node --test web/e2e/before-run.test.mjs` after `cargo build --release` and

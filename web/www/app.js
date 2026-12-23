@@ -192,8 +192,10 @@ const state = {
   // the page was opened with wasn't, under the example set up in its place.
   notice: null,
   // A link's configuration put in the editor on a run server's page and not set up there
-  // until applied (`openShared`), which the Apply bar says while it is the text.
+  // until applied, as the page can't plan it (`openShared`), which the Apply bar says while it
+  // is the text; and one being planned to find out, the Apply bar hidden meanwhile.
   linkWaits: null,
+  linkPlanning: null,
   // The run on the server, and the inversion there, for the commands; and the one of them the
   // list of the server's runs shows, the one set up or attached last.
   runId: null,
@@ -998,12 +1000,42 @@ function refuseLink(why) {
 
 /// A configuration from a link, set up as an opened file is (`openConfiguration`): listed
 /// under "Yours" and chosen, edited from scratch, and set up where it looks. On a run
-/// server's page it waits for Apply, as an edit does: whoever sent the link chose its size,
-/// not whoever opens it, and a run set up there takes the server's memory, which other
-/// people's runs share (short of it, the server lets their finished runs' wavefields go
-/// first), so nothing is asked of the server until the visitor asks. It stays in the
-/// address, so a reload opens it again.
-const openShared = (text) => openConfiguration(SHARED, text, [], { setUp: state.compute !== "server" });
+/// server's page too, as set up there is planned on the page and asks nothing of the server
+/// until Run (remote.js's `load`), unless the page can't plan it (`serverDecides`): that one
+/// the server would set up, paused, to show it, so it waits for Apply, as an edit does.
+/// Whoever sent the link chose its size, not whoever opens it, and a run set up there takes
+/// the server's memory, which other people's runs share (short of it, the server lets their
+/// finished runs' wavefields go first), so nothing is asked of the server until the visitor
+/// asks. It stays in the address, so a reload opens it again.
+async function openShared(text) {
+  if (state.compute !== "server") return openConfiguration(SHARED, text, []);
+  // Shown first, with the model files the visitor opened for it, which its plan takes.
+  openConfiguration(SHARED, text, [], { setUp: false });
+  const ticket = exampleLoads;
+  state.linkPlanning = text;
+  markEdited();
+  // Anything put in its place since (an example, a file, Apply, another link) or an edit
+  // has the last word.
+  const current = () => ticket === exampleLoads && editor().value === text;
+  const waits = await serverDecides(text, () => !current());
+  if (state.linkPlanning === text) state.linkPlanning = null;
+  if (waits || !current()) return markEdited();
+  load(text, { fresh: true });
+}
+
+/// Whether the page can't plan `text` though it may run (config.js's `planned`, its error's
+/// `fallback`): model files too large for its WebAssembly, or layers that are unphysical under
+/// spheres that may hide them. A run server's page would set such a configuration up on the
+/// server to show it (remote.js's `setUpToShow`). Any other refusal is said by the set-up, as
+/// in the browser. The plan and the survey it makes are planned()'s next, not made again.
+async function serverDecides(text, abandoned) {
+  try {
+    (await planned(text, await files.all(modelFiles(text)), { abandoned })).free();
+    return false;
+  } catch (e) {
+    return Boolean(e?.fallback);
+  }
+}
 
 // A link pasted over the page's own address changes only its hash: no reload, so it is opened
 // here. The page's own changes to the hash (Copy link) go through replaceState, which fires
@@ -1119,9 +1151,9 @@ function edited({ wait = 0 } = {}) {
 /// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
 /// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
 /// up there is nothing to revert to. A link's configuration waiting on a run server's page
-/// says why it waits.
+/// says why it waits, and one being planned to find out whether it must shows nothing yet.
 function markEdited() {
-  $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  $("#changes").hidden = state.linkPlanning === editor().value || sameRun(editor().value, state.loading ?? state.loaded ?? "");
   writeText($("#changes-said"), state.linkWaits === editor().value ? "From a link, not set up yet" : "Edited, not applied yet");
   $("#revert").hidden = state.loaded === null;
 }
