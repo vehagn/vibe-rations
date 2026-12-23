@@ -8975,6 +8975,58 @@ on four cloud cores, `sensitivity_and_one_step` (5 minutes) and
 report's experiment `attenuation/born-quality` is that command, and
 `verification/identities` records the two checks against differences.
 
+## 2026-12-20 — Marmousi2: the true top held fixed
+
+**Question.** The true-top control (2026-11-28) left one run open. Hold the truth under the
+seafloor fixed, so that the inversion can't trade with it: does the update below 750 m then
+turn towards the truth? If it does, a shallow model from the data, then held, is the order
+of work; if it doesn't, the remedy has to act on the misfit below the top.
+
+**Method** (`studies/marmousi2_study.rs`: `fixed_true_top_l2`, `west_fixed_true_top_l2`).
+`true_top_l2`'s start (the truth at 475–700 m, halfway at 725 m, the smooth start from
+750 m) with `fixed_above = 750`, so the top and its halfway node stay as they start and only
+the nodes from 750 m down move. Five L2 iterations, as before. On gauss's CPU with ten
+threads, 5,798 and 5,962 s (915–940 s an iteration).
+
+**Results.** After five iterations, error ratio and cosine with the true update against the
+smooth start, and the misfit left of its own start's and of the smooth start's; the rows
+with the top left free are the 2026-11-28 entry's:
+
+| | L2 left | | 500–750 m | 750–1000 m | 1000–1500 m | 1500–2500 m | 2500–3125 m |
+|---|---|---|---|---|---|---|---|
+| central, top held | 51.1%, 17.3% | $v_p$ | 0.165, +0.99 | 0.954, +0.31 | 0.999, +0.07 | 0.999, +0.04 | 1.003, −0.21 |
+| | | $v_s$ | 0.164, +0.99 | 1.013, +0.12 | 1.041, −0.05 | 0.994, +0.19 | 0.999, +0.23 |
+| central, top free | 31.3%, 10.6% | $v_p$ | 0.235, +0.97 | 0.959, +0.28 | 1.002, +0.08 | 0.999, +0.05 | 1.004, −0.20 |
+| | | $v_s$ | 0.226, +0.97 | 1.056, +0.10 | 1.076, −0.03 | 0.991, +0.19 | 0.998, +0.22 |
+| west, top held | 14.4%, 4.7% | $v_p$ | 0.130, +0.99 | 1.346, +0.15 | 1.176, +0.23 | 0.997, +0.08 | 1.013, −0.34 |
+| | | $v_s$ | 0.149, +0.99 | 0.935, +0.57 | 0.955, +0.36 | 0.999, +0.08 | 0.995, +0.31 |
+| west, top free | 21.9%, 7.1% | $v_p$ | 0.284, +0.96 | 1.156, +0.14 | 1.030, +0.21 | 0.998, +0.07 | 1.007, −0.32 |
+| | | $v_s$ | 0.289, +0.96 | 1.017, +0.43 | 0.938, +0.36 | 0.999, +0.07 | 0.997, +0.30 |
+
+- *Held, the top stays the truth*, where left free it was spoilt. The data are then fitted
+  less in the centre (51.1% of the start's misfit left against 31.3%) and more in the west
+  (14.4% against 21.9%).
+- *In the centre $v_s$ below 750 m still moves away, only less far.* Its error ratios are
+  1.013 and 1.041 at 750–1000 and 1000–1500 m, against 1.056 and 1.076 with the top free
+  and `l2`'s 1.095 and 1.070. From $r^2 = 1 - 2s\cos\theta + s^2$ the update is 0.32 and
+  0.24 times as long as the true one, where the free top's was 0.45 and 0.37. It is
+  shorter, and still at a right angle to the truth (cosines +0.12 and −0.05). $v_p$ gains a
+  little at 750–1000 m (0.954, +0.31).
+- *In the west the trade moves down.* $v_p$ ends at 1.346 and 1.176 at 750–1000 and
+  1000–1500 m, against 1.156 and 1.030 with the top free and `west_l2`'s 0.988 and 0.986.
+  What the free top took now goes into $v_p$ under it. $v_s$ gains at 750–1000 m (0.935,
+  cosine +0.57, against 1.017 free) and holds at 1000–1500 m (0.955 against 0.938).
+- Below 1500 m no band moves by more than 1.3%, as in every run before.
+
+**Decision.** Holding the true top fixed doesn't turn the deeper update towards the truth.
+In the centre $v_s$ still drifts away, only less far, and in the west $v_p$ takes up what the
+top gave. So, by the 2026-11-28 entry's test, a shallow model from the data, then held, is
+not worth building first. The remedy has to act on the misfit below the top: the soft-seabed
+staging of the literature, $v_p$ before $v_s$ and $v_z$ before $v_x$.
+
+**Reproduce:** `just marmousi2-study fixed_true_top_l2` and `west_fixed_true_top_l2`, about
+1 h 40 min each on gauss's CPU, after `just marmousi2`.
+
 ## 2026-12-21 — The Born run and the Hessian for a change of Q
 
 **Question.** The quality factors are unknowns of the inversion with an exact gradient
@@ -9230,6 +9282,82 @@ the_hessian_between_nodes_is_the_products` (both physics tests; `verification/id
 records `hessian_block_with_q` and `hessian_block_for_q`), and `cargo test --release --lib
 cuda::tests::the_hessian_between_nodes` (the kernels on the host; with PoCL,
 `OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian_between_nodes`).
+
+## 2026-12-21 — Error bars with denser lines of shots: LOH.1 and Gullfaks
+
+**Question.** The posteriors on LOH.1 (2026-12-02: 16 shots 500 m apart) and Gullfaks
+(2026-12-04: 5 shots 2 km apart) took the surveys as built. How far do the error bars shrink
+with a denser line over the same span? Data alone would give the square root of the ratio of
+shots. And does the approximation still hold at the same cap?
+
+**Method.** LOH.1: `loh1_shots::loh1_denser_shots` (`studies/hessian_study/loh1_shots.rs`,
+`loh1_posterior`'s true-model case with `LOH1_SHOTS` shots, 31 by default, kept out of
+`loh1_posterior.rs` so that the report's `hessian/posterior-loh1` stays current). 31 shots
+250 m apart over the same 7.5 km; the same 76 receivers, prior, noise levels and cap of 768
+products. On noether's CPU with six threads: 768 products in 27,423 s, 35.7 s each. Gullfaks:
+`section_posterior`'s windows at 750, 1500 and 2250 m with the 1 km halo and 384 products.
+The configuration is the maintainer's, with its five sources replaced by seventeen copies of
+the first, 500 m apart from x = 1000 to 9000 m. The 1500 m window ran on gauss's GTX 1080
+(four streams), 750 m on gauss's CPU (ten threads) and 2250 m on noether's CPU (six threads).
+The comparison is the report's `hessian/posterior-gullfaks`, five shots at 384 products.
+
+**Results.** LOH.1, error bars over the prior's at 30% noise, 31 shots | 16 shots
+($\sqrt{16/31} = 0.72$):
+
+| depth | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|
+| 250 m | 0.045 \| 0.056 | 0.017 \| 0.022 | 0.045 \| 0.061 |
+| 750 m | 0.063 \| 0.080 | 0.028 \| 0.036 | 0.127 \| 0.165 |
+| 1500 m | 0.275 \| 0.312 | 0.125 \| 0.144 | 0.335 \| 0.395 |
+| 2500 m | 0.532 \| 0.589 | 0.424 \| 0.468 | 0.497 \| 0.565 |
+
+- Down to 1 km the error bars shrink to 0.73–0.83 of the 16-shot ones, near the square
+  root. From 1.5 km down, where the prior rules, they shrink only to 0.85–0.94. The median
+  ratio over depth is 0.88, 0.87 and 0.85 for $v_p$, $v_s$ and $\rho$ at 30%, and 0.88,
+  0.85 and 0.89 at 100%.
+- Deep blobs come back further at 100% noise: $\rho$ at 2 km 0.40 against 0.29, $v_p$ at
+  2.5 km 0.47 against 0.38, $v_s$ 0.61 against 0.53. Above 1 km both lines return
+  0.95–1.00, except $\rho$ at 1 km (0.83 against 0.75).
+- The cross-talk stays: $v_p$–$v_s$ +0.65 at 1.25 km, $v_p$–$\rho$ −0.42 to −0.47 from 1.5
+  to 2.5 km at 30%. The 16-shot run had +0.60 and −0.33 to −0.43.
+- The dof rise by 15% at 100% (272 against 238) and 8% at 30% (388 against 358). Both runs
+  stop at the cap, and the left-out bound is twice the 16-shot run's at every level (272
+  against 139 at 100%, 3,021 against 1,543 at 30%).
+
+Gullfaks, the window's mean error bar over the prior's, 17 shots | 5 shots
+($\sqrt{5/17} = 0.54$):
+
+| window | noise | $v_p$ | $v_s$ | $\rho$ | dof | left out |
+|---|---|---|---|---|---|---|
+| 750 m | 100% | 0.080 \| 0.122 | 0.114 \| 0.196 | 0.553 \| 0.695 | 138 \| 105 | 82 \| 19 |
+| | 30% | 0.036 \| 0.057 | 0.054 \| 0.095 | 0.240 \| 0.390 | 184 \| 155 | 911 \| 216 |
+| 1500 m | 100% | 0.110 \| 0.166 | 0.345 \| 0.584 | 0.835 \| 0.922 | 161 \| 121 | 74 \| 17 |
+| | 30% | 0.054 \| 0.082 | 0.196 \| 0.350 | 0.523 \| 0.721 | 219 \| 182 | 827 \| 193 |
+| 2250 m | 100% | 0.255 \| 0.325 | 0.528 \| 0.695 | 0.534 \| 0.716 | 109 \| 80 | 12 \| 3 |
+| | 30% | 0.161 \| 0.216 | 0.296 \| 0.433 | 0.252 \| 0.403 | 156 \| 128 | 130 \| 37 |
+
+- The error bars shrink to 0.55–0.91 of the five-shot ones. $v_s$ comes nearest the square
+  root (0.55–0.76), $v_p$ next (0.64–0.79), and $\rho$ least (0.56–0.91). The 0.91 is
+  $\rho$ at 1500 m and 100%, where it was already 0.92 of the prior's.
+- The dof rise by 8–37%, more at higher noise. But the left-out bound grows 3.6–4.3 times.
+  It passes the dof at every level down to 10% noise, and at 30% too at 750 and 1500 m.
+- Cost: a product of 17 shots took 151.9 s on the card, 91.5 s on gauss's ten threads and
+  200.1 s on noether's six. On this section the card is slower per shot (8.9 s) than gauss's
+  CPU (5.4 s; the five-shot runs 5.7–6.3 s). LOH.1's coarser grid was 15.3 s a product of
+  16 shots on the same card.
+
+**Decision.** A denser line shrinks the error bars near the square-root rule where the data
+rule ($v_s$, shallow) and far less where the prior rules. The cross-talk under LOH.1's
+interface stays. A denser survey needs a larger cap: the left-out bound grows with the
+shots, so at the same cap its dof are looser lower bounds. Read these at 100% noise, as the
+earlier entries say. Nothing changes in the report, whose sections take the surveys as
+built. Gullfaks's 2D sections go on a CPU, not a card.
+
+**Reproduce:** `cargo test --release --test hessian_study loh1_denser_shots -- --ignored
+--nocapture` (7.6 h on noether's six threads). Gullfaks: with the 17-shot configuration,
+`GULLFAKS_CONFIG=<it> SECTION_HALOS=1000
+VIBE_RATIONS_REPORT_RAW=out/section-posterior-dense just section-posterior gullfaks_1500`,
+and likewise `gullfaks_750` and `gullfaks_2250` (10–21 h each on a CPU).
 
 ## 2026-12-22 — The line search's first trial as the gradient run
 
@@ -9772,6 +9900,82 @@ and a `Transfer-Encoding: chunked` header; `curl -T file -H 'Transfer-Encoding: 
 with `-H 'Expect:'` to leave its expectation out; and for the waiting client, a socket
 that sends the test's four requests with `time.sleep(0.3)` before the body and before
 `shutdown(SHUT_WR)`.
+
+## 2026-12-22 — The plain L2 baselines of Alfarhan et al. (2026): Marmousi and the Overthrust
+
+**Question.** Alfarhan et al. (2026) invert the original Marmousi and the SEG/EAGE Overthrust
+with a feature loss from a seismic foundation model, from starts where L2 fails
+[@alfarhan2026]. Does this solver's L2 fail on the same surveys as theirs does? Their L2
+runs are the baselines that any misfit of ours against cycle skipping would have to beat.
+
+**Method.** Acoustic, as theirs: $v_s = 0$ and $\rho = 1000$ everywhere, explosions and
+pressure receivers, no free surface, 16-node absorbing layers on every side, order 8, L-BFGS
+on $v_p$ alone with the water held (`fixed_above`). Errors come from
+`examples/overthrust-l2/vp_error.py`, inside the layers and below the water: the norm
+$\lVert v - v_t \rVert / \lVert v_t \rVert$ and the RMS of $(v - v_t)/v_t$. The paper doesn't
+define its "relative velocity error" further.
+
+- *Marmousi* (`examples/marmousi-l2`): the original model [@versteeg1994] at 15 m
+  (601 × 201). The start is the truth under a Gaussian of 300 m, as the paper says only
+  "highly smoothed". 30 shots, 300 receivers, a 7 Hz Ricker, 4.1 s. Stage 1 is 50 iterations
+  on what arrives before $|x|/3000$ m/s + 0.4 s; stage 2 is 100 on all of it. On noether's
+  GTX 1080, 12.2 h (2026-11-30). Its errors came from that run's own script.
+- *Overthrust 2D* (`examples/overthrust-l2`): SLIM's copy of the model
+  [@aminzadeh1997overthrust; @aminzadeh1996]. The file holds squared slowness, 207 × 801 × 801
+  at 25 m, the model's 187 samples under 20 rows of water; `make_model.py` drops those rows
+  and puts its own 500 m back. The paper's slice is the 456th along y and the first 501
+  samples along x. 30 shots 430 m apart and 501 receivers every 25 m, at the water's surface;
+  a 5 Hz Ricker, 4 s, $\Delta t$ 1.9 ms. The start is 1500 m/s in the water, then linear from
+  2000 m/s at the water's bottom to 6000 m/s at the model's. That is our reading of the
+  paper's Figures 9 and 13, which give no numbers. Stage 1 is 100 iterations on what arrives
+  before $|x|/1500$ m/s + 0.44 s (the water's direct wave, the Ricker's delay and a period),
+  tapered over 0.2 s; stage 2 is 100 on all of it. On gauss's CPU with ten threads: 25.5 h,
+  431 s an iteration.
+- *Overthrust 3D*: the model's top 180 samples down, first 280 along y and first 400 along
+  x, every other one: 200 × 140 × 90 at 50 m under ten nodes of water. 70 shots on a 1 km
+  grid and 28,000 receivers every 50 m; 5 s, $\Delta t$ 3 ms; the same start profile. Stage
+  1 alone for 17 iterations, where the paper's L2 stopped by its tolerance. At 50 m the
+  water's shortest wavelength has 2.4 points; the plan warns, and the paper's grid is the
+  same. On gauss's and noether's GTX 1080s, noether's as a worker over ssh: 42.1 h, about
+  2.3 h an iteration. A gradient shot took 208 s on either card with its host's CPU idle, and
+  up to 238 s beside a CPU job. The inversion held 32.5 GiB on gauss's host; the observed
+  traces are 13 GB.
+
+**Results.** The misfit left and the $v_p$ error (RMS below the water, norm in brackets):
+
+| case | misfit left | start | end of stage 1 | best (iteration) | last | the paper's L2 |
+|---|---|---|---|---|---|---|
+| Marmousi | 1.7%; stage 2 12.4% | 0.160 | 0.161 | 0.155 (71) | 0.157 (150) | rises in stage 1 (its Figure 7) |
+| Overthrust 2D | 6.3%; stage 2 27% | 0.157 (0.139) | 0.211 (0.199) | the start | 0.213 (0.201) | about 0.165, 0.188, 0.213 (read off its Figure 10) |
+| Overthrust 3D | 9.1% | 0.177 (0.162) | | the start | 0.182 (0.171) | 0.266 to 0.240 |
+
+- *All three are the paper's L2 failure*: the data fit and $v_p$ moves away. Every step was
+  the full one at the first trial, with no restarts. L-BFGS converged smoothly to wrong
+  models.
+- *The 2D Overthrust follows the paper's curve.* Its error rises almost monotonically
+  through stage 1, from 0.157 to 0.211. Stage 2 brings it back only to 0.207 by iteration
+  130, and it ends at 0.213, the paper's value at 200 iterations. The best model is the
+  start.
+- *The 3D Overthrust moves away too, slowly*: from 0.177 to 0.182, while the misfit falls
+  to 9.1%. The paper's 3D L2 went from 0.266 down to 0.240. Our start is not theirs: ours
+  is 0.177 where theirs is 0.266. Their two starts differ by 0.10 and ours by 0.02, so their
+  3D profile is probably not the 2D one, and ours uses one for both.
+
+**Decision.** The baselines are in place. This solver's L2 fails on all three surveys as the
+paper's does, and on the 2D Overthrust by the same numbers. A misfit of ours against cycle
+skipping (envelope, W₂, AWI, traveltime first) can now be tried against a known failure.
+The 2D Overthrust is the cheapest test, 431 s an iteration on gauss's CPU. The 3D numbers
+compare with ours, not the paper's, until its start is known. The feature loss itself needs
+the foundation model's weights and PyTorch, outside this solver, and isn't planned.
+
+**Reproduce:** Marmousi: `python3 examples/marmousi-l2/make_model.py marmvel.hh`,
+`vibe-rations run --shots examples/marmousi-l2/true.toml --out out/marmousi-l2/observed`,
+`vibe-rations invert examples/marmousi-l2/start.toml`. Overthrust:
+`examples/overthrust-l2/fetch.sh` (531 MB) and `make_model.py` (numpy and h5py), then
+`vibe-rations run --shots examples/overthrust-l2/true-2d.toml --out
+out/overthrust-l2/observed-2d` and `vibe-rations invert examples/overthrust-l2/start-2d.toml`.
+For 3D, the same with `-3d` and `--gpu`, and `--worker` for a second card. `invert` keeps
+only the latest model, so a watcher copied each iteration's `vp.npy` for `vp_error.py`.
 
 ## 2026-12-22 — The disk under a free surface and under water, and its coupling in three parametrisations
 

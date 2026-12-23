@@ -216,6 +216,13 @@ const debug = params.has("debug")
   ? {
       posted: {},
       renderer: () => sections.kind,
+      // The step the next Run pauses at (pauseAt), whatever the machine's speed: a test that
+      // pressed Pause once it saw a step could find the run over by then, on a slow machine,
+      // and Run again then. The browser's solver alone (`run`'s `until`, protocol.js).
+      stop: null,
+      pauseAt: (step) => {
+        debug.stop = step;
+      },
       // Where a plane's picture is on #section, in CSS pixels ({left, top, width, height}).
       picture: () => (state.sectionBox && state.sectionBox.kind !== "3d" ? { ...state.sectionBox } : null),
       // And the gather's on #gather.
@@ -1688,7 +1695,9 @@ function ask(type) {
   if (type === "run") state.lead = "run";
   // The browser's inversion has a worker of its own: it stops after the unit under way.
   if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
-  worker.postMessage({ type, id: state.asked });
+  const until = type === "run" ? debug?.stop ?? undefined : undefined;
+  if (until !== undefined) debug.stop = null;
+  worker.postMessage({ type, id: state.asked, ...(until === undefined ? {} : { until }) });
   syncReplay();
   syncRunControls();
 }

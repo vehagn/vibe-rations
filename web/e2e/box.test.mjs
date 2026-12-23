@@ -56,8 +56,8 @@ const coloured = (page) =>
     return n;
   });
 
-/// Sets tiny.toml up in the 3D view, runs it to step `step` and pauses (only if it still runs,
-/// in one go in the page), and waits for the picture of the step it stopped at.
+/// Sets tiny.toml up in the 3D view, runs it to step `step`, where it pauses, and waits for
+/// the picture of that step.
 async function tinyIn3d(page, { step = 60 } = {}) {
   await lib.waitReady(page);
   let mark = await lib.statusMark(page);
@@ -66,14 +66,7 @@ async function tinyIn3d(page, { step = 60 } = {}) {
   await page.click("#tab-run");
   await page.click('label:has(> input[name="plane"][value="3d"])');
   await lib.waitUntil(page, "the 3D view", () => / on slices through /.test(document.querySelector("#section-title").textContent));
-  mark = await lib.statusMark(page);
-  await page.click("#run");
-  await lib.waitStep(page, step);
-  await page.evaluate(() => {
-    const run = document.querySelector("#run");
-    if (run.textContent === "Pause") run.click();
-  });
-  await lib.waitUntil(page, "Paused or Done", () => ["Paused", "Done"].includes(document.querySelector("#status").textContent));
+  await lib.runTo(page, step);
   await lib.sleep(200);
 }
 

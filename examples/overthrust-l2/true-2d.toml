@@ -1,0 +1,189 @@
+# The 2D Overthrust case of Alfarhan et al. (2026), section 3.3.1, as their plain L2
+# baseline: acoustic (vs = 0, rho = 1000), the model's 456th slice along y, 12.5 km of it,
+# 187 x 25 m down under 500 m of water; 30 explosions 430 m apart and 501 pressure receivers
+# every 25 m at the water's surface, a 5 Hz Ricker, 4 s. Absorbing on every side (no free
+# surface), as Devito's examples. make_model.py makes the files, make_configs.py this file.
+# The truth, for the observed traces:
+#   vibe-rations run --shots examples/overthrust-l2/true-2d.toml --out out/overthrust-l2/observed-2d
+[grid]
+points = [533, 1, 239]  # 501 x 1 x 207 at 25 m inside 16-node layers on every side
+spacing = 25.0
+
+[time]
+duration = 4.0
+dt = 0.0019  # held for truth and start alike: about 0.85 of the limit at 6000 m/s
+
+[boundary]
+free_surface = false  # absorbing on every side, as Devito's examples
+pml_width = 16
+pml_vp_max = 6000.0
+
+[scheme]
+order = 8
+optimised_for = 4.8  # 1500 m/s at 2.5 x 5 Hz on 25 m
+
+[model.files]
+vp = "25m/vp.npy"
+vs = "25m/vs.npy"
+rho = "25m/rho.npy"
+
+[[source]]
+position = [400.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [830.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [1260.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [1690.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [2120.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [2550.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [2980.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [3410.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [3840.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [4270.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [4700.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [5130.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [5560.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [5990.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [6420.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [6850.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [7280.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [7710.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [8140.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [8570.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [9000.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [9430.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [9860.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [10290.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [10720.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [11150.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [11580.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [12010.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [12440.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[[source]]
+position = [12870.0, 0.0, 400.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 5.0 }
+
+[receivers]
+components = ["p"]
+
+[[receivers.line]]  # 501 at the water's surface, every 25 m
+from = [400.0, 0.0, 400.0]
+to = [12900.0, 0.0, 400.0]
+count = 501
+
+[output]
+dir = "out/overthrust-l2/true-2d"
