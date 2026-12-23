@@ -220,7 +220,8 @@ fail the same way; a real browser doesn't.
   stalled upload under `state` kept them unanswered for as long as it held the connection),
   and a body that ends after its run was deleted is answered 404, written into the file
   removed. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
-  (`evict`); never `shared` → anything. A `status.json` from before (no `started`, `seen`)
+  (`evict`), `keys` → `runs` (`create_keyed`, which holds the keys while it makes a run);
+  never `shared` → anything, nothing → `keys`. A `status.json` from before (no `started`, `seen`)
   reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
 - **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
   DELETE does) and keeps a started one, running, paused or finished (409, in words); 404 for
