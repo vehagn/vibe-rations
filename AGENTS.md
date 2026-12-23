@@ -459,6 +459,47 @@ doesn't show.
   `optimised_for`**, so the true model's traces and the start's share their sampling
   (`Observed::check` refuses traces of another length): change them in all four at once.
 
+- **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
+  `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
+  and looking at every tab at 1280 × 800, 1440 × 900 and a 412 px phone, light and dark,
+  found: (1) **on a laptop the tabs opened below the fold**, the example's description and
+  its "Look for" box filling the sidebar's first screen (the Settings tab at 563 px, its
+  first group ending at 837 of 800). From 1200 px across, where the gather is beside the
+  section, "Look for" is now under the picture it is about, whole (`#section-look`,
+  `#section-look-rest`), and the sidebar's copy steps aside: the tabs at 399 px, Grid ending
+  at 633. Between 861 and 1199 px the gather is under the section and the whole would push
+  it off the first screen (7% of it shown at 1100 × 800, where the test asks 30%), so there
+  the sidebar keeps it, as on a phone. (2) **The Settings and FWI tabs take 440 px from 1100
+  px across**, as the Plan tab already did, beside a window of nothing under the pictures: a
+  grid field 131 px wide where it was 84, the editor 410 where it was 290; the Run tab keeps
+  320 (400 from 1600), so the pictures stay large while watching. (3) **On the FWI tab the
+  inversion's pictures come first** (CSS `order` and grid rows under `main[data-tab="fwi"]`,
+  which `showTab` sets), above a section of the starting model, and from 1200 px its misfit
+  chart sits beside its model, 240 px tall, rather than 200 px across the whole width under
+  it. (4) **The switches are in the page's font**: monospace was kept for symbols (vx, xz)
+  and `.words` for words, but the Picture, Show and gather switches were words in monospace,
+  and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. Checks' labels likewise.
+  (5) **Fields, selects, buttons and switches are 32 px tall** with a mouse (they were
+  28–34), and under a finger what the coarse pointer's rules give, as before. (6) **The
+  Settings tab's groups are headed and ruled off**, not boxes inside the tab's box: the
+  legend floats, so the rule runs whole above it, and the fields gain the 22 px the
+  fieldset's border and padding took. (7) The favicon's wave beside the name. (8) **A narrow
+  axis keeps two ticks at least** (plot.js's `ticks`): the gather at 290 px had "0" alone
+  under its offsets, the step of 500 m for −420 to 420 leaving one; it takes the next
+  shorter step. (9) **The layout by tab reads `main`'s `data-tab`, never the tabs through
+  `:has()`**: keyed first on `main:has(#tab-fwi[aria-selected="true"])`, every style
+  recalculation took 4.5 times as long in Chromium while a run drew (1.44 s against 0.32 s
+  over the first example's run, as many of them), the page looking and behaving the same;
+  and CI's runners, the suite taking 418 and 473 s where main's took 331, clicked Pause
+  after the first example's paced run had ended, in up to four tests at once. The Plan tab's
+  440 px, under `:has(.tab-panel[data-panel="plan"]:not([hidden]))`, cost little; read from
+  `data-tab` the whole run's recalculations take 0.13–0.15 s. Measure a selector's cost over
+  a run with the DevTools protocol's `Performance.getMetrics` (`RecalcStyleDuration`), not
+  by eye. 342 of 343 page tests passed before and after (one skipped), in Inter and in CI's
+  DejaVu Sans; four changed on purpose (the "Look for" place, the sidebar's 440 px, the
+  misfit chart moving from beside the model to under it as the window narrows, which made it
+  wider, not narrower).
+
 - **Subnormal numbers are flushed only when asked** (`vibe-rations --flush-subnormals`,
   `simd::flush_subnormals`, `simd::Subnormals`; the log's "Subnormal numbers ahead of the
   first arrivals", 2026-12-22). Ahead of every first arrival the stencils' precursors climb
@@ -1017,17 +1058,48 @@ doesn't show.
   speeds' are, and $5.8 \times 10^{-4}$ for a hat of $1/Q_p$ alone, which the data barely
   feel; $1/Q_p$'s rows alone come to $7.8 \times 10^{-5}$–$7.1 \times 10^{-4}$, about as
   close as its gradient is to $J^T \delta d$: the run's error, magnified in rows so weak.
-  The Hessian's block still has no rows for the quality factors, and no card has run a
-  product for $Q$. The host's
-  chain rule runs on one thread and keeps the last node's medium, so a layered model pays
+  **The Hessian between nodes has rows and columns for them** (`hessian_block`: five
+  parameters a node where the model attenuates, `Block::parameters`; the log's "The
+  Hessian between nodes for a change of $Q$", 2026-12-21). A column of $1/Q_p$ or $1/Q_s$
+  changes the node's own by its own $1/Q$ (a $Q$ of 100's where it loses nothing,
+  `column_change`), and a column of $1/Q_s$ also changes the deviators' $1/Q$ at the node,
+  which a change of the speeds never moves. So the gradient run keeps the derivatives with
+  respect to $1/Q$ of all six strains at the positions where it kept four (`LOSSY`: the
+  deviators last, so the first four are what they were), the deviators' sum for $1/Q$ is
+  summed there (`correlate_relaxed_at`), and what the sums gain has the deviators' share
+  (`Column::relaxed`, `Lossy::curved`'s fifth). A column's moduli rows take
+  `add_lossy_factors_change` where the change has $\delta(1/Q)$ and the old
+  `add_relaxed_factors_change` where it hasn't (`add_lossy_factors_changes`, which the
+  products share), so the speeds' part keeps its bits. Against the products, the entries
+  where $1/Q$ takes part are $1.8 \times 10^{-7}$ apart in the library's test and
+  $2.3$–$4.4 \times 10^{-7}$ in the physics test's 3D models (bounded at $2 \times
+  10^{-6}$, as the speeds' are); their Born-against-adjoint terms $8.5 \times 10^{-8}$ to
+  $2.8 \times 10^{-7}$, more than the speeds' ($5.7 \times 10^{-10}$ to $4.4 \times
+  10^{-8}$), not traced. **Weigh the entries in the inversion's units, not by the
+  Gauss–Newton diagonal**, wherever a node lies on the surface of water: the library's
+  test, all rock, takes each entry per unit of the diagonal's root at its ends, but in
+  the physics test's walls and water that put the entries 0.49 apart, every one of the
+  largest at the surface node's $1/Q_p$. A fluid node's plane-stress modulus is zero on
+  the free surface, so its $1/Q_p$ changes nothing and both sides' entries there are
+  round-off, which the diagonal's tiny root made the largest of all. Per unit relative
+  change of the speeds and density and per unit of $1/Q$ they agree as above.
+  Nine faults left in one at a time failed the library's check, eight by 0.65 to 1.2
+  where $1/Q$ takes part and the ninth, in what the block and the products share, by
+  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. No card
+  has run a product or a block for $Q$. The host's chain rule runs on one thread and
+  keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
-  a cloud core): not timed in a large inversion. **The page's FWI tab offers neither as an
-  unknown**, though its Settings form edits a model's `qp` and `qs` (the note "The Settings
-  form reaches what the configuration holds"): its Invert for boxes are vp, vs and ρ, so a
-  tick there writes `parameters` without $Q$, and with $Q$ alone the FWI tab's view finds no
-  parameter to show and throws (`fwi.js`, 2026-12-21), though the browser's gradient for
-  `["vs", "qs"]` runs. (8) **In the report** the section on attenuation has the subsection
+  a cloud core): not timed in a large inversion. **The page's FWI tab offers both as
+  unknowns where the model attenuates** (fixed 2026-12-22; before, its Invert for boxes were
+  vp, vs and ρ, so a tick there wrote `parameters` without $Q$, and with $Q$ alone the view
+  found no parameter to show and threw): `qp` and `qs` boxes and step factors
+  (`data-loss`), shown where the model attenuates or the TOML holds them already, so they
+  can be taken out; the inversion panel pictures 1/Qp and 1/Qs (`view::Pictures`, 1/Q 0
+  where a model loses nothing, so a start that attenuates against an elastic truth, or the
+  other way round, pictures), and its Download gives Q, as model files and `Model::write`
+  have it. The bounds `qp_range` and `qs_range` stay in the TOML: their `inf` has no JSON,
+  and a number field can't hold it. (8) **In the report** the section on attenuation has the subsection
   "The quality factors as unknowns", from the two values of `verification/identities` above
   and the experiment `attenuation/born-quality` (the module's three studies, about half an
   hour on four cores). **The module's file lies outside `studies/analytic_inversion/` on
@@ -1151,8 +1223,9 @@ doesn't show.
   its module and `tests/common`, so a change to the elastic study's file makes an hour
   and a half of data stale: change it on purpose, in one commit, then rerun both.
   (13) **Since then:** $Q$ as an unknown of the inversion, from the five sums for $1/Q$
-  the gradient already made (`Losses`): the note above. **Not done:** what a product of
-  the Hessian with $Q$ costs beside an elastic one.
+  the gradient already made (`Losses`), with the Born run, the products and the block
+  between nodes for a change of it: the note above. **Not done:** what a product of the
+  Hessian with $Q$ costs beside an elastic one.
 
 - **Misfits against cycle skipping** (`misfit = "envelope"`, `"wasserstein"`, `"awi"`;
   `src/misfit.rs`, `src/fft.rs`; the log's "Marmousi2: remedies for cycle skipping at long
@@ -1594,9 +1667,9 @@ doesn't show.
   memory, its Run choice greys out the two gradients that rebuild the forward wavefield,
   saying why (`offerModes`, since 2026-12-19), and its Settings form edits `qp`, `qs` and
   `[attenuation]` since 2026-12-17 (the note "The Settings form reaches what the
-  configuration holds"); the Hessian's block for a change of $Q$ (gradients with $Q$
-  known, $Q$ as an unknown of the inversion and the Born run and products for a change
-  of it are the two notes above).
+  configuration holds"). Gradients with $Q$ known, $Q$ as an unknown of the inversion,
+  and the Born run, products and block between nodes for a change of it are the two
+  notes above.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's

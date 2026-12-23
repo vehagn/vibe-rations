@@ -46,6 +46,10 @@ test("ticks are round numbers within the range", () => {
   assert.deepEqual(ticks(0, 1000, 5), [0, 200, 400, 600, 800, 1000]);
   assert.deepEqual(ticks(0.5, 71.5, 8), [10, 20, 30, 40, 50, 60, 70]);
   assert.deepEqual(ticks(3, 3, 5), [3]);
+  // Never one alone where the range has two ends: a narrow gather's offsets, whose step of
+  // 500 m for 840 left 0 alone, and a range shorter than any step from its count.
+  assert.deepEqual(ticks(-420, 420, 2), [-400, -200, 0, 200, 400]);
+  assert.deepEqual(ticks(0.6, 1.4, 1), [0.6, 0.8, 1, 1.2, 1.4]);
 });
 
 test("receivers closer than a mark are drawn every so many, the line's ends always", () => {

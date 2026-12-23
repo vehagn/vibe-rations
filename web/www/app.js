@@ -1032,9 +1032,13 @@ function showDescription(text) {
   $("#example-description").textContent = d.about;
   $("#example-look").hidden = !d.look_for;
   $("#example-look-text").textContent = d.look_for ?? "";
-  // Under the section on a phone (style.css), its first clause.
+  // Under the section: whole where the gather is beside it, and on a phone its first clause
+  // alone, the whole in the sidebar under the pictures (style.css).
+  const look = d.look_for ?? "";
+  const first = look.split(/[;.](?:\s|$)/)[0];
   $("#section-look").hidden = !d.look_for;
-  $("#section-look-text").textContent = d.look_for?.split(/[;.](?:\s|$)/)[0] ?? "";
+  $("#section-look-text").textContent = first;
+  $("#section-look-rest").textContent = look.slice(first.length);
 }
 
 /// Puts a configuration in the editor and has everything that follows it catch up.
@@ -1309,6 +1313,8 @@ function showTab(name) {
     tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
   }
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
+  // The layout by tab (style.css) reads this, not the tabs through `:has()`: see there.
+  $("main").dataset.tab = name;
   if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
   try {

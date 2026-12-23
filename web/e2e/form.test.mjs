@@ -1155,6 +1155,118 @@ test("the quality factors and the attenuation are edited through the form, and s
   }),
 );
 
+test("where the model attenuates the FWI tab inverts for its quality factors, pictured as 1/Q, and offers them nowhere else", SLOW, () =>
+  withPage("fwi-quality", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    const editor = () => page.inputValue("#editor");
+    const box = (p) => `#fwi-parameters input[value="${p}"]`;
+    const shown = (selector) => page.$eval(selector, (e) => !e.closest("[hidden]"));
+    const tick = async (p, on) => {
+      const before = await editor();
+      await (on ? page.check(box(p)) : page.uncheck(box(p)));
+      await lib.waitUntil(page, `${p} ticked ${on ? "on" : "off"}`, (b) => document.querySelector("#editor").value !== b, before);
+    };
+    // Nothing lost: no quality factor to invert for, nor its step factor.
+    await page.click("#tab-fwi");
+    await openFolded(page);
+    for (const selector of [box("qp"), box("qs"), '[data-scale="qp"]', '[data-scale="qs"]']) assert.equal(await shown(selector), false, selector);
+    // The rock loses: both are offered, unticked, beside the speeds the inversion takes by
+    // default, and each step factor named.
+    await page.click("#tab-settings");
+    await edit(page, '[aria-label="Layer 1, qs"]', "30");
+    await edit(page, '[aria-label="Layer 1, qp"]', "60");
+    let mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-fwi");
+    await page.click("#truth-reset");
+    for (const selector of [box("qp"), box("qs"), '[data-scale="qp"]', '[data-scale="qs"]']) assert.equal(await shown(selector), true, selector);
+    assert.deepEqual(await page.$$eval("#fwi-parameters input", (bs) => bs.map((b) => [b.value, b.checked])), [
+      ["vp", true],
+      ["vs", true],
+      ["rho", false],
+      ["qp", false],
+      ["qs", false],
+    ]);
+    assert.equal((await told(page, '[data-scale="qs"]')).name, "qs step factor");
+    // A tick keeps the others, and the speeds ticked off leave qs alone: written as ticked.
+    await tick("qs", true);
+    assert.match(await editor(), /^parameters = \["vp", "vs", "qs"\]$/m);
+    await tick("vp", false);
+    await tick("vs", false);
+    assert.match(await editor(), /^parameters = \["qs"\]$/m);
+    // The true disc loses twice as much in shear as the rock; its gradient is pictured as
+    // 1/Qs, the panel's only parameter inverted for.
+    const truth = await page.inputValue("#truth");
+    assert.match(truth, /\[\[model\.sphere\]\]\n(?:\w.*\n)*qp = 60\.0\nqs = 30\.0\n$/);
+    await page.fill("#truth", truth.replace(/qp = 60\.0\nqs = 30\.0\n$/, "qp = 30.0\nqs = 15.0\n"));
+    await lib.waitUntil(page, "the memory line", () => /of [\d,]+ unknowns/.test(document.querySelector("#fwi-memory").textContent));
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Inversion done", { since: mark });
+    assert.match(await page.textContent("#fwi-stage"), /^done: the gradient at the start; [\d,]+ unknowns$/);
+    const radio = (p) => `#inversion-panel input[name="fwi-parameter"][value="${p}"]`;
+    assert.equal(await shown(radio("qs")), true);
+    assert.equal(await page.isChecked(radio("qs")), true);
+    const words = { descent: "−gradient", "true-update": "the true update", model: "the model" };
+    const picture = async (show) => {
+      await page.selectOption("#fwi-show", show);
+      await lib.waitUntil(
+        page,
+        `the ${show}`,
+        (w) => document.querySelector("#inversion-title").textContent.includes(w) && !document.querySelector("#fwi-legend").hidden,
+        words[show],
+      );
+      return {
+        title: await page.textContent("#inversion-title"),
+        caption: await page.textContent("#fwi-legend-caption"),
+        ticks: await page.$$eval("#fwi-legend-ticks span", (ts) => ts.map((t) => t.textContent)),
+      };
+    };
+    const descent = await picture("descent");
+    assert.equal(descent.title, "1/Qs: −gradient, the way the misfit falls fastest, on the x–z plane, in 2D");
+    assert.equal(descent.caption, "1/Qs: red where lossier would fit the data better, blue less lossy");
+    const truer = await picture("true-update");
+    assert.equal(truer.caption, "1/Qs: red lossier than the start, blue less lossy");
+    // 1/Q has no unit, and no space is left for one.
+    assert.ok(truer.ticks.length && truer.ticks.every((t) => t === t.trim()), JSON.stringify(truer.ticks));
+    const model = await picture("model");
+    assert.equal(model.caption, "1/Qs, the reciprocal of the quality factor");
+    assert.deepEqual([model.ticks[0], model.ticks[2]], ["0.0333", "0.0667"]);
+    assert.deepEqual(await lib.shownErrors(page), []);
+    // Downloaded as Q, as model files take it.
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#fwi-download")]);
+    assert.match(download.suggestedFilename(), /-qs\.npy$/);
+    // A factor on its share of the steps, and an iteration with it: the misfit falls.
+    await edit(page, '[data-scale="qs"]', "0.5");
+    assert.match(await editor(), /^\[inversion\.scale\]\nqs = 0\.5$/m);
+    await edit(page, "#fwi-iterations", "1");
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
+    const history = await page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent)));
+    assert.equal(history.length, 2, JSON.stringify(history));
+    assert.ok(parseFloat(history[1][1]) < 100, `the misfit after one iteration: ${JSON.stringify(history)}`);
+    assert.deepEqual(await lib.shownErrors(page), []);
+    // Nothing lost again: what the TOML still holds stays offered, to be taken out, and the
+    // rest goes.
+    await page.click("#tab-settings");
+    for (const name of ["Layer 1, qp", "Layer 1, qs"]) await edit(page, `[aria-label="${name}"]`, "");
+    await page.click("#tab-fwi");
+    assert.equal(await shown(box("qp")), false);
+    assert.equal(await shown(box("qs")), true);
+    assert.equal(await shown('[data-scale="qp"]'), false);
+    assert.equal(await shown('[data-scale="qs"]'), true);
+    await tick("vs", true);
+    await tick("qs", false);
+    assert.match(await editor(), /^parameters = \["vs"\]$/m);
+    assert.equal(await shown(box("qs")), false);
+    await edit(page, '[data-scale="qs"]', "");
+    assert.doesNotMatch(await editor(), /inversion\.scale/);
+    assert.equal(await shown('[data-scale="qs"]'), false);
+  }),
+);
+
 /// The ratio of two colours' contrast, as WCAG 2.2 defines it.
 function contrast(a, b) {
   const luminance = (c) => {
