@@ -2100,6 +2100,58 @@ fn forget_deletes_only_a_run_never_started() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A run made with a key (`POST /api/runs?key=`, the page's Run) is made once: the request
+/// sent again with the key, as after an answer lost on its way, is answered the run it made,
+/// as it is now, and makes no other; another key or none makes another. Once the run is gone
+/// its key makes a new one. A key that isn't 1 to 64 letters, digits, `-` or `_` is refused.
+#[test]
+fn a_run_made_with_a_key_is_made_once() {
+    let dir = scratch("keyed");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let make = |query: &str| {
+        let (code, s) = api.send("POST", &format!("runs?name=keyed.toml{query}"), CONFIG);
+        assert_eq!(code, 200, "{s}");
+        s["id"].as_str().unwrap().to_string()
+    };
+    let first = make("&key=0123456789abcdef");
+    // Sent again, before and after the run has moved on: the same run, as it is.
+    assert_eq!(make("&key=0123456789abcdef"), first);
+    api.post(&first, "start?paused=true");
+    let (code, again) = api.send("POST", "runs?name=keyed.toml&key=0123456789abcdef", CONFIG);
+    assert_eq!(
+        (code, again["id"].as_str(), again["phase"].as_str()),
+        (200, Some(first.as_str()), Some("paused"))
+    );
+    let listed = |name: &str| {
+        let (_, list) = api.call("GET", "runs");
+        list.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["name"] == name)
+            .count()
+    };
+    assert_eq!(listed("keyed.toml"), 1);
+    // Another key, or none, is another run.
+    let other = make("&key=another_key-2");
+    let unkeyed = make("");
+    assert_eq!(listed("keyed.toml"), 3);
+    assert!(other != first && unkeyed != first && other != unkeyed);
+    // Gone, its key makes a run anew.
+    assert_eq!(api.call("POST", &format!("runs/{first}/forget")).0, 200);
+    let anew = make("&key=0123456789abcdef");
+    assert_ne!(anew, first);
+    for bad in ["", "a%20b", "%C3%A9", &"k".repeat(65)] {
+        let (code, e) = api.send("POST", &format!("runs?name=keyed.toml&key={bad}"), CONFIG);
+        assert_eq!(code, 400, "{bad}: {e}");
+        assert!(error(&e).contains("key"), "{e}");
+    }
+    assert_eq!(listed("keyed.toml"), 3);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// When each run was last asked about, read from `status.json` in `data`.
 fn seen_on_disk(data: &Path, id: &str) -> Option<f64> {
     let text = fs::read_to_string(data.join(id).join("status.json")).ok()?;
