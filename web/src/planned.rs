@@ -1034,12 +1034,22 @@ mod tests {
     }
 
     /// Every example and every configuration of the page's end-to-end tests is planned as it
-    /// sets up, its info whole: none of them hides a layer or a sphere.
+    /// sets up, its info whole: none of them hides a layer or a sphere. The Marmousi2
+    /// examples only once `just marmousi2` has made their files, which a fresh checkout
+    /// (CI's) hasn't got; every fixture has what it names.
     #[test]
     fn plans_every_example_and_fixture_as_it_sets_up() {
         for dir in ["examples", "web/e2e/fixtures"] {
             for (name, text, files) in configurations(&root().join(dir)) {
-                let differ = check(&name, &text, &files.unwrap());
+                let Some(files) = files else {
+                    assert!(
+                        dir == "examples" && name.contains("marmousi2"),
+                        "{name}: its model files are missing"
+                    );
+                    eprintln!("{name}: no model files; `just marmousi2` makes them");
+                    continue;
+                };
+                let differ = check(&name, &text, &files);
                 assert!(differ.is_empty(), "{name}: the info's {differ:?} differ");
             }
         }
