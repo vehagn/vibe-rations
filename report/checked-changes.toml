@@ -400,3 +400,40 @@ suite passed on the merged code (598 tests), its device tests comparing the Hess
 between nodes with Q on the kernels with the CPU's, bit for bit, on the host's compiler. \
 Before the merge the branch's change alone was checked the same way on 21 Dec 2026 (the \
 fourteen at 51f1019's src, 97f398d2), with the same result. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
+after = "e9c04d06c70e0a2740a33d9a8ca4a20ced220fcd"
+commit = "e671dacb79c915493c3a9942e4b60543b3ddda7b"
+what = """PR 57, joined to main (the merge of main into its branch): ocean-bottom receiver gathers \
+turned into shots by reciprocity (`vibe-rations gathers`: src/gathers.rs, SEG-Y in \
+src/segy.rs, the command in src/main.rs and src/cli.rs, src/maths.rs's exports), and \
+`extrude` reading Seismic Unix files, averaging Qp and Qs, and giving a hard seabed's nodes \
+the rock's averages where the mixed ones would be unphysical (src/section.rs, whose SEG-Y \
+reading now goes through src/segy.rs). Nothing that a run, a gradient, a Hessian product or \
+an inversion computes changed; Marmousi2's model files come out as they did. The branch \
+had recorded the same change from fdb709f3, which main's pass over the solver also starts \
+from: that entry gave way to main's, and the change is recorded here from main's src."""
+checked = """On 23 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+e671dac, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities was rerun there too: every file the committed one byte for \
+byte apart from provenance.json, the physics suite passing (57 tests) with PR 57's test \
+among them. The rest of the test suite passed on the merged code, its device tests on the \
+host's compiler. Before the merge the branch's change alone was checked the same way on 22 \
+Dec 2026 at 2e29274 (src 8e7f24f7), with the same result."""
+
+[[change]]
+path = "tests/physics.rs"
+before = "60790301af8cc73b2b2ac05054a3b73c7589d9bf"
+after = "f85990693867e5c5b1cf4e33459ab577d484300c"
+commit = "e671dacb79c915493c3a9942e4b60543b3ddda7b"
+what = """PR 57, joined to main: one test more, receiver_gathers_become_the_reciprocal_runs_shots, \
+which writes nothing for the report. The other tests are main's."""
+checked = """verification/identities, the one experiment that depends on it, was rerun on 23 Dec \
+2026 at e671dac: every file the committed one byte for byte apart from provenance.json."""
