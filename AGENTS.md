@@ -1654,10 +1654,15 @@ doesn't show.
   that status follow a run, as Run and Pause do, and give up after `PATIENCE_MS` without an
   answer (the note "The page's tests pause a run at a step, and its requests to a run server
   give up"); the server answers a start once it has set the run up, so a set-up longer than
-  that reads "Reconnecting…" until a start sent again finds it started. The request that
-  makes the run and those of its model files have none: a patience counts to the answer's
-  headers, which come once the whole body is up, and a model file may take longer to go up
-  a slow line. (5) **Before
+  that reads "Reconnecting…" until a start sent again finds it started. **The request that
+  makes the run is tried again by its key**: Run sends a random one of its own
+  (`POST /api/runs?…&key=`, remote.js's `runKey`), and the server answers a key it has made a
+  run for with that run (server.rs's `create_keyed`, the keys kept in memory for as long as
+  each run is), so a try again after an answer lost on its way, or none within its patience,
+  makes no second run; it did, the first left unstarted for the server's hour. Its body is a
+  configuration, so it has a patience too. A model file's request has none: a patience
+  counts to the answer's headers, which come once the whole body is up, and a model file
+  may take longer to go up a slow line. (5) **Before
   Run, and while Run makes the run**, frames are planned (`plannedFrame`): zero sections
   (clip and peak 0), the planned model under each plane the last frame didn't show (none
   over 4096 × 4096 nodes, which the info list says Run draws), |v| in a volume of one

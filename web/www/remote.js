@@ -76,6 +76,12 @@ export const backoff = (n) => Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (n - 1));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const json = async (method, path, body) => (await call(method, path, body)).json();
+
+/// A key for the run a Run makes (`POST /api/runs?key=`), the same for each try of the request
+/// that makes it: the server answers a key it has made a run for with that run. Random, as
+/// nothing names the run before it is made; from `getRandomValues`, which a page served over
+/// plain HTTP from another machine has (`randomUUID` is for secure contexts alone).
+const runKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
 /// Asks the server to forget run `id`, which it does only if nobody ever started it: a run
 /// started since, by anyone, it keeps (409). Without waiting, and with fetch's keepalive, so
@@ -540,14 +546,17 @@ export class RemoteSolver {
     };
     try {
       if (off()) return this.send({ type: "state", running: false, id });
-      // The request that makes the run, with the configuration, and those of its model files
-      // have no patience (`patient`): it counts to the answer's headers, which come once the
-      // whole body is up, and a model file may take longer than that to go up a slow line.
-      const path = `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}`;
+      // The request that makes the run carries a key of its own (`runKey`), so that a try
+      // again, after an answer lost on its way or none within its patience, is answered the run
+      // the first made rather than making a second. Its model files' requests have no patience
+      // (`patient`): it counts to the answer's headers, which come once the whole body is up,
+      // and a model file may take longer than that to go up a slow line.
+      const path = `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}&key=${runKey()}`;
+      const make = async () => (await call("POST", path, c.toml, { patience: this.patience })).json();
       let asking;
       let made;
       try {
-        made = await this.changing(() => unlessStopped((asking = this.retrying(() => json("POST", path, c.toml), () => !off()))));
+        made = await this.changing(() => unlessStopped((asking = this.retrying(make, () => !off()))));
       } catch (e) {
         // Stopped with the run still being made: the server forgets it once it is.
         if (stop.signal.aborted) asking?.then((m) => forgetRun(m.id), () => {});

@@ -567,6 +567,7 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
 /// it sends; `close()` stops them and restores fetch.
 function runsServer() {
   const runs = new Map();
+  const keys = new Map();
   let made = 0;
   // `hold`, while set, keeps pictures waiting on the server; `missed`, those that then found
   // their run gone. `holdRuns`, while set, keeps Run (resume) requests on their way, before
@@ -574,13 +575,15 @@ function runsServer() {
   // `holdCreate`, `holdPut` and `holdStart` keep a new run, a model file and a start on their
   // way, before they reach the server, unless the page gives the request up (its signal);
   // `refuse` ({status, error}), while set, answers a start;
+  // `loseCreate`, while set, loses the answer to a request that makes a run, the run made; a
+  // request that carries the `key` of one it made is answered that run, as the server does.
   // `loseStart`, while set, loses a start's answer, the run started; `silentStart` leaves it
   // unanswered for good, the run started, until the request is given up (its signal), as
   // through a tunnel that died. A run of `files.toml` needs `needs`; each run counts `steps`.
   // `down(method, path)`: whether a request fails as a lost connection does.
   const fake = {
     ...{ runs, requests: [], solvers: [], hold: null, missed: [], holdRuns: null, holdStatus: null },
-    ...{ holdCreate: null, holdPut: null, holdStart: null, refuse: null, loseStart: false, silentStart: false },
+    ...{ holdCreate: null, holdPut: null, holdStart: null, refuse: null, loseCreate: false, loseStart: false, silentStart: false },
     ...{ needs: ["vp.npy", "vs.npy", "rho.npy"], steps: 100, down: null },
   };
   const saved = globalThis.fetch;
@@ -602,10 +605,17 @@ function runsServer() {
     if (url.pathname === "/api/runs") {
       if (method === "GET") return answer([...runs.values()]);
       await onItsWay(fake.holdCreate, options.signal);
+      const key = url.searchParams.get("key");
+      if (key && runs.has(keys.get(key))) return answer({ ...runs.get(keys.get(key)) });
       const id = `run${++made}`;
       const name = url.searchParams.get("name");
       const needs = name === "files.toml" ? [...fake.needs] : [];
       runs.set(id, { id, name, kind: "forward", phase: "created", step: 0, total_steps: fake.steps, time: 0, speed: 0, needs, info: null, live: false, started: false });
+      if (key) keys.set(key, id);
+      if (fake.loseCreate) {
+        fake.loseCreate = false;
+        throw new TypeError("Failed to fetch");
+      }
       return answer(runs.get(id));
     }
     if (method === "POST" && url.pathname.endsWith("/resume")) await fake.holdRuns;
@@ -694,8 +704,8 @@ function runsServer() {
 
 /// A planner as config.js's `planned` is to remote.js (app.js gives it the model files): each
 /// configuration it plans has an info (its `points`, `steps`, `pml_width` where given, 9
-/// receivers of 20 samples, no kernels), the model under a plane (four arrays of its nodes, every value its index; none
-/// over 4096 × 4096 nodes) and its traces as three bytes; `made` holds them in turn, each with
+/// receivers of 20 samples, no kernels), the model under a plane (four arrays of its nodes,
+/// every value its index; none over 4096 × 4096 nodes) and its traces as three bytes; `made` holds them in turn, each with
 /// how often it was freed (`freed`) and the planes asked for (`asked`), and `abandoned` what
 /// each was told would say it is given up (config.js's survey asks it). One whose text says
 /// "unphysical" is refused; with `fallback` ("large" or "spheres") every one is, as only the
@@ -905,8 +915,9 @@ test("Run makes the run on the server: named, its model files sent, started not 
     solver.postMessage({ type: "run", id: 1 });
     await until(() => sent.some((m) => m.type === "state" && m.id === 1));
     assert.deepEqual(
-      fake.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}${r.query}`),
-      ["POST /api/runs?name=files.toml", "PUT /api/runs/run1/files/vp.npy", "PUT /api/runs/run1/files/vs.npy", "PUT /api/runs/run1/files/rho.npy", "POST /api/runs/run1/start"],
+      // The request that makes the run with a key of its own, for a try again to find it by.
+      fake.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}${r.query}`.replace(/&key=[0-9a-f]{32}$/, "&key=…")),
+      ["POST /api/runs?name=files.toml&key=…", "PUT /api/runs/run1/files/vp.npy", "PUT /api/runs/run1/files/vs.npy", "PUT /api/runs/run1/files/rho.npy", "POST /api/runs/run1/start"],
     );
     assert.equal(fake.asked("POST", "/api/runs").at(0).options.body, "# a configuration");
     assert.deepEqual(said(sent).slice(0, 4), ["loaded", "state false", "started run1", "state 1 true"]);
@@ -1354,6 +1365,34 @@ for (const [what, invert] of INVERSIONS) {
     });
   }
 }
+
+test("Run whose request to make its run lost its answer asks again for the same run, by its key: one run made, started and followed", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    await setUp(solver, sent);
+    fake.loseCreate = true;
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1), 5000);
+    assert.deepEqual(said(sent).filter((s) => !s.startsWith("reconnecting")).slice(0, 4), ["loaded", "state false", "started run1", "state 1 true"]);
+    assert.deepEqual([...fake.runs.keys()], ["run1"]);
+    assert.equal(fake.runs.get("run1").phase, "running");
+    const keyOf = (r) => new URLSearchParams(r.query).get("key");
+    const posts = fake.asked("POST", "/api/runs");
+    assert.equal(posts.length, 2);
+    assert.match(keyOf(posts[0]) ?? "", /^[0-9a-f]{32}$/);
+    assert.equal(keyOf(posts[1]), keyOf(posts[0]));
+    // Another configuration's Run makes another run, by another key.
+    solver.postMessage({ type: "load", toml: "# another", name: "other.toml" });
+    await until(() => sent.filter((m) => m.type === "loaded").length === 2);
+    solver.postMessage({ type: "run", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    assert.deepEqual([...fake.runs.keys()], ["run1", "run2"]);
+    assert.notEqual(keyOf(fake.asked("POST", "/api/runs")[2]), keyOf(posts[0]));
+  } finally {
+    fake.close();
+  }
+});
 
 test("a configuration shown while Run's start is on its way leaves that run, started, to run, and says nothing more of it", async () => {
   const fake = runsServer();

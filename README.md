@@ -1086,7 +1086,8 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files (each with its length, `Content-Length`: one sent in
+configuration (with a key of the client's, `?key=`, a request sent again after its answer
+was lost is answered the run it made rather than making another), upload its model files (each with its length, `Content-Length`: one sent in
 chunks is refused, since a part cut short would read as the whole), start, pause, resume,
 forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its

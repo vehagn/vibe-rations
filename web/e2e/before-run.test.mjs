@@ -218,11 +218,12 @@ test("before Run the page sets nothing up on the server, whatever is looked at; 
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Done", { since: mark });
-    const run = asked.slice(from).filter((a) => !a.startsWith("GET "));
+    // The request that makes the run with a key of its own, for a try again to find it by.
+    const run = asked.slice(from).filter((a) => !a.startsWith("GET ")).map((a) => a.replace(/&key=[0-9a-f]{32}$/, "&key=…"));
     [made] = (await api("GET", "api/runs")).body;
     const of = `/api/runs/${made.id}`;
     assert.deepEqual(run, [
-      "POST /api/runs?name=mine.toml",
+      "POST /api/runs?name=mine.toml&key=…",
       ...files.map(([name]) => `PUT ${of}/files/mine/${name}`),
       `POST ${of}/start`,
     ]);
@@ -285,6 +286,33 @@ test("Pause while Run's model file is on its way calls Run off at once: the file
     await lib.waitStatus(page, "Done", { since: mark });
     [made] = (await api("GET", "api/runs")).body;
     assert.deepEqual(await runs(), [["explosion-2d.toml", "done", true]]);
+  });
+  assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
+});
+
+test("Run whose request to make its run lost its answer makes one run, found again by its key", SLOW, async () => {
+  // The first request reaches the server, which makes the run, and its answer is lost on the
+  // way back, as through a connection that dropped.
+  let lost = 0;
+  const prepare = (page) =>
+    page.route(/\/api\/runs\?name=/, async (route) => {
+      if (lost++) return route.continue();
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+  // The lost answer, as the browser reports it: the request failed, and in the console.
+  const allow = /^(request failed: POST \S+|page console: Failed to load resource: net::ERR_CONNECTION_RESET \(\S+)\/api\/runs\?name=explosion-2d\.toml&key=[0-9a-f]{32}( net::ERR_CONNECTION_RESET|\))$/;
+  let made;
+  await lib.withPage(browser, url, "run-answer-lost", { query: "?example=explosion-2d", prepare, allow }, async (page) => {
+    await lib.waitReady(page);
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
+    assert.equal(lost, 2, "the request that makes the run was sent once more");
+    const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
+    assert.ok(statuses.includes("Reconnecting…"), statuses.join(", "));
+    assert.deepEqual(await runs(), [["explosion-2d.toml", "done", true]]);
+    [made] = (await api("GET", "api/runs")).body;
   });
   assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
 });

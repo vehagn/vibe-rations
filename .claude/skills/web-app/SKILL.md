@@ -587,7 +587,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   forgotten at once, the rest unsent, the plan kept), and after, pausing once started; Pause,
   a configuration shown or the page going while Run's request to make its run or a model
   file goes unanswered, answered at once (the file's request given up, the run made once
-  its request is answered forgotten), and the next Run made; a
+  its request is answered forgotten), and the next Run made; Run's request to make its run
+  whose answer is lost, sent again with the same key (`runKey`) and answered the run it
+  made, one run started and followed, the next configuration's Run another key; a
   configuration shown, or a run attached, while Run makes its run (start sent or not:
   forgotten, or left running, nothing more said of it: the race harness's A), and so Run's
   run deleted while a file is on its way (Run called off: it renews the generation); an
@@ -619,8 +621,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   |v|, the Plan and FWI tabs and a `pagehide`/`pageshow`, the page asks only `GET
   /api/info`, `GET /api/runs` and `POST /api/estimate` (no URL names a run), the list of
   runs stays empty and the server's resident memory (`/proc`, where there is one) stays
-  under 32 MiB (7 MiB measured); Run then sends exactly `POST /api/runs`, a `PUT` per model
-  file and a start not paused, to Done. While Run makes its run the button reads "Pause"
+  under 32 MiB (7 MiB measured); Run then sends exactly `POST /api/runs` (with its key), a
+  `PUT` per model file and a start not paused, to Done. Run whose `POST /api/runs` reached
+  the server and lost its answer (a route fetches it, then resets the connection) says
+  "Reconnecting…", sends it again with its key, and runs one run to Done. While Run makes its run the button reads "Pause"
   (and the run bar's says so); Pause while a model file goes unanswered (a route
   holds it) reads "Ready to run" within 5 s with Run enabled, the file's PUT given up (the
   one failed request allowed, `net::ERR_ABORTED`, and nothing in the console), nothing left

@@ -112,8 +112,12 @@ fail the same way; a real browser doesn't.
   confirms.
   **The page sets nothing up on the server before Run** (B3; AGENTS.md, "The page's runs on
   the server"): it plans a configuration on its own WebAssembly and shows it as a set-up
-  would; the first Run makes the run (`POST /api/runs?name=…`, `PUT …/files/<name>` for each
-  it `needs`, `POST …/start` not paused) and follows it. Before the start is sent, a load, an
+  would; the first Run makes the run (`POST /api/runs?name=…&key=…`, `PUT …/files/<name>` for
+  each it `needs`, `POST …/start` not paused) and follows it. The key is Run's own, random
+  (`runKey`), and the server answers a request with a key it has made a run for with that
+  run (`create_keyed`, the keys in memory for as long as each run is kept), so the POST,
+  tried again after an answer lost or none within `PATIENCE_MS`, makes one run, not a second
+  left unstarted for its hour. Before the start is sent, a load, an
   attach, Pause or the page going calls that off and the server is asked to forget what was
   made; after, it is the visitor's started run. A 507 or 400 at start is said in the page's
   words ("The run didn't start: …") and the run made forgotten. Only a configuration the page

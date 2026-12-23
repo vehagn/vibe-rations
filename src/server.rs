@@ -43,8 +43,11 @@
 //!                                         nothing (memory::Preview, as `plan --json` prints);
 //!                                         413 over PLAN_LIMIT, 1 GiB
 //! GET    /api/runs                        every run's status, newest first
-//! POST   /api/runs?name=N&kind=K          body: TOML → a new run (K: run, the default, or
-//!                                         inversion); `needs` lists files to upload
+//! POST   /api/runs?name=N&kind=K&key=Y    body: TOML → a new run (K: run, the default, or
+//!                                         inversion); `needs` lists files to upload. With
+//!                                         a key of the client's (1 to 64 letters, digits,
+//!                                         - or _), the run that key made while it is kept,
+//!                                         as it is: sent again, no second run
 //! GET    /api/runs/ID                     its status
 //! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml),
 //!                                         its length declared (Content-Length; 411
@@ -407,6 +410,10 @@ struct Server {
     load: Arc<Load>,
     /// The names it is reached by, which a request must be addressed to.
     guard: Guard,
+    /// The runs made with a client's key (`POST /api/runs?key=`), by key, for as long as each
+    /// run is kept ([`create_keyed`]). Held while such a run is made, so that two tries with
+    /// one key make one run.
+    keys: Mutex<BTreeMap<String, String>>,
 }
 
 /// Serves until the process is stopped.
@@ -435,6 +442,7 @@ pub fn serve(opts: Options) -> Result<()> {
         gpus: GpuSearch::start(crate::machine::in_processes(None)),
         load: Arc::default(),
         guard: Guard::new(&[&opts.listen, &bound], opts.allow),
+        keys: Mutex::default(),
     });
     // Bound to every address (0.0.0.0 or [::], as in its container), it is reached here at
     // the loopback address: a client sends the address it was given as its Host, and the
@@ -842,7 +850,9 @@ fn route(
         }
         (Post, ["api", "runs"]) => {
             let name = query.text("name", "run.toml");
-            create(server, name, &body_text(request)?, Kind::parse(query)?).map(|s| Reply::json(&s))
+            let toml = body_text(request)?;
+            create_keyed(server, query.get("key"), name, &toml, Kind::parse(query)?)
+                .map(|s| Reply::json(&s))
         }
         (_, ["api", "runs", id, rest @ ..]) => run_route(server, id, method, rest, query, request),
         (_, ["api", ..]) => Err(not_found("such API call")),
@@ -1044,6 +1054,42 @@ impl Drop for Visit {
 }
 
 /// A new run from a configuration: its directory, configuration and status.
+/// [`create`], or with `key` (the client's own, 1 to 64 letters, digits, `-` or `_`) the run
+/// a request with that key made, as it is now, while it is kept: a client that sends the
+/// request again after its answer was lost on its way (the page's Run tries again through a
+/// connection that dropped) makes no second run, which would wait unstarted for its hour.
+/// Kept in memory only: a key is for the seconds a request is tried again in.
+fn create_keyed(
+    server: &Server,
+    key: Option<&str>,
+    name: &str,
+    toml: &str,
+    kind: Kind,
+) -> Result<Status, Error> {
+    let Some(key) = key else {
+        return create(server, name, toml, kind);
+    };
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if key.is_empty() || key.len() > 64 || !key.chars().all(word) {
+        return Err(Error(
+            400,
+            "a run's key is 1 to 64 letters, digits, - or _".into(),
+        ));
+    }
+    let mut keys = lock(&server.keys);
+    let made = {
+        let runs = lock(&server.runs);
+        keys.retain(|_, id| runs.contains_key(id));
+        keys.get(key).and_then(|id| runs.get(id)).cloned()
+    };
+    if let Some(run) = made {
+        return Ok(run.status());
+    }
+    let status = create(server, name, toml, kind)?;
+    keys.insert(key.to_string(), status.id.clone());
+    Ok(status)
+}
+
 fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status, Error> {
     let cfg = Config::from_toml(toml)?;
     if kind == Kind::Inversion && cfg.inversion.is_none() {
