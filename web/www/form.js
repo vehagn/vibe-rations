@@ -644,6 +644,16 @@ function fill() {
   // [inversion], or what it would be.
   const inv = s.inversion ?? s.inversion_defaults;
   for (const box of document.querySelectorAll("#fwi-parameters input")) box.checked = inv.parameters.includes(box.value);
+  // The quality factors where the model attenuates, or where the TOML holds them already (one
+  // ticked, a factor that isn't 1), so that what it holds can be seen and taken out.
+  for (const label of document.querySelectorAll("#fwi-parameters [data-loss]")) {
+    const box = label.querySelector("input");
+    label.hidden = !s.model.attenuates && !box.checked;
+  }
+  for (const label of document.querySelectorAll("#fwi-fields .trio [data-loss]")) {
+    const key = label.querySelector("input").dataset.scale;
+    label.hidden = !s.model.attenuates && (inv.scale[key] ?? 1) === 1;
+  }
   for (const input of document.querySelectorAll("[data-inversion]")) setValue(input, inv[input.dataset.inversion]);
   sayByMachine(s.model.attenuates);
   // The water level and the receivers' runs are the illumination's (Inversion::new takes the

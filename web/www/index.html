@@ -573,12 +573,16 @@
                  what it does, its default and when to change it, from config.rs's doc comments,
                  the README and AGENTS.md's notes. The rarer ones are folded away. -->
             <div id="fwi-fields">
-              <div class="group" role="group" aria-labelledby="fwi-parameters-name" data-help="What the inversion updates, vp and vs by default, at every node it may change (Where the model may change, below); the rest stays as the starting model, the configuration's, has it. One at least.">
+              <!-- qp and qs (data-loss) show where the model attenuates, or where the TOML
+                   inverts for them already, so that they can be ticked off (form.js). -->
+              <div class="group" role="group" aria-labelledby="fwi-parameters-name" data-help="What the inversion updates, vp and vs by default, at every node it may change (Where the model may change, below); the rest stays as the starting model, the configuration's, has it. One at least. Where the model attenuates, its quality factors too, qp and qs, each as the change of 1/Q itself, bounded by qp_range and qs_range in the TOML (as Q: from half the start's smallest up, by default); the bulk modulus's own 1/Q stays at or above zero besides. On data rich in S waves, as a force's are, an inversion finds Qs and not Qp: a qp that hasn't moved is no sign of one that is right.">
                 <span class="name" id="fwi-parameters-name">Invert for</span>
                 <div class="checks" id="fwi-parameters">
                   <label><input type="checkbox" value="vp"> vp</label>
                   <label><input type="checkbox" value="vs"> vs</label>
                   <label><input type="checkbox" value="rho"> ρ</label>
+                  <label data-loss hidden><input type="checkbox" value="qp"> qp</label>
+                  <label data-loss hidden><input type="checkbox" value="qs"> qs</label>
                 </div>
               </div>
               <div class="line wide" data-help="What the misfit compares: the traces sample by sample (L2, the default); each trace's cross-correlation time shift (Luo and Schuster 1991); their phases in a time–frequency transform (Fichtner et al. 2008); their envelopes, sample by sample (Bozdağ et al. 2011; Wu et al. 2014); the quadratic Wasserstein distance between each trace's positive parts, and between its negative parts, each scaled to unit mass: optimal transport along time (Engquist and Froese 2014); or a matching filter (adaptive waveform inversion, Warner and Guasch 2016): each trace's Wiener filter that matches the synthetic trace to the observed one, its energy weighted by lag squared, its longest lag max_shift in the TOML, a quarter of the record by default. The last three are remedies for cycle skipping: for a Ricker wavelet delayed by up to two periods the Wasserstein and matching-filter misfits rise all the way, where L2's turns over a period off, and an envelope widens L2's basin by the wavelet's length only; on the long-offset Marmousi2 survey none of them beat L2. The envelopes weigh the traces as L2 does, the others every trace alike, whatever its amplitude, and all but L2 leave out those quieter than 10⁻⁴ of the loudest of their kind, which would measure noise. Each is an exact function of the samples, so the gradient stays exact. [[inversion.stage]]s in the TOML without a misfit of their own use this one.">
@@ -642,12 +646,14 @@
                 </div>
                 <!-- [inversion.scale]: a factor emptied goes from the TOML, and the table with
                      the last that isn't 1 (form.js's editScale). -->
-                <div class="group" role="group" aria-labelledby="fwi-scale-name" data-help="A factor on each inverted parameter's share of the steps, positive, 1 by default: a change of variables, so only their ratios matter, and one factor on every inverted parameter, or on the only one, changes nothing (the steps' largest changes, above, limit those). A smaller ρ, 0.3 say, where density takes up what the velocities should explain, trades density's recovery for less cross-talk. A parameter not inverted for keeps its factor unused.">
+                <div class="group" role="group" aria-labelledby="fwi-scale-name" data-help="A factor on each inverted parameter's share of the steps, positive, 1 by default: a change of variables, so only their ratios matter, and one factor on every inverted parameter, or on the only one, changes nothing (the steps' largest changes, above, limit those). A smaller ρ, 0.3 say, where density takes up what the velocities should explain, trades density's recovery for less cross-talk. A parameter not inverted for keeps its factor unused. The quality factors' unknowns are changes of 1/Q, where the speeds' are relative changes, so their factors weigh a unit of 1/Q against a unit relative change of a speed; shown where the model attenuates.">
                   <span class="name" id="fwi-scale-name">Step factors</span>
                   <div class="trio">
                     <label>vp <input type="number" min="0" step="any" data-scale="vp" placeholder="1" aria-label="vp step factor"></label>
                     <label>vs <input type="number" min="0" step="any" data-scale="vs" placeholder="1" aria-label="vs step factor"></label>
                     <label>ρ <input type="number" min="0" step="any" data-scale="rho" placeholder="1" aria-label="ρ step factor"></label>
+                    <label data-loss hidden>qp <input type="number" min="0" step="any" data-scale="qp" placeholder="1" aria-label="qp step factor"></label>
+                    <label data-loss hidden>qs <input type="number" min="0" step="any" data-scale="qs" placeholder="1" aria-label="qs step factor"></label>
                   </div>
                 </div>
               </details>
@@ -682,7 +688,7 @@
                   <label class="name" for="fwi-fixed-below">Held fixed below (m)</label>
                   <input id="fwi-fixed-below" type="number" min="0" step="any" data-inversion="fixed_below" data-optional placeholder="none">
                 </div>
-                <div class="group" role="group" aria-labelledby="fwi-bounds-name" data-help="The least and the most each inverted value may become, both ends or neither (empty: half the starting model's smallest, the smallest not zero for vs, and twice its largest, and vp no faster than the time step allows); vs stays below vp/√2 too, or vp above √2 vs where vs isn't inverted. The starting model must lie within them.">
+                <div class="group" role="group" aria-labelledby="fwi-bounds-name" data-help="The least and the most each inverted value may become, both ends or neither (empty: half the starting model's smallest, the smallest not zero for vs, and twice its largest, and vp no faster than the time step allows); vs stays below vp/√2 too, or vp above √2 vs where vs isn't inverted. The starting model must lie within them. The quality factors' bounds, qp_range and qs_range, are given in the TOML, as Q (inf for a node that may lose nothing).">
                   <span class="name" id="fwi-bounds-name">Bounds</span>
                   <div class="grid2 bounds">
                     <label>vp from <input type="number" step="any" data-range="vp_range" data-index="0" aria-label="vp from (m/s)"></label>
@@ -926,6 +932,10 @@
               <label><input type="radio" name="fwi-parameter" value="vp"><span>vp</span></label>
               <label><input type="radio" name="fwi-parameter" value="vs" checked><span>vs</span></label>
               <label><input type="radio" name="fwi-parameter" value="rho"><span>ρ</span></label>
+              <!-- Shown where the start or the true model attenuates, or the inversion inverts
+                   for them (fwi.js's offerLosses): the pictures are of 1/Q. -->
+              <label data-loss hidden><input type="radio" name="fwi-parameter" value="qp"><span>1/Qp</span></label>
+              <label data-loss hidden><input type="radio" name="fwi-parameter" value="qs"><span>1/Qs</span></label>
             </div>
             <select id="fwi-show" aria-label="Show">
               <option value="update">update</option>

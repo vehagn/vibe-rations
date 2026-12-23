@@ -155,7 +155,10 @@ solver…". Check:
   model from files, and Results in emptied back to "out"; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
-- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the Misfit
+- **FWI:** every field named in words with its ⓘ, as on the Settings tab, Invert for
+  and the step factors offering qp and qs where the model attenuates (`data-loss`; shown
+  too where the TOML holds them, so they can be taken out; their bounds stay in the
+  TOML, as `inf` has no JSON), the Misfit
   select and each stage's offering every misfit a run takes (L2 waveform, Time shifts,
   Phase, Envelope, Wasserstein, Matching filter: config.rs's `MisfitKind`, which both
   selects in index.html and form.test.mjs's `MISFITS` must follow), the stages a
@@ -172,7 +175,9 @@ solver…". Check:
   Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in (beside the inversion's picture from 1200 px across, under it
   narrower), and the inversion panel, first among the pictures while the FWI tab is open,
-  draws the update, the true update, the model and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
+  draws the update, the true update, the model and −gradient for vp, vs, ρ (and 1/Qp, 1/Qs
+  where the start or the truth attenuates, or the inversion inverts for them:
+  `offerLosses`) on any plane (a 2D grid's x–z plane alone, with no position
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
   means; a model's viridis from its least to its largest value); Stop waits for the unit in
   progress;
@@ -455,7 +460,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `[attenuation]` shown and written before the model, a sphere taking the rock's quality
   factors, and the FWI tab inverting it, its quality factors held (the true model put back
   losing as the start does, Gradient, an iteration's misfit falling, Rebuilt refused in the
-  memory line and at the start); on a
+  memory line and at the start); the same layer losing and the FWI tab inverting for its
+  quality factors (qp and qs boxes and step factors shown only where the model attenuates
+  or the TOML holds them, `parameters = ["qs"]` alone written as ticked, the gradient and
+  an iteration's falling misfit pictured as 1/Qs with its words and unitless ticks, its
+  Download as `-qs.npy`, and with the loss emptied, qs offered until it is ticked off and
+  its step factor until emptied); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
   and at 320 px nothing past either tab's edge, both with each mechanism; with a mouse at
   320, 412 and 1280 px every target 24 × 24 px or a 24 px circle on it clear of the others
