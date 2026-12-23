@@ -1469,8 +1469,8 @@ mod tests {
         }
     }
 
-    /// A source and a receiver the absorbing layers leave no room between, found by the
-    /// prototype's fuzz.
+    /// A source and a receiver the absorbing layers leave no room between, found by fuzzing
+    /// this planner under the design prototype's harness (not in the repository).
     const NO_ROOM: &str = "[grid]\npoints = [41, 16, 39]\nspacing = 10\n[time]\nduration = 0.02\n\
         [boundary]\npml_width = 6\nfree_surface = true\n[[model.layer]]\ntop = 0\n\
         vp = 3109.9529356327957\nvs = 2336.746569197582\nrho = 2217.6074275763785\n[[source]]\n\

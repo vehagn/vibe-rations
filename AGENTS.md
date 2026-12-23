@@ -467,9 +467,9 @@ doesn't show.
   then is the server's to show (it was set up there, and called too large for its files).
   For either remote.js sets the run up on the server, paused, to show it,
   the one exception to nothing there before Run (the note "The page's runs on the server").
-  The prototype's fuzz of 1,200 layered configurations, an unphysical
-  layer one time in eight: no refusal by the page alone, none in other words, 265 left to
-  the set-up (which refused 263). (4) **No copy of the files**: `Planned` keeps where each
+  `planned.rs` fuzzed with 1,200 layered configurations, an unphysical layer one time in
+  eight, under the design prototype's harness (not in the repository): no refusal by the
+  page alone, none in other words, 265 left to the set-up (which refused 263). (4) **No copy of the files**: `Planned` keeps where each
   file's values start, their kind and the file's length, and `ModelFiles` a number new with
   it and with each file added; `underlay` refuses other files, and config.js makes it again
   when `held()` holds others or after a trap started the WebAssembly afresh. (5) **A plane of

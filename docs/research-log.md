@@ -10185,9 +10185,10 @@ with the layers' edges) against `View::underlay`, the info against `View::info`,
 against `View::traces_npy`, each refusal's words against `Simulation::with_files`, over
 every example and fixture of the page's tests, Marmousi2's seven distinct grids, boundaries
 and models from its files, twelve cases made to trip it, 25 refusals, and seeded fuzzes of
-60 layered models and 60 from files, with spheres. The design's prototype was fuzzed against
+60 layered models and 60 from files, with spheres. `planned.rs` was also fuzzed against
 `Simulation::with_files` with 1,200 layered configurations (three seeds of 400), an
-unphysical layer one time in eight. (3) **The run made at the first Run** (remote.js's
+unphysical layer one time in eight, under the harness of the design's prototype, which is
+not in the repository. (3) **The run made at the first Run** (remote.js's
 `create`: `POST /api/runs`, a PUT per model file, a start not paused), with a generation
 that every replacing action renews; the race harness of the design's engineering review (a
 run attached while Run's start was on its way; the page going while a model file was; a view
@@ -10216,9 +10217,9 @@ measured in 14 px DejaVu Sans (CI's font), forced on the page, at 320, 360, 412 
 | cases made to trip it | 12 | 2, in the plan's fields alone (below) |
 | refusals, in the set-up's words | 25 | 0 |
 | seeded fuzz, layered / from files | 60 / 60 | 0 |
-| the prototype's fuzz | 1,200 | 0 refused by the page alone, 0 in other words |
+| fuzz under the prototype's harness | 1,200 | 0 refused by the page alone, 0 in other words |
 
-Of the prototype's 1,200, both took 643, both refused 292 in the same words, and 265 were
+Of those 1,200, both took 643, both refused 292 in the same words, and 265 were
 left to the set-up, the page saying so (it refused 263, took 2): a layered model with
 spheres whose layers alone are unphysical, where only the model built whole can say whether
 the spheres hide every such node and which node a set-up names first.
