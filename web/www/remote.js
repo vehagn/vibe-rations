@@ -36,8 +36,9 @@ const MOST_NODES = 2 ** 24;
 /// With `patience`, a request not answered within that many milliseconds throws a
 /// TimeoutError (a DOMException), which `transient` takes for a lost connection. The time is
 /// to the answer's headers: its body may take longer to come through a slow line (a gather's
-/// traces, a large section), and does.
-async function call(method, path, body, { patience } = {}) {
+/// traces, a large section), and does. With `signal`, the request is given up when it aborts
+/// (an AbortError, not transient).
+async function call(method, path, body, { patience, signal } = {}) {
   let response;
   if (patience) {
     const giveUp = new AbortController();
@@ -46,12 +47,12 @@ async function call(method, path, body, { patience } = {}) {
       patience,
     );
     try {
-      response = await fetch(path, { method, body, signal: giveUp.signal });
+      response = await fetch(path, { method, body, signal: signal ? AbortSignal.any([giveUp.signal, signal]) : giveUp.signal });
     } finally {
       clearTimeout(timer);
     }
   } else {
-    response = await fetch(path, { method, body });
+    response = await fetch(path, { method, body, signal });
   }
   if (!response.ok) {
     const text = await response.text();
@@ -101,14 +102,15 @@ export class RemoteSolver {
     // The configuration planned and shown, not yet a run on the server ({toml, name, info,
     // planned}): the first Run makes its run (`create`).
     this.config = null;
-    // Run making that run ({generation, id, startSent, forgotten, request}): `id` once the
-    // server has made it, `startSent` from the moment its start is sent. Until then it is the
-    // page's to call off (a load, Pause, the page going), and the server is asked to forget
-    // what it made; after, the run is the visitor's, started, and outlives the page (D7).
+    // Run making that run ({generation, id, startSent, forgotten, request, stop}): `id` once
+    // the server has made it, `startSent` from the moment its start is sent. Until then it is
+    // the page's to call off (a load, Pause, the page going), and the server is asked to forget
+    // what it made; after, the run is the visitor's, started, and outlives the page (D7). `stop`
+    // (an AbortController) gives up what Run waits for when it is called off or replaced.
     this.making = null;
-    // Bumped by everything that puts another run or configuration in place of the one shown
-    // (load, attach, an inversion's, a delete of it, the solver ended): Run making a run, and
-    // a request pressed before, find their generation gone and do nothing more of it.
+    // Renewed by everything that puts another run or configuration in place of the one shown
+    // (`renew`: load, attach, an inversion's, a delete of it, the solver ended): Run making a
+    // run, and a request pressed before, find their generation gone and do nothing more of it.
     this.generation = 0;
     // What the server said of itself (GET /api/info): its kernels go in a planned run's info.
     this.server = null;
@@ -217,22 +219,35 @@ export class RemoteSolver {
 
   terminate() {
     this.stopped = true;
-    this.generation += 1;
+    this.renew();
     this.forget();
     this.release();
   }
 
+  /// A new generation: another run or configuration takes the place of the one shown. Run
+  /// making a run stops waiting for what it waits for (`making.stop`), so that the requests
+  /// after it, which wait their turn behind it (`controls`), are answered at once.
+  renew() {
+    this.generation += 1;
+    this.making?.stop.abort(new DOMException("another run or configuration took its place", "AbortError"));
+  }
+
   /// Calls off the first Run of the configuration shown, if its start isn't sent yet (Pause, the
-  /// page going): what it made is forgotten at once, the rest of its files and its start
-  /// aren't sent, and nothing more is said of it but the answer to its request. Whether it did.
+  /// page going): what it made is forgotten at once, the request on its way given up (a model
+  /// file still going up, which the server would refuse once the run is forgotten), the rest of
+  /// its files and its start aren't sent, and nothing more is said of it but the answer to its
+  /// request, at once. Whether it did.
   callOff() {
     const run = this.starting;
     if (!run?.create || run.startSent) return false;
     run.cancelled = true;
     const m = this.making;
-    if (m?.request === run && m.id && !m.forgotten) {
-      m.forgotten = true;
-      forgetRun(m.id);
+    if (m?.request === run) {
+      m.stop.abort(new DOMException("Run was called off", "AbortError"));
+      if (m.id && !m.forgotten) {
+        m.forgotten = true;
+        forgetRun(m.id);
+      }
     }
     return true;
   }
@@ -348,7 +363,7 @@ export class RemoteSolver {
   /// (`setUpToShow`), and the info list says why.
   async load({ toml, name }) {
     this.forget();
-    this.generation += 1;
+    this.renew();
     this.release();
     this.changes += 1;
     // The page keeps the model under each plane for a run, from its set-up on.
@@ -410,7 +425,7 @@ export class RemoteSolver {
       if (!s.info) throw new Error("that run hasn't been set up yet");
       if (s.kind === "inversion") return await this.attachInversion(s);
       this.forget();
-      this.generation += 1;
+      this.renew();
       this.release();
       this.changes += 1;
       this.underlaysSent = { run: null, keys: new Set() };
@@ -433,7 +448,7 @@ export class RemoteSolver {
   /// nothing asks after it; one the server no longer has (404) is as good as deleted.
   async delete({ id }) {
     // The run shown, or the one Run is making: what it was is gone.
-    if (this.id === id || this.making?.id === id) this.generation += 1;
+    if (this.id === id || this.making?.id === id) this.renew();
     if (this.id === id) {
       this.id = null;
       this.unstarted = this.resultsOnly = false;
@@ -496,19 +511,27 @@ export class RemoteSolver {
   /// The first Run of the configuration shown (`request.create`): the server makes its run, takes
   /// its model files and starts it, not paused (`started`, with the server's info), and the page
   /// follows it from then on. Each request through a lost connection waits and tries again.
-  /// After each wait, Run replaced (a load, an attach…: the generation), called off (Pause, the
-  /// page going) or gone sends nothing more of it: before its start is sent, what it made is
-  /// forgotten; after, it is the visitor's started run, and the server keeps it (D7). A run the
-  /// server refuses to make or start (507: not the memory now; 400: the set-up's words; 409: a
-  /// file it still needs) is forgotten and said in words; the picture planned stays, and Run
-  /// can be pressed again.
+  /// Run replaced (a load, an attach…: the generation), called off (Pause, the page going) or
+  /// gone stops waiting at once (`making.stop`) and sends nothing more of it but the answer to
+  /// its request: before its start is sent, what it made is forgotten (a run whose making is
+  /// still on its way, once it is made) and a model file on its way is given up; after, it is
+  /// the visitor's started run, and the server keeps it (D7). A run the server refuses to make
+  /// or start (507: not the memory now; 400: the set-up's words; 409: a file it still needs) is
+  /// forgotten and said in words; the picture planned stays, and Run can be pressed again.
   async create(request) {
     const { id } = request;
     const c = request.create;
     const generation = this.generation;
-    const making = (this.making = { generation, id: null, startSent: false, forgotten: false, request });
+    const stop = new AbortController();
+    const making = (this.making = { generation, id: null, startSent: false, forgotten: false, request, stop });
     const replaced = () => this.stopped || generation !== this.generation;
     const off = () => replaced() || request.cancelled || making.forgotten;
+    // What Run waits for, unless it is stopped first: then it is waited for no more. Requests
+    // that follow it in `controls` (a Pause, the next configuration's Run) would otherwise wait
+    // for a request nobody answers (a tunnel that died) or the rest of a file on a slow line.
+    const stopped = new Promise((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true }));
+    stopped.catch(() => {});
+    const unlessStopped = (promise) => Promise.race([promise, stopped]);
     // What it made, unless its start was sent (or answered, `answered`): the server forgets it.
     const giveUp = (answered = false) => {
       if (making.id && (!making.startSent || answered) && !making.forgotten) forgetRun(making.id);
@@ -519,18 +542,26 @@ export class RemoteSolver {
       // The request that makes the run, with the configuration, and those of its model files
       // have no patience (`patient`): it counts to the answer's headers, which come once the
       // whole body is up, and a model file may take longer than that to go up a slow line.
-      const made = await this.changing(() =>
-        this.retrying(() => json("POST", `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}`, c.toml), () => !off()),
-      );
+      const path = `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}`;
+      let asking;
+      let made;
+      try {
+        made = await this.changing(() => unlessStopped((asking = this.retrying(() => json("POST", path, c.toml), () => !off()))));
+      } catch (e) {
+        // Stopped with the run still being made: the server forgets it once it is.
+        if (stop.signal.aborted) asking?.then((m) => forgetRun(m.id), () => {});
+        throw e;
+      }
       making.id = made.id;
-      if (!off()) await this.sendFiles(made, off);
+      if (!off()) await this.sendFiles(made, off, stop.signal, unlessStopped);
       if (off()) {
         giveUp();
         return this.send({ type: "state", running: false, id });
       }
-      // From here on the run is the visitor's, started: it outlives the page.
+      // From here on the run is the visitor's, started: it outlives the page. Replaced, the
+      // page stops waiting for the start's answer; the start goes on.
       making.startSent = request.startSent = true;
-      const s = await this.changing(() => this.startMade(made.id, () => !replaced()));
+      const s = await this.changing(() => unlessStopped(this.startMade(made.id, () => !replaced())));
       if (replaced()) return this.send({ type: "state", running: false, id });
       this.id = made.id;
       this.unstarted = this.resultsOnly = false;
@@ -552,9 +583,10 @@ export class RemoteSolver {
   }
 
   /// Sends the model files run `made` needs, as the browser's solver takes them (files.js: the
-  /// visitor's, or fetched from beside the examples), until `off()`. Once they have taken a
-  /// second, the page is told which is on its way (`sending`), and when they are all there.
-  async sendFiles(made, off) {
+  /// visitor's, or fetched from beside the examples), until `off()`; `signal` gives a file on its
+  /// way up, and `unlessStopped` the wait for one, up. Once they have taken a second, the page is
+  /// told which is on its way (`sending`), and when they are all there.
+  async sendFiles(made, off, signal, unlessStopped) {
     const needs = made.needs;
     let at = 0;
     let said = false;
@@ -566,9 +598,10 @@ export class RemoteSolver {
     try {
       for (at = 0; at < needs.length && !off(); at++) {
         if (said) say();
-        const bytes = await files.get(needs[at]);
+        const bytes = await unlessStopped(files.get(needs[at]));
         if (off()) return;
-        await this.changing(() => this.retrying(() => call("PUT", run(made.id, `/files/${filePath(needs[at])}`), bytes), () => !off()));
+        const path = run(made.id, `/files/${filePath(needs[at])}`);
+        await this.changing(() => unlessStopped(this.retrying(() => call("PUT", path, bytes, { signal }), () => !off())));
       }
     } finally {
       clearTimeout(timer);
@@ -715,7 +748,7 @@ export class RemoteSolver {
 
   /// Starts an inversion on the server: the start's configuration, then its true model.
   async invert({ start, truth, name }) {
-    this.generation += 1;
+    this.renew();
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "inversion.toml")}&kind=inversion`, start);
       await call("PUT", run(created.id, "/files/truth.toml"), truth);
@@ -731,7 +764,7 @@ export class RemoteSolver {
 
   /// Picks up an inversion already on the server: its start, its truth, where it is.
   async attachInversion(s) {
-    this.generation += 1;
+    this.renew();
     const start = await (await call("GET", run(s.id, "/config"))).text();
     const truth = await (await call("GET", run(s.id, "/files/truth.toml"))).text();
     this.inversion = s.id;

@@ -1605,8 +1605,8 @@ doesn't show.
   What the code doesn't show: (1) **one record of Run making its run** (`making`:
   the generation it began in, the run's id once made, whether its start is sent) and a
   generation that every load, attach, inversion started or attached, delete of the run
-  shown or being made, and the solver's end renews: after each wait, Run whose generation
-  is gone, or that was called off, says nothing more of it but the answer to its request;
+  shown or being made, and the solver's end renews (`renew`): Run whose generation is gone,
+  or that was called off, says nothing more of it but the answer to its request;
   before its start is sent what it made is forgotten, after, it is the visitor's started
   run, which the server keeps (D7). Run and Pause carry the generation they were pressed
   in (`load`), so one pressed for the configuration shown does nothing to a run attached
@@ -1618,7 +1618,14 @@ doesn't show.
   (`callOff`): what it made is forgotten at once, the rest of its files and its start
   aren't sent, and the page reads "Ready to run" over the planned picture, a paused run's
   first frame bit for bit; after, Pause waits for the start's answer and pauses, through
-  `controls`. (3) **The page going** (`pagehide`: remote.js's `leave`, which must send
+  `controls`. **Called off or replaced, Run stops waiting at once** (`making.stop`, an
+  AbortController that `callOff` and `renew` abort): a model file on its way is given up
+  (fetch's abort, so no 404 for it once the run is forgotten), and the request that makes
+  the run is left to answer, the run it makes then forgotten. Pause and the next
+  configuration's Run wait their turn behind Run in `controls`, so before, a request Run
+  waited for that nobody answered (a tunnel that died) held them for good, and a file on a
+  slow line for as long as its rest took (a 35 MiB file at 2 MiB/s, paused 2 s in: 11.9 s),
+  the next configuration's Run disabled meanwhile. (3) **The page going** (`pagehide`: remote.js's `leave`, which must send
   inside the event, so it is a method app.js calls and not a message) calls off Run whose
   start isn't sent, forgets what it made with fetch's `keepalive` and lets the planned
   configuration go, and says so, so that a page brought back from the back-forward cache

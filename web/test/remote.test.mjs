@@ -572,7 +572,8 @@ function runsServer() {
   // their run gone. `holdRuns`, while set, keeps Run (resume) requests on their way, before
   // they reach the server; `holdStatus`, a run's status on its way back, answered as it was.
   // `holdCreate`, `holdPut` and `holdStart` keep a new run, a model file and a start on their
-  // way, before they reach the server; `refuse` ({status, error}), while set, answers a start;
+  // way, before they reach the server, unless the page gives the request up (its signal);
+  // `refuse` ({status, error}), while set, answers a start;
   // `loseStart`, while set, loses a start's answer, the run started; `silentStart` leaves it
   // unanswered for good, the run started, until the request is given up (its signal), as
   // through a tunnel that died. A run of `files.toml` needs `needs`; each run counts `steps`.
@@ -584,6 +585,14 @@ function runsServer() {
   };
   const saved = globalThis.fetch;
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  // A request held on its way, which its signal can abort, as fetch is then.
+  const onItsWay = (hold, signal) =>
+    hold &&
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      hold.then(resolve);
+    });
   globalThis.fetch = async (path, options = {}) => {
     const method = options.method ?? "GET";
     const url = new URL(path, "http://server/");
@@ -592,7 +601,7 @@ function runsServer() {
     if (url.pathname === "/api/info") return answer({ threads: 4, machine: { kernels: "avx2" } });
     if (url.pathname === "/api/runs") {
       if (method === "GET") return answer([...runs.values()]);
-      await fake.holdCreate;
+      await onItsWay(fake.holdCreate, options.signal);
       const id = `run${++made}`;
       const name = url.searchParams.get("name");
       const needs = name === "files.toml" ? [...fake.needs] : [];
@@ -600,8 +609,8 @@ function runsServer() {
       return answer(runs.get(id));
     }
     if (method === "POST" && url.pathname.endsWith("/resume")) await fake.holdRuns;
-    if (method === "PUT") await fake.holdPut;
-    if (method === "POST" && url.pathname.endsWith("/start")) await fake.holdStart;
+    if (method === "PUT") await onItsWay(fake.holdPut, options.signal);
+    if (method === "POST" && url.pathname.endsWith("/start")) await onItsWay(fake.holdStart, options.signal);
     const [, , , id, ...rest] = url.pathname.split("/");
     const r = runs.get(decodeURIComponent(id));
     if (!r) return answer({ error: "no such run" }, 404);
@@ -1116,6 +1125,71 @@ test("Pause while the server makes Run's run calls Run off, and the run made is 
   }
 });
 
+test("Pause while Run's request to make its run goes unanswered is answered at once, as is the next Run; the run, once made, is forgotten", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    await setUp(solver, sent);
+    // A slow line, or a tunnel that died with the request on it.
+    const [create, release] = held();
+    fake.holdCreate = create;
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("POST", "/api/runs").length);
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2), 1000);
+    // Another configuration, and its Run, aren't held up by it either.
+    fake.holdCreate = null;
+    await setUp(solver, sent, "page.toml", "# another");
+    solver.postMessage({ type: "run", id: 3 });
+    await until(() => states().some((m) => m.id === 3), 1000);
+    assert.equal(sent.filter((m) => m.type === "started").length, 1);
+    const ran = sent.find((m) => m.type === "started").id;
+    // Its answer, when it comes, names a run nobody will start: forgotten.
+    release();
+    await until(() => fake.runs.size === 1);
+    assert.deepEqual([...fake.runs.keys()], [ran]);
+    assert.equal(fake.runs.get(ran).phase, "running");
+    await sleep(20);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+for (const [what, callOff] of [
+  ["Pause", (solver) => solver.postMessage({ type: "pause", id: 2 })],
+  ["another configuration shown", (solver) => solver.postMessage({ type: "load", toml: "# another", name: "page.toml" })],
+  ["the page going", (solver) => solver.leave()],
+]) {
+  test(`${what} while Run's model file goes unanswered gives the file's request up: Run is answered at once, and nothing is left`, async () => {
+    const fake = runsServer();
+    try {
+      const { solver, sent, states } = fake.solver();
+      await setUp(solver, sent, "files.toml");
+      const [put] = held();
+      fake.holdPut = put;
+      solver.postMessage({ type: "run", id: 1 });
+      await until(() => fake.requests.some((r) => r.method === "PUT"));
+      callOff(solver);
+      await until(() => states().some((m) => m.id === 1), 1000);
+      const [request] = fake.requests.filter((r) => r.method === "PUT");
+      assert.equal(request.options.signal?.aborted, true, "the file is still on its way to a run forgotten");
+      await until(() => fake.runs.size === 0);
+      if (what === "Pause") await until(() => states().some((m) => m.id === 2), 1000);
+      if (what.startsWith("another")) await until(() => sent.filter((m) => m.type === "loaded").length === 2);
+      // Another Run makes its run.
+      fake.holdPut = null;
+      if (what === "the page going") await setUp(solver, sent, "files.toml");
+      solver.postMessage({ type: "run", id: 3 });
+      await until(() => states().some((m) => m.id === 3), 1000);
+      assert.equal(sent.find((m) => m.type === "started")?.id, "run2");
+      assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    } finally {
+      fake.close();
+    }
+  });
+}
+
 test("Pause after Run's start is sent pauses the run once it has started", async () => {
   const fake = runsServer();
   try {
@@ -1193,7 +1267,7 @@ for (const [what, replace] of [
       release();
       await until(() => states().some((m) => m.id === 1));
       await sleep(20);
-      assert.deepEqual(said(sent).filter((s) => !/^inversion/.test(s)), ["loaded", "state false", ...(what.endsWith("deleted") ? ["deleted run1"] : []), "state 1 false"]);
+      assert.deepEqual(said(sent).filter((s) => !/^inversion/.test(s)), ["loaded", "state false", "state 1 false", ...(what.endsWith("deleted") ? ["deleted run1"] : [])]);
       assert.ok(!fake.runs.has("run1"));
       assert.equal(fake.requests.filter((r) => r.method === "PUT" && r.path.startsWith("/api/runs/run1/")).length, 1);
       assert.deepEqual(fake.asked("POST", "/api/runs/run1/start"), []);
@@ -1252,8 +1326,8 @@ test("A: a run attached while Run's start is on its way is the one followed; Run
     release();
     await until(() => states().some((m) => m.id === 1));
     await sleep(20);
-    const after = sent.slice(sent.findIndex((m) => m.type === "loaded" && m.id === "other"));
-    assert.deepEqual(said(after), ["loaded other", "state false", "state 1 false"]);
+    // Run is answered as the run attached takes its place, not once its start is.
+    assert.deepEqual(said(sent), ["loaded", "state false", "state 1 false", "loaded other", "state false"]);
     assert.equal(solver.id, "other");
     assert.equal(fake.runs.get("run1").phase, "running");
     assert.deepEqual(fake.asked("POST", "/api/runs/run1/forget"), []);

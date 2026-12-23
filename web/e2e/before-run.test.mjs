@@ -232,6 +232,50 @@ test("before Run the page sets nothing up on the server, whatever is looked at; 
   assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
 });
 
+test("Pause while Run's model file is on its way calls Run off at once: the file given up, nothing left or logged, the next Run made", SLOW, async () => {
+  // A model file nobody answers: a tunnel that died with it on its way, or a slow line.
+  const held = [];
+  const prepare = (page) => page.route(/\/api\/runs\/[^/]+\/files\//, (route) => held.push(route));
+  const shape = [11, 1, 21];
+  const opened = [
+    "[grid]\npoints = [21, 1, 11]\nspacing = 10.0\n[time]\nduration = 0.05",
+    "[boundary]\npml_width = 4",
+    '[model.files]\nvp = "held/vp.npy"\nvs = "held/vs.npy"\nrho = "held/rho.npy"',
+    '[[source]]\nposition = [100.0, 0.0, 50.0]\nexplosion = 1e12\nwavelet = { kind = "ricker", frequency = 25.0 }',
+    '[receivers]\ncomponents = ["vz"]\n[[receivers.line]]\nfrom = [60.0, 0.0, 0.0]\nto = [140.0, 0.0, 0.0]\ncount = 5',
+  ].join("\n");
+  // Given up, the file's request fails as the page meant it to (no console error comes of it).
+  const allow = /^request failed: PUT \S+\/files\/held\/vp\.npy net::ERR_ABORTED$/;
+  let made;
+  await lib.withPage(browser, url, "run-called-off", { query: "?example=explosion-2d", prepare, allow }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await page.setInputFiles("#open-files", [
+      ...[2000, 1100, 2000].map((v, i) => ({ name: `${["vp", "vs", "rho"][i]}.npy`, mimeType: "application/octet-stream", buffer: npy(shape, () => v) })),
+      { name: "held.toml", mimeType: "text/plain", buffer: Buffer.from(opened) },
+    ]);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#run");
+    for (const end = Date.now() + 10_000; !held.length; await lib.sleep(20)) assert.ok(Date.now() < end, "Run sent no model file");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 5000 });
+    assert.deepEqual([await page.textContent("#run"), await page.isEnabled("#run")], ["Run", true]);
+    await lib.sleep(300);
+    assert.deepEqual(await runs(), []);
+    // Another configuration runs at once.
+    mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion-2d.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
+    [made] = (await api("GET", "api/runs")).body;
+    assert.deepEqual(await runs(), [["explosion-2d.toml", "done", true]]);
+  });
+  assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
+});
+
 test("what the set-up refuses is said at load, what only the server can refuse at Run, and neither leaves a run", SLOW, (t) => {
   const asked = [];
   // A layer no rock could be (vs = vp), which a set-up refuses, and a grid of 1201 × 1201 × 801

@@ -584,7 +584,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   lost connection, a start's answer lost and a start nobody answers (sent again after its
   patience); refusals at start (507, 400, 409, a file
   missing) forgotten and said; Pause before the start is sent calling Run off (what it made
-  forgotten at once, the rest unsent, the plan kept), and after, pausing once started; a
+  forgotten at once, the rest unsent, the plan kept), and after, pausing once started; Pause,
+  a configuration shown or the page going while Run's request to make its run or a model
+  file goes unanswered, answered at once (the file's request given up, the run made once
+  its request is answered forgotten), and the next Run made; a
   configuration shown, or a run attached, while Run makes its run (start sent or not:
   forgotten, or left running, nothing more said of it: the race harness's A), and so an
   inversion started or attached, or Run's run deleted, while a file is on its way (Run
@@ -615,7 +618,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   /api/info`, `GET /api/runs` and `POST /api/estimate` (no URL names a run), the list of
   runs stays empty and the server's resident memory (`/proc`, where there is one) stays
   under 32 MiB (7 MiB measured); Run then sends exactly `POST /api/runs`, a `PUT` per model
-  file and a start not paused, to Done. The picture before Run is a paused run's first:
+  file and a start not paused, to Done. Pause while a model file goes unanswered (a route
+  holds it) reads "Ready to run" within 5 s with Run enabled, the file's PUT given up (the
+  one failed request allowed, `net::ERR_ABORTED`, and nothing in the console), nothing left
+  on the server, and the next example's Run makes its run. The picture before Run is a
+  paused run's first:
   explosion-2d's Model and Both and the explosion's 3D box, at 1280 px and on a phone
   (412 × 915 at a pixel ratio of 2.625, explosion-2d and loh1), equal pixel for pixel to a
   run of the same text set up paused through the API and attached in a second page (which
@@ -701,9 +708,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   server" from the press to the start's answer). A refusal then is `error` with `during:
   "start"` ("The run didn't start: …", status "Not started"), the run made forgotten. One
   `making` record and a generation that every load, attach, inversion, delete of the run
-  shown or being made and the solver's end renew decide, after each wait, whether Run may
-  go on: before its start is sent, a Run replaced or called off (Pause, `leave`) has what
-  it made forgotten, after, it is the visitor's started run; `run` and `pause` are stamped
+  shown or being made and the solver's end renew (`renew`) decide whether Run may go on:
+  before its start is sent, a Run replaced or called off (Pause, `leave`) has what it made
+  forgotten, after, it is the visitor's started run. Replaced or called off, Run stops
+  waiting at once (`making.stop`, which aborts a model file's PUT; the POST that makes the
+  run is left to answer, and its run forgotten then), since Pause and the next Run wait
+  their turn behind it in `controls`; `run` and `pause` are stamped
   with the generation (`load`), so a press for the configuration shown does nothing to a
   run attached since. A configuration the page can't plan though it may run (`fallback`
   "large" or "spheres") is set up on the server, paused, to show it (`setUpToShow`, `loaded`
