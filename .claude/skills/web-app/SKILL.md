@@ -642,7 +642,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   check`'s), Run disabled, nothing asked of the server; the 1201 × 1201 × 801 grid's
   memory line over the server's (waited for itself, not the status), then Run saying "The
   run didn't start: the server hasn't the memory for it now …", "Not started", Run
-  enabled, no run left (skipped, saying so, on a server with over 64 GiB free).
+  enabled, no run left (on a server with over 64 GiB available the test returns early,
+  passing, with a diagnostic that says so: there is no 507 to see).
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
