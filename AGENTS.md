@@ -1068,8 +1068,11 @@ doesn't show.
   change of the speeds and density and per unit of $1/Q$ they agree as above.
   Nine faults left in one at a time failed the library's check, eight by 0.65 to 1.2
   where $1/Q$ takes part and the ninth, in what the block and the products share, by
-  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. No card
-  has run a product or a block for $Q$. The host's chain rule runs on one thread and
+  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. **On the
+  cards** (gauss's and noether's GTX 1080s, 2026-12-23, at 108861e): the library's fourteen
+  card tests pass on both through CUDA and through OpenCL, the products with a change of
+  every node's $1/Q$ and the block with its five parameters a node among them; no product
+  or column for $Q$ has been timed. The host's chain rule runs on one thread and
   keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
