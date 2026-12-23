@@ -11,3 +11,6 @@ __pycache__/
 /data
 /examples/marmousi2/*/
 /examples/go_3d_obs/*/
+/examples/marmousi-l2/15m/
+/examples/marmousi-l2/15m-smooth/
+/examples/overthrust-l2/*/
