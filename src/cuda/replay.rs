@@ -17,8 +17,9 @@ use anyhow::{Result, bail, ensure};
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
 use crate::adjoint::Adjoint;
 use crate::gradient::{
-    LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
-    curved_loss_at, reconstruction_segment, relaxed_to_nodes, residuals_of, to_nodes, weight,
+    Gradient, LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
+    curved_loss_at, losses_to_nodes, reconstruction_segment, relaxed_to_nodes, residuals_of,
+    to_nodes, weight,
 };
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
@@ -247,7 +248,7 @@ pub(super) struct Replayed<D: Device> {
     /// than their change.
     pub(super) kept_at: [u64; 2],
     /// In a medium that attenuates, what the CPU keeps besides, and where the device holds
-    /// its two runs' rows, four values a position for each step.
+    /// its two runs' rows, six values a position for each step.
     pub(super) lossy: Option<(Lossy, [u64; 2])>,
 }
 
@@ -308,7 +309,7 @@ pub(super) fn replay<D: Device>(
                 .iter()
                 .map(|&p| g.interior_idx(p % sy - hx, (p % sz) / sy - hy, p / sz - hz))
                 .collect();
-            let curving: Vec<[f32; 4]> = points
+            let curving: Vec<[f32; 6]> = points
                 .iter()
                 .zip(&at)
                 .map(|(&p, &at)| {
@@ -380,7 +381,10 @@ pub(super) fn replay<D: Device>(
         sim.memory_bytes() + held + 64 * len + 40 * losses.len() + 8 * illumination.len();
     let run = Run {
         gradient: match relaxing {
-            Some(_) => relaxed_to_nodes(&sim.solver, &sums, &losses),
+            Some(_) => Gradient {
+                loss: Some(losses_to_nodes(&sim.solver, &sums, &losses)),
+                ..relaxed_to_nodes(&sim.solver, &sums, &losses)
+            },
             None => to_nodes(&sim.solver, &sums),
         },
         misfit,
@@ -413,21 +417,24 @@ fn curved(
     points: &[usize],
     adjoint: &[[f32; 9]],
     rows: &LossyRows,
-    mut curving: Vec<[f32; 4]>,
-) -> Vec<[f64; 4]> {
+    mut curving: Vec<[f32; 6]>,
+) -> Vec<[f64; 5]> {
     let solver = &sim.solver;
     let relaxation = solver.relaxation().expect("a medium that attenuates");
+    // Each strain's modulus's 1/Q, in the order of LOSSY.
     let lost = [
         &relaxation.bulk,
         &relaxation.sxy,
         &relaxation.sxz,
         &relaxation.syz,
+        &relaxation.shear,
+        &relaxation.shear,
     ];
     let g = solver.grid();
     let (plane, hz) = (g.plane_len(), g.halos()[2]);
     let np = points.len();
     let mechanisms = rows.mechanisms;
-    let mut curved = vec![[0.0f64; 4]; np];
+    let mut curved = vec![[0.0f64; 5]; np];
     for n in (0..sim.steps).rev() {
         for (i, &p) in points.iter().enumerate() {
             let k = p / plane - hz;
@@ -439,13 +446,16 @@ fn curved(
             for (c, field) in shears.into_iter().enumerate() {
                 curved[i][1 + c] += -weight(solver, field, k) * curving[i][1 + c] as f64 * e(3 + c);
             }
+            let (xx, yy) = (curving[i][4] as f64, curving[i][5] as f64);
+            curved[i][4] +=
+                -weight(solver, Field::Sxx, k) * (xx * (e(0) - e(2)) + yy * (e(1) - e(2)));
         }
         if n == 0 {
             break;
         }
         for (i, &p) in points.iter().enumerate() {
             let (before, after) = (&adjoint[n * np + i], &adjoint[(n - 1) * np + i]);
-            let memory = &rows.memories[((n - 1) * np + i) * 4 * mechanisms..][..4 * mechanisms];
+            let memory = &rows.memories[((n - 1) * np + i) * 6 * mechanisms..][..6 * mechanisms];
             for (j, c) in LOSSY.into_iter().enumerate() {
                 let step = after[3 + c] - before[3 + c];
                 let memory = &memory[j * mechanisms..][..mechanisms];
@@ -475,14 +485,14 @@ struct Keeper {
 struct LossyKeeper {
     /// Reads, nine a position, a run's velocities and the strain its relaxations kept.
     relaxed: Args,
-    /// Reads, four a position, that's derivative with respect to 1/Q: the dilatation's and
-    /// the three shears'.
+    /// Reads, six a position, that's derivative with respect to 1/Q, in the order of
+    /// [`LOSSY`].
     loss: Args,
     /// Reads, six a position, the forward step's plain strain rates.
     strain: Args,
-    /// Reads the mechanisms' memory of those four strains, a mechanism after another.
+    /// Reads the mechanisms' memory of those six strains, a mechanism after another.
     memory: Args,
-    /// The forward run's rows of four and the adjoint run's.
+    /// The forward run's rows of six and the adjoint run's.
     losses: [u64; 2],
     /// The plain strain rates' rows, and the adjoint run's memory's.
     strains: u64,
@@ -492,9 +502,9 @@ struct LossyKeeper {
 
 /// What a [`LossyKeeper`] kept, on the host.
 struct LossyRows {
-    losses: [Vec<[f32; 4]>; 2],
+    losses: [Vec<[f32; 6]>; 2],
     strains: Vec<[f32; 6]>,
-    /// Per step and position, the memory of the four strains, each a value a mechanism.
+    /// Per step and position, the memory of the six strains, each a value a mechanism.
     memories: Vec<f32>,
     mechanisms: usize,
 }
@@ -502,9 +512,9 @@ struct LossyRows {
 impl LossyKeeper {
     fn fetch<D: Device>(&self, device: &mut Shared<D>, rows: usize) -> Result<LossyRows> {
         let mut out = LossyRows {
-            losses: [(); 2].map(|_| vec![[0.0f32; 4]; rows]),
+            losses: [(); 2].map(|_| vec![[0.0f32; 6]; rows]),
             strains: vec![[0.0f32; 6]; rows],
-            memories: vec![0.0f32; rows * 4 * self.mechanisms],
+            memories: vec![0.0f32; rows * 6 * self.mechanisms],
             mechanisms: self.mechanisms,
         };
         for (lost, at) in out.losses.iter_mut().zip(self.losses) {
@@ -531,8 +541,8 @@ impl Keeper {
         }
         let np = points.len();
         let width = 9 * np;
-        // Besides the two runs' nine: four of each, the strain rates' six and the memory.
-        let besides = memory.map_or(0, |(_, _, mechanisms)| (2 * 4 + 6 + 4 * mechanisms) * np);
+        // Besides the two runs' nine: six of each, the strain rates' six and the memory.
+        let besides = memory.map_or(0, |(_, _, mechanisms)| (2 * 6 + 6 + 6 * mechanisms) * np);
         ensure!(
             steps * width.max(besides) < i32::MAX as usize,
             "too many positions to keep for {steps} steps"
@@ -590,7 +600,7 @@ impl Keeper {
                 )?;
                 let loss = terms(
                     device,
-                    &each(&|_, _| vec![0; 4]),
+                    &each(&|_, _| vec![0; 6]),
                     &each(&|_, p| LOSSY.map(|c| (12 * p + 6 + c) as i32).to_vec()),
                 )?;
                 let strain = terms(
@@ -598,16 +608,16 @@ impl Keeper {
                     &each(&|_, _| (0..6).collect()),
                     &each(&|_, p| vec![p as i32; 6]),
                 )?;
-                // The four strains' memory in four arrays, a mechanism after another in each.
+                // The six strains' memory in six arrays, a mechanism after another in each.
                 let memory = terms(
                     device,
                     &each(&|_, _| {
-                        let arrays = (0..4).flat_map(|array| (0..mechanisms).map(move |_| array));
+                        let arrays = (0..6).flat_map(|array| (0..mechanisms).map(move |_| array));
                         arrays.collect()
                     }),
                     &each(&|i, _| {
                         let mechanism = |l: usize| (l * interior + at[i]) as i32;
-                        (0..4)
+                        (0..6)
                             .flat_map(|_| (0..mechanisms).map(mechanism))
                             .collect()
                     }),
@@ -618,11 +628,11 @@ impl Keeper {
                     strain,
                     memory,
                     losses: [
-                        device.alloc(4 * steps * 4 * np)?,
-                        device.alloc(4 * steps * 4 * np)?,
+                        device.alloc(4 * steps * 6 * np)?,
+                        device.alloc(4 * steps * 6 * np)?,
                     ],
                     strains: device.alloc(4 * steps * 6 * np)?,
-                    memories: device.alloc(4 * steps * 4 * mechanisms * np)?,
+                    memories: device.alloc(4 * steps * 6 * mechanisms * np)?,
                     mechanisms,
                 })
             }
@@ -657,7 +667,7 @@ impl Keeper {
 
     /// In a medium that attenuates, keeps what run `which` (the forward run 0, the adjoint
     /// run 1) holds at the positions for step `n`: its velocities `v`, and of what its
-    /// relaxations kept in `kept` the strain's six and the loss's four.
+    /// relaxations kept in `kept` the strain's six and the loss's six.
     fn keep_relaxed<D: Device>(
         &mut self,
         device: &mut Shared<D>,
@@ -675,8 +685,7 @@ impl Keeper {
     }
 
     /// And the forward step's plain strain rates `strain` with the adjoint run's memory
-    /// `memory` of the four strains whose moduli's 1/Q follow the model, as step `n`'s
-    /// correlations found them.
+    /// `memory` of the six strains, as step `n`'s correlations found them.
     fn keep_curving<D: Device>(
         &mut self,
         device: &mut Shared<D>,
@@ -687,8 +696,8 @@ impl Keeper {
         let l = self.lossy.as_ref().expect("a medium that attenuates");
         let [a, b, d, e, f, h] = strain;
         Self::gather(device, &l.strain, n, [a, b, d, e, f, h, 0, 0, 0], l.strains)?;
-        let [bulk, xy, xz, yz] = LOSSY.map(|c| memory[c]);
-        let arrays = [bulk, xy, xz, yz, 0, 0, 0, 0, 0];
+        let [bulk, xy, xz, yz, xx, yy] = LOSSY.map(|c| memory[c]);
+        let arrays = [bulk, xy, xz, yz, xx, yy, 0, 0, 0];
         Self::gather(device, &l.memory, n, arrays, l.memories)
     }
 

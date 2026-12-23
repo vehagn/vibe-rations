@@ -141,6 +141,11 @@ pub struct Gradient {
     /// only the part through the normal stresses; ∂χ/∂vs, where μ = ρ vs² smooths the kink
     /// out, is exact.
     pub mu: Vec<f64>,
+    /// In a medium that attenuates, ∂χ/∂(1/Qp) and ∂χ/∂(1/Qs): each with the other, the
+    /// density and the speeds at the reference frequency fixed, so they belong with
+    /// [`Gradient::velocities`] as they are ([`losses_to_nodes`]). None from a model that
+    /// loses nothing.
+    pub loss: Option<[Vec<f64>; 2]>,
 }
 
 impl Gradient {
@@ -381,13 +386,15 @@ pub(crate) struct Replayed {
 pub(crate) struct Lossy {
     /// Per step and position, the derivative with respect to 1/Q of what the forward step's
     /// relaxations made of its strain rates, and of what the adjoint run's had made of its
-    /// strain when the step's correlations read it: the dilatation's and the three shears',
-    /// whose moduli's 1/Q follow the model.
-    pub(crate) kept: [Vec<[f32; 4]>; 2],
+    /// strain when the step's correlations read it, each of the six strains in the order of
+    /// [`LOSSY`]: the dilatation's and the three shears', whose moduli's 1/Q follow the
+    /// model, then the xx and yy deviators', whose 1/Q is the node's own 1/Qs.
+    pub(crate) kept: [Vec<[f32; 6]>; 2],
     /// Per position, the forward strain rates summed against the second derivative of the
     /// adjoint strain's relaxations with respect to 1/Q, as the sums for 1/Q hold them
-    /// against the first: what those sums gain for a change of 1/Q, per unit of it.
-    pub(crate) curved: Vec<[f64; 4]>,
+    /// against the first: what those sums gain for a change of 1/Q, per unit of it. The bulk
+    /// modulus's, the three shear moduli's, then the deviators' (the sums' second).
+    pub(crate) curved: Vec<[f64; 5]>,
 }
 
 /// [`gradient`] on the CPU with a checkpoint every `every` steps, keeping the values at the
@@ -426,7 +433,10 @@ pub(crate) fn replay(
     drop(checkpoints);
     let (sums, losses, illumination, kept, lossy) = c.finish();
     let gradient = match sim.solver.relaxation() {
-        Some(_) => relaxed_to_nodes(&sim.solver, &sums, &losses),
+        Some(_) => Gradient {
+            loss: Some(losses_to_nodes(&sim.solver, &sums, &losses)),
+            ..relaxed_to_nodes(&sim.solver, &sums, &losses)
+        },
         None => to_nodes(&sim.solver, &sums),
     };
     let run = Run {
@@ -732,19 +742,21 @@ struct Kept {
 struct KeptLossy {
     /// The positions among the interior nodes, where the mechanisms' memory is.
     at: Vec<usize>,
-    forward: Vec<[f32; 4]>,
-    adjoint: Vec<[f32; 4]>,
+    forward: Vec<[f32; 6]>,
+    adjoint: Vec<[f32; 6]>,
     /// Per position, that second derivative of the adjoint strain so far, as the adjoint run
     /// keeps the strain itself and the first ([`Relaxed`]); and the strain as the step's
     /// correlations read it, to tell what the stress update then adds.
-    curving: Vec<[f32; 4]>,
-    ahead: Vec<[f32; 4]>,
-    curved: Vec<[f64; 4]>,
+    curving: Vec<[f32; 6]>,
+    ahead: Vec<[f32; 6]>,
+    curved: Vec<[f64; 5]>,
 }
 
-/// The four strains whose moduli's 1/Q follow the model, among [`Relaxed`]'s six: the
-/// dilatation and the three shears.
-pub(crate) const LOSSY: [usize; 4] = [0, 3, 4, 5];
+/// [`Relaxed`]'s six strains in the order a gradient run keeps them at positions
+/// ([`Lossy`]): first the four whose moduli's 1/Q follow the model, the dilatation and the
+/// three shears, then the xx and yy deviators, whose 1/Q at a node is 1/Qs and changes only
+/// where the quality factors do.
+pub(crate) const LOSSY: [usize; 6] = [0, 3, 4, 5, 1, 2];
 
 /// What the second derivative with respect to 1/Q of the relaxation of `adjoint`'s strain
 /// `c` (of [`Relaxed`]'s six) makes of its last step's strain rate at the padded position
@@ -818,11 +830,11 @@ impl Correlator {
                 .collect();
             KeptLossy {
                 at,
-                forward: vec![[0.0f32; 4]; steps * np],
-                adjoint: vec![[0.0f32; 4]; steps * np],
+                forward: vec![[0.0f32; 6]; steps * np],
+                adjoint: vec![[0.0f32; 6]; steps * np],
                 curving,
-                ahead: vec![[0.0f32; 4]; np],
-                curved: vec![[0.0f64; 4]; np],
+                ahead: vec![[0.0f32; 6]; np],
+                curved: vec![[0.0f64; 5]; np],
             }
         });
         self.kept = Some(Kept {
@@ -1044,6 +1056,9 @@ impl crate::replay::Correlate for Correlator {
             for (c, field) in shears.into_iter().enumerate() {
                 curved[1 + c] += -weight(adjoint, field, k) * curving[1 + c] as f64 * e(3 + c);
             }
+            let (xx, yy) = (curving[4] as f64, curving[5] as f64);
+            curved[4] +=
+                -weight(adjoint, Field::Sxx, k) * (xx * (e(0) - e(2)) + yy * (e(1) - e(2)));
         }
         Ok(())
     }
@@ -1344,14 +1359,14 @@ pub(crate) fn correlate_at(
 /// [`correlate_relaxed`]'s terms at one position, on the interior plane `k`, into its sums
 /// and those for 1/Q, `sums`, as [`correlate_at`] has [`correlate`]'s: `adjoint` holds the
 /// adjoint velocities there and then what the adjoint run's relaxations have made of its
-/// strain, and with it that's derivative with respect to 1/Q for the dilatation and the
-/// three shears (the deviators' sum for 1/Q, which nothing reads, is left as it is); `strain`
-/// the plain strain rates, ∂z vz on a free surface the one the step fixed there.
+/// strain, and with it that's derivative with respect to 1/Q for the six strains in the
+/// order of [`LOSSY`]; `strain` the plain strain rates, ∂z vz on a free surface the one the
+/// step fixed there.
 pub(crate) fn correlate_relaxed_at(
     s: &Solver,
     k: usize,
     sums: (&mut [f64; 8], &mut [f64; 5]),
-    adjoint: (&[f32; 9], &[f32; 4]),
+    adjoint: (&[f32; 9], &[f32; 6]),
     strain: [f32; 6],
     change: [f32; 3],
 ) {
@@ -1367,6 +1382,7 @@ pub(crate) fn correlate_relaxed_at(
     sum[3] += -w_normal * (a(1) * (exx - ezz) + a(2) * (eyy - ezz));
     sum[4] += -w_normal * a(0) * theta;
     loss[0] += -w_normal * d(0) * theta;
+    loss[1] += -w_normal * (d(4) * (exx - ezz) + d(5) * (eyy - ezz));
     for c in 0..3 {
         sum[5 + c] += -w_shear[c] * a(3 + c) * e(3 + c);
         loss[2 + c] += -w_shear[c] * d(1 + c) * e(3 + c);
@@ -1409,6 +1425,7 @@ pub(crate) fn to_nodes(s: &Solver, sums: &Sums) -> Gradient {
         rho: vec![0.0; n],
         lambda: vec![0.0; n],
         mu: vec![0.0; n],
+        loss: None,
     };
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
@@ -1490,6 +1507,7 @@ pub(crate) fn relaxed_to_nodes(s: &Solver, sums: &Sums, losses: &Losses) -> Grad
         rho: vec![0.0; n],
         lambda: vec![0.0; n],
         mu: vec![0.0; n],
+        loss: None,
     };
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
@@ -1572,6 +1590,109 @@ pub(crate) fn relaxed_to_nodes(s: &Solver, sums: &Sums, losses: &Losses) -> Grad
         }
     }
     out
+}
+
+/// The gradient for the quality factors in a medium that attenuates: ∂χ/∂(1/Qp) and
+/// ∂χ/∂(1/Qs) at the nodes, the model's density and its speeds at the reference frequency
+/// held, from the sums [`relaxed_to_nodes`] takes to ρ, λ and μ.
+///
+/// A node's 1/Qp and 1/Qs reach the scheme four ways ([`Mechanisms::loss_sensitivity`]). The
+/// bulk modulus's 1/Q is theirs combined, and the shear modulus's at the node is 1/Qs
+/// itself: what the misfit owes to each is the sums for 1/Q times the modulus. The unrelaxed
+/// moduli stiffen with the loss, since the model's speeds are those at the reference
+/// frequency: μ_U = μ σ(1/Qs), and κ_U through the condition that fixes vp. And at a shear
+/// position, the harmonic mean H of four nodes' μ_U and the mean s̄ of their 1/Qs weighted
+/// by compliance both move: ∂H/∂s_q = H²/(4 μ_q²) μ_q′ and ∂s̄/∂s_q = 1/(μ_q Σ 1/μ) +
+/// (s̄ − s_q)/(μ_q² Σ 1/μ) μ_q′, with μ_q′ = μ σ′(s_q).
+///
+/// Where a node's bulk modulus is held lossless it feels 1/Qp not at all, and in a fluid
+/// nothing follows 1/Qs: the derivative is zero there.
+pub(crate) fn losses_to_nodes(s: &Solver, sums: &Sums, losses: &Losses) -> [Vec<f64>; 2] {
+    let g = s.grid();
+    let [nx, ny, nz] = g.n;
+    let dt = s.dt();
+    let model = s.model();
+    let relaxation = s.relaxation().expect("a medium that attenuates");
+    let mechanisms = &relaxation.mechanisms;
+    let lost = model.loss.as_ref().expect("a model that attenuates");
+    let n = g.interior_len();
+    let (mut by_p, mut by_s) = (vec![0.0; n], vec![0.0; n]);
+    let node =
+        |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
+    // A node's unrelaxed shear modulus, how it grows with the node's 1/Qs, and that 1/Qs;
+    // most nodes lose what their neighbour does, so the last stiffening is kept.
+    let stiffened = std::cell::Cell::new((f32::NAN, 1.0f64, 0.0f64));
+    let shear_at = |q: usize| {
+        let mu = model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
+        let loss = lost.s[q];
+        if mu == 0.0 {
+            return (0.0, 0.0, 0.0);
+        }
+        if stiffened.get().0 != loss {
+            let l = loss as f64;
+            stiffened.set((
+                loss,
+                mechanisms.stiffening(l),
+                mechanisms.stiffening_slope(l),
+            ));
+        }
+        let (_, stiffening, slope) = stiffened.get();
+        (mu * stiffening, mu * slope, loss as f64)
+    };
+    // A node's medium as the scheme steps it and how it follows the node's 1/Q, kept likewise.
+    let mut medium = ([0.0f32; 4], None);
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let p = g.idx(i, j, k);
+                let here = node(i, j, k);
+                let (sum, loss) = (&sums[p], &losses[p]);
+                let values = [model.vp[here], model.vs[here], lost.p[here], lost.s[here]];
+                if medium.0 != values || medium.1.is_none() {
+                    let [vp, vs, lp, ls] = values.map(f64::from);
+                    let unrelaxed = mechanisms.unrelaxed(vp, vs, lp, ls);
+                    let follows = mechanisms.loss_sensitivity(vp, vs, lp, ls);
+                    medium = (values, Some((unrelaxed, follows)));
+                }
+                let (u, follows) = medium.1.expect("just set");
+                let rho = model.rho[here] as f64;
+                // The update's κ and 2μ at the node, times dt as the material holds them,
+                // and what the misfit owes to each one's 1/Q.
+                let kappa = dt * rho * (u.vp * u.vp - 4.0 / 3.0 * u.vs * u.vs);
+                let two_mu = 2.0 * dt * rho * u.vs * u.vs;
+                let (for_two_mu, for_kappa) = (sum[3], sum[4]);
+                let (for_bulk_loss, for_shear_loss) = (kappa * loss[0], two_mu * loss[1]);
+                by_p[here] +=
+                    dt * rho * for_kappa * follows.bulk[0] + for_bulk_loss * follows.bulk_loss[0];
+                by_s[here] +=
+                    dt * rho * (for_kappa * follows.bulk[1] + 2.0 * for_two_mu * follows.shear)
+                        + for_bulk_loss * follows.bulk_loss[1]
+                        + for_shear_loss;
+                for (c, axes) in [(5, [0, 1]), (6, [0, 2]), (7, [1, 2])] {
+                    let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[a, b]| {
+                        let mut q = [i, j, k];
+                        q[axes[0]] += a;
+                        q[axes[1]] += b;
+                        node(q[0], q[1], q[2])
+                    });
+                    let shears = corners.map(shear_at);
+                    if shears.iter().any(|&(mu, _, _)| mu <= 0.0) {
+                        continue;
+                    }
+                    let compliance: f64 = shears.iter().map(|(mu, _, _)| 1.0 / mu).sum();
+                    let h = 4.0 / compliance;
+                    let mean = shears.iter().map(|(mu, _, s)| s / mu).sum::<f64>() / compliance;
+                    for (&q, &(mu, stiffer, s)) in corners.iter().zip(&shears) {
+                        let modulus = h * h / (4.0 * mu * mu) * stiffer;
+                        let its_loss =
+                            1.0 / (mu * compliance) + (mean - s) / (mu * mu * compliance) * stiffer;
+                        by_s[q] += dt * (sum[c] * modulus + h * loss[c - 3] * its_loss);
+                    }
+                }
+            }
+        }
+    }
+    [by_p, by_s]
 }
 
 #[cfg(test)]
@@ -2163,6 +2284,7 @@ mod tests {
             rho: vec![0.7],
             lambda: vec![-2e-10],
             mu: vec![5e-10],
+            loss: None,
         };
         let f = |vp: f64, vs: f64, rho: f64| {
             0.7 * rho - 2e-10 * rho * (vp * vp - 2.0 * vs * vs) + 5e-10 * rho * vs * vs

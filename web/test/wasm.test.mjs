@@ -55,6 +55,27 @@ test("readSettings throws a JavaScript Error naming a misspelt key", () => {
   });
 });
 
+test("configError places an error in a textarea's code units, and gives nothing for a text that reads", () => {
+  assert.equal(wasm.configError(explosion), undefined);
+  // Words of more than one byte, and a character of two UTF-16 units, before the error, and
+  // CRLF line ends, which a textarea's value has as LF: JavaScript's string indices are the
+  // selection's offsets.
+  const text = `# ρ in kg/m³, 😀\n${explosion.replace(/^duration =/m, "durration =")}`.replace(/\n/g, "\r\n");
+  const error = JSON.parse(wasm.configError(text));
+  assert.deepEqual(Object.keys(error).sort(), ["column", "from", "line", "message", "to"]);
+  assert.match(error.message, /^unknown field `durration`, expected /);
+  const value = text.replace(/\r\n?/g, "\n");
+  assert.equal(value.slice(error.from, error.to), "durration");
+  const lines = value.slice(0, error.from).split("\n");
+  assert.equal(error.line, lines.length);
+  assert.equal(error.column, [...lines.at(-1)].length + 1);
+  assert.equal(error.line, 20);
+  // An error found after the reading has no place.
+  assert.deepEqual(JSON.parse(wasm.configError(explosion.replace("count = 71", "count = 0"))), {
+    message: "a receiver line needs a count of at least 1",
+  });
+});
+
 test("commands are {group, what, command, script} steps, with odd file names quoted", () => {
   const steps = JSON.parse(wasm.commands(JSON.stringify({ file: "my run.toml", target: { kind: "server", host: "me@box" } })));
   for (const s of steps) {
@@ -390,10 +411,12 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
     assert.deepEqual(Object.keys(inversion).sort(), [
-      "checkpoints", "gpu_device", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages",
-      "unknowns",
+      "checkpoints", "gpu_device", "guessed_steps", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots",
+      "stages", "unknowns",
     ]);
     assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
+    // One stage: its first step is the one guess, tried with a forward run per shot.
+    assert.equal(inversion.guessed_steps, 1);
     // On a card, a shot at a time: as much as one shot's gradient, less than two.
     const shotGradient = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.gradient.gpu_device;
     assert.ok(inversion.gpu_device > 0 && inversion.gpu_device < shotGradient, `${inversion.gpu_device} ${shotGradient}`);
@@ -649,6 +672,21 @@ test("plan reads the model files the page holds, and names one it lacks", () => 
     assert.throws(() => wasm.plan(text, fewer), new RegExp(`${names[0]} wasn't given`));
   } finally {
     fewer.free();
+  }
+  // A header that claims to be longer than its file is said to be cut short. A version 2
+  // header says its length in four bytes, and that length added to where the header starts
+  // wrapped round in the page's 32 bits, so the plan read past the file's end and stopped
+  // the solver.
+  const cut = new wasm.ModelFiles();
+  try {
+    const claiming = new Uint8Array(112).fill(0x20);
+    claiming.set([0x93, ...new TextEncoder().encode("NUMPY"), 2, 0, 0xff, 0xff, 0xff, 0xff]);
+    cut.add(names[0], claiming);
+    cut.add(names[1], given[1]);
+    cut.add(names[2], given[2]);
+    assert.throws(() => wasm.plan(text, cut), /truncated header/);
+  } finally {
+    cut.free();
   }
 });
 

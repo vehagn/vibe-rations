@@ -54,6 +54,10 @@ pub struct Change {
     pub lambda: Vec<f64>,
     /// δμ, Pa.
     pub mu: Vec<f64>,
+    /// In a medium that attenuates, δ(1/Qp) and δ(1/Qs), the density and the speeds at the
+    /// reference frequency held, as [`crate::gradient::Gradient::loss`] is the derivative
+    /// with respect to them. `None` holds the quality factors.
+    pub loss: Option<[Vec<f64>; 2]>,
 }
 
 impl Change {
@@ -72,14 +76,29 @@ impl Change {
                 (a * a - 2.0 * b * b) * drho[i] + 2.0 * r * a * dvp[i] - 4.0 * r * b * dvs[i];
             mu[i] = b * b * drho[i] + 2.0 * r * b * dvs[i];
         }
-        Self { rho, lambda, mu }
+        Self {
+            rho,
+            lambda,
+            mu,
+            loss: None,
+        }
+    }
+
+    /// The same change with the quality factors' besides: δ(1/Qp) and δ(1/Qs) at the nodes.
+    pub fn with_losses(mut self, losses: [Vec<f64>; 2]) -> Self {
+        self.loss = Some(losses);
+        self
     }
 
     /// Σ δm · g over the nodes, for a gradient `g` in the same parameters: the change of the
     /// misfit the gradient predicts.
     pub fn dot(&self, g: &crate::gradient::Gradient) -> f64 {
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-        dot(&self.rho, &g.rho) + dot(&self.lambda, &g.lambda) + dot(&self.mu, &g.mu)
+        let losses = match (&self.loss, &g.loss) {
+            (Some(d), Some(g)) => dot(&d[0], &g[0]) + dot(&d[1], &g[1]),
+            _ => 0.0,
+        };
+        dot(&self.rho, &g.rho) + dot(&self.lambda, &g.lambda) + dot(&self.mu, &g.mu) + losses
     }
 }
 
@@ -98,13 +117,16 @@ pub(crate) struct MaterialChange {
     loss: Option<LossChange>,
 }
 
-/// The change of 1/Q of the moduli for a change of the model whose Qp and Qs are held,
-/// padded like the material: the bulk modulus's at the nodes, which follows both speeds, and
+/// The change of 1/Q of the moduli for a change of the model, padded like the material: the
+/// bulk modulus's at the nodes, which follows both speeds and both quality factors, and
 /// the shear modulus's at the σxy, σxz and σyz positions, a mean of four nodes' weighted by
-/// compliance. The shear modulus's own at a node is 1/Qs, which is held.
+/// compliance. The shear modulus's own at a node is 1/Qs: `deviator` holds its change where
+/// the quality factors change, and is `None` where they are held, so that such a change
+/// takes the operations it took.
 struct LossChange {
     bulk: Vec<f32>,
     shear: [Vec<f32>; 3],
+    deviator: Option<Vec<f32>>,
 }
 
 impl MaterialChange {
@@ -184,14 +206,21 @@ impl MaterialChange {
         out
     }
 
-    /// [`MaterialChange::new`] in a medium that attenuates, whose Qp and Qs are held:
-    /// `gradient::relaxed_to_nodes` untransposed. At a node the unrelaxed shear modulus is
-    /// the model's times its stiffening, and the unrelaxed bulk modulus and its 1/Q follow
-    /// both of the model's moduli ([`crate::attenuation::Mechanisms::sensitivity`]); at a
-    /// shear position the modulus is the harmonic mean H of four nodes' unrelaxed μ and its
-    /// 1/Q their mean s̄ weighted by compliance, ∂H/∂μ_q = H²/(4 μ_q²) and ∂s̄/∂μ_q =
-    /// (s̄ − s_q) / (μ_q² Σ 1/μ). The free surface needs no moduli of its own: the stress
-    /// update's condition there is the Born run's too.
+    /// [`MaterialChange::new`] in a medium that attenuates: `gradient::relaxed_to_nodes`
+    /// untransposed and, where the quality factors change, `gradient::losses_to_nodes`. At
+    /// a node the unrelaxed shear modulus is the model's times its stiffening, and the
+    /// unrelaxed bulk modulus and its 1/Q follow both of the model's moduli
+    /// ([`crate::attenuation::Mechanisms::sensitivity`]); at a shear position the modulus is
+    /// the harmonic mean H of four nodes' unrelaxed μ and its 1/Q their mean s̄ weighted by
+    /// compliance, ∂H/∂μ_q = H²/(4 μ_q²) and ∂s̄/∂μ_q = (s̄ − s_q) / (μ_q² Σ 1/μ). The free
+    /// surface needs no moduli of its own: the stress update's condition there is the Born
+    /// run's too.
+    ///
+    /// A node's 1/Qp and 1/Qs move the same things with the speeds held
+    /// ([`crate::attenuation::Mechanisms::loss_sensitivity`]): the unrelaxed moduli stiffen,
+    /// μ_q′ = μ σ′(1/Qs) for the shear modulus, the bulk modulus's 1/Q is theirs combined,
+    /// the shear modulus's at the node is 1/Qs itself, and at a shear position ∂H/∂s_q =
+    /// H²/(4 μ_q²) μ_q′ and ∂s̄/∂s_q = 1/(μ_q Σ 1/μ) + (s̄ − s_q)/(μ_q² Σ 1/μ) μ_q′.
     fn relaxing(s: &Solver, change: &Change) -> Self {
         let g = s.grid();
         let [nx, ny, nz] = g.n;
@@ -210,6 +239,7 @@ impl MaterialChange {
         let mut loss = LossChange {
             bulk: vec![0.0; len],
             shear: std::array::from_fn(|_| vec![0.0; len]),
+            deviator: change.loss.as_ref().map(|_| vec![0.0; len]),
         };
         let node = |i: usize, j: usize, k: usize| {
             g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
@@ -229,7 +259,21 @@ impl MaterialChange {
             let stiffening = stiffened.get().1;
             (mu * stiffening, stiffening, loss as f64)
         };
+        // How a node's unrelaxed shear modulus grows with its 1/Qs, μ σ′, kept likewise.
+        let slope = std::cell::Cell::new((f32::NAN, 0.0f64));
+        let stiffer_at = |q: usize| {
+            let mu = model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
+            let loss = lost.s[q];
+            if mu == 0.0 {
+                return 0.0;
+            }
+            if slope.get().0 != loss {
+                slope.set((loss, mechanisms.stiffening_slope(loss as f64)));
+            }
+            mu * slope.get().1
+        };
         let mut medium = ([0.0f32; 4], None);
+        let mut lossy = ([0.0f32; 4], None);
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
@@ -253,12 +297,34 @@ impl MaterialChange {
                     // follow.
                     let (d_p, d_mu) =
                         (change.lambda[here] + 2.0 * change.mu[here], change.mu[here]);
-                    let d_kappa = dt * (follows.bulk[0] * d_p + follows.bulk[1] * d_mu);
-                    let d_two_mu = 2.0 * dt * follows.shear * d_mu;
+                    let mut d_kappa = dt * (follows.bulk[0] * d_p + follows.bulk[1] * d_mu);
+                    let mut d_two_mu = 2.0 * dt * follows.shear * d_mu;
+                    let mut d_bulk_loss = (follows.bulk_loss[0] * d_p
+                        + follows.bulk_loss[1] * d_mu)
+                        / model.rho[here] as f64;
+                    if let (Some([of_p, of_s]), Some(deviator)) = (&change.loss, &mut loss.deviator)
+                    {
+                        // The node's own 1/Qp and 1/Qs change: the unrelaxed moduli over
+                        // density follow, and so do the two moduli's 1/Q.
+                        let (ds_p, ds_s) = (of_p[here], of_s[here]);
+                        if ds_p != 0.0 || ds_s != 0.0 {
+                            if lossy.0 != values || lossy.1.is_none() {
+                                let [vp, vs, lp, ls] = values.map(f64::from);
+                                lossy = (values, Some(mechanisms.loss_sensitivity(vp, vs, lp, ls)));
+                            }
+                            let losing = lossy.1.expect("just set");
+                            let rho = model.rho[here] as f64;
+                            d_kappa += dt * rho * (losing.bulk[0] * ds_p + losing.bulk[1] * ds_s);
+                            d_two_mu += 2.0 * dt * rho * losing.shear * ds_s;
+                            d_bulk_loss += losing.bulk_loss[0] * ds_p + losing.bulk_loss[1] * ds_s;
+                            if model.vs[here] > 0.0 {
+                                deviator[p] = ds_s as f32;
+                            }
+                        }
+                    }
                     out.lam[p] = (d_kappa - d_two_mu / 3.0) as f32;
                     out.l2m[p] = (d_kappa + 2.0 / 3.0 * d_two_mu) as f32;
-                    loss.bulk[p] = ((follows.bulk_loss[0] * d_p + follows.bulk_loss[1] * d_mu)
-                        / model.rho[here] as f64) as f32;
+                    loss.bulk[p] = d_bulk_loss as f32;
                     for (c, axes) in [[0, 1], [0, 2], [1, 2]].into_iter().enumerate() {
                         let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[a, b]| {
                             let mut q = [i, j, k];
@@ -278,6 +344,19 @@ impl MaterialChange {
                             let d = stiffening * change.mu[q];
                             d_h += h * h / (4.0 * mu * mu) * d;
                             d_mean += (mean - s) / (mu * mu * compliance) * d;
+                        }
+                        if let Some([_, d_s]) = &change.loss {
+                            for (&q, &(mu, _, s)) in corners.iter().zip(&shears) {
+                                if d_s[q] == 0.0 {
+                                    continue;
+                                }
+                                // The corner's unrelaxed modulus stiffens, and its 1/Qs
+                                // is one of the mean's four.
+                                let d = stiffer_at(q) * d_s[q];
+                                d_h += h * h / (4.0 * mu * mu) * d;
+                                d_mean += (mean - s) / (mu * mu * compliance) * d
+                                    + d_s[q] / (mu * compliance);
+                            }
                         }
                         out.shear[c][p] = (dt * d_h) as f32;
                         loss.shear[c][p] = d_mean as f32;
@@ -300,8 +379,9 @@ impl MaterialChange {
     /// rates and that's derivative with respect to 1/Q ([`Relaxed`], of that step alone).
     /// The normal stresses take them as the update does: the bulk modulus's with the
     /// dilatation, twice the shear modulus's with the deviators, whose 1/Q at a node is
-    /// held. On a free surface σzz stays zero: what it would have gained is taken up by the
-    /// strain that cancels it ([`Solver::hold_surface`]).
+    /// 1/Qs and changes only where the quality factors do. On a free surface σzz stays
+    /// zero: what it would have gained is taken up by the strain that cancels it
+    /// ([`Solver::hold_surface`]).
     pub(crate) fn add_relaxed_stress(
         &self,
         born: &mut Solver,
@@ -318,7 +398,10 @@ impl MaterialChange {
         let mut pull = vec![0.0f32; if surface { nx * ny } else { 0 }];
         let (m, f) = born.material_and_fields();
         let [of_theta, of_xx, of_yy, of_xy, of_xz, of_yz] = &relaxed.strain;
-        let [lost_theta, _, _, lost_xy, lost_xz, lost_yz] = &relaxed.loss;
+        let [lost_theta, lost_xx, lost_yy, lost_xy, lost_xz, lost_yz] = &relaxed.loss;
+        // Where the node's own 1/Qs changes, the deviators gain twice the shear modulus
+        // times that change times their ∂R/∂s.
+        let own = |p: usize| loss.deviator.as_ref().map(|d| d[p]).filter(|&d| d != 0.0);
         let rows = halo * plane..(halo + nz) * plane;
         f.sxx[rows.clone()]
             .par_chunks_mut(plane)
@@ -337,7 +420,11 @@ impl MaterialChange {
                         let d_kappa = d_two_mu * THIRD + self.lam[p];
                         let pressure =
                             d_kappa * of_theta[p] + kappa * (loss.bulk[p] * lost_theta[p]);
-                        let (x, y) = (d_two_mu * of_xx[p], d_two_mu * of_yy[p]);
+                        let (mut x, mut y) = (d_two_mu * of_xx[p], d_two_mu * of_yy[p]);
+                        if let Some(d) = own(p) {
+                            x += two_mu * (d * lost_xx[p]);
+                            y += two_mu * (d * lost_yy[p]);
+                        }
                         xx[q] += x + pressure;
                         yy[q] += y + pressure;
                         if !(surface && k == 0) {
@@ -356,7 +443,12 @@ impl MaterialChange {
                     let two_mu = m.l2m[p] - m.lam[p];
                     let kappa = two_mu * THIRD + m.lam[p];
                     let pressure = d_kappa * of_theta[p] + kappa * (loss.bulk[p] * lost_theta[p]);
-                    pull[j * nx + i] = pressure - (d_two_mu * of_xx[p] + d_two_mu * of_yy[p]);
+                    let (mut x, mut y) = (d_two_mu * of_xx[p], d_two_mu * of_yy[p]);
+                    if let Some(d) = own(p) {
+                        x += two_mu * (d * lost_xx[p]);
+                        y += two_mu * (d * lost_yy[p]);
+                    }
+                    pull[j * nx + i] = pressure - (x + y);
                 }
             }
         }
@@ -390,7 +482,8 @@ impl MaterialChange {
     /// just taken, and that derivative δs times the second, ∂²R/∂s² e = k″(s) e + Σ
     /// (a″(s)/a(s)) ψ, worked out here from the step's relaxed strain, R e = (1 + k(s)) e +
     /// Σ ψ, and the mechanisms' memory ψ as the step left it. Where a modulus's 1/Q is held
-    /// (the shear modulus's at a node) there is nothing to add.
+    /// (the shear modulus's at a node, unless the quality factors change) there is nothing
+    /// to add.
     pub(crate) fn add_loss_change(&self, adjoint: &Solver, step: &Relaxed, total: &mut Relaxed) {
         let loss = self.loss.as_ref().expect("a medium that attenuates");
         let relaxation = adjoint.relaxation().expect("a medium that attenuates");
@@ -400,12 +493,18 @@ impl MaterialChange {
         let [nx, ny, nz] = g.n;
         let len = g.interior_len();
         // Which of the six strains, the change of its modulus's 1/Q and that 1/Q.
-        let of = [
+        let mut of = vec![
             (0, &loss.bulk, &relaxation.bulk),
             (3, &loss.shear[0], &relaxation.sxy),
             (4, &loss.shear[1], &relaxation.sxz),
             (5, &loss.shear[2], &relaxation.syz),
         ];
+        if let Some(deviator) = &loss.deviator {
+            of.extend([
+                (1, deviator, &relaxation.shear),
+                (2, deviator, &relaxation.shear),
+            ]);
+        }
         for (c, change, s) in of {
             let (sum, lost) = (&mut total.strain[c], &mut total.loss[c]);
             for k in 0..nz {
@@ -506,14 +605,17 @@ impl MaterialChange {
     }
 
     /// The change of 1/Q at the positions `points` alone, in a medium that attenuates: per
-    /// position the bulk modulus's and the three shear moduli's ([`MaterialChange::at`]'s
+    /// position the bulk modulus's, the three shear moduli's and the shear modulus's own at
+    /// the node, zero where the quality factors are held ([`MaterialChange::at`]'s
     /// companion). `None` if it is not zero everywhere else.
-    pub(crate) fn loss_at(&self, points: &[usize]) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn loss_at(&self, points: &[usize]) -> Option<Vec<[f32; 5]>> {
         let loss = self.loss.as_ref().expect("a medium that attenuates");
-        let arrays = [&loss.bulk, &loss.shear[0], &loss.shear[1], &loss.shear[2]];
+        let mut arrays = vec![&loss.bulk, &loss.shear[0], &loss.shear[1], &loss.shear[2]];
+        arrays.extend(&loss.deviator);
         let count = |values: &mut dyn Iterator<Item = f32>| values.filter(|&v| v != 0.0).count();
         let all: usize = arrays.iter().map(|a| count(&mut a.iter().copied())).sum();
-        let here: Vec<[f32; 4]> = points.iter().map(|&p| arrays.map(|a| a[p])).collect();
+        let at = |p: usize| std::array::from_fn(|c| arrays.get(c).map_or(0.0, |a| a[p]));
+        let here: Vec<[f32; 5]> = points.iter().map(|&p| at(p)).collect();
         (count(&mut here.iter().flatten().copied()) == all).then_some(here)
     }
 
@@ -534,9 +636,10 @@ impl MaterialChange {
     }
 
     /// In a medium that attenuates, what the stress update's share of the change is made
-    /// of, as a GPU takes it (`moved` in `cuda/kernels.cu`): nine values a padded node, the
+    /// of, as a GPU takes it (`moved` in `cuda/kernels.cu`): ten values a padded node, the
     /// changes of lam, of l2m and of the three shear moduli, then of 1/Q of the bulk
-    /// modulus at the node and of the shear modulus at the three shear positions.
+    /// modulus at the node, of the shear modulus at the three shear positions and of its
+    /// own at the node, 1/Qs, zero where the quality factors are held.
     #[cfg(unix)]
     pub(crate) fn relaxed_arrays(&self) -> Option<Vec<f32>> {
         let loss = self.loss.as_ref()?;
@@ -545,9 +648,10 @@ impl MaterialChange {
         let arrays = [
             &self.lam, &self.l2m, xy, xz, yz, &loss.bulk, lost_xy, lost_xz, lost_yz,
         ];
-        let mut of_nodes = vec![0.0f32; 9 * self.lam.len()];
-        for (c, values) in arrays.into_iter().enumerate() {
-            for (node, &v) in of_nodes.as_chunks_mut::<9>().0.iter_mut().zip(values) {
+        let mut of_nodes = vec![0.0f32; 10 * self.lam.len()];
+        let deviator = loss.deviator.iter().map(|d| (9, d));
+        for (c, values) in arrays.into_iter().enumerate().chain(deviator) {
+            for (node, &v) in of_nodes.as_chunks_mut::<10>().0.iter_mut().zip(values) {
                 node[c] = v;
             }
         }
@@ -558,7 +662,7 @@ impl MaterialChange {
         let loss = self
             .loss
             .iter()
-            .flat_map(|l| l.shear.iter().chain([&l.bulk]));
+            .flat_map(|l| l.shear.iter().chain([&l.bulk]).chain(&l.deviator));
         4 * self
             .b
             .iter()
@@ -659,15 +763,15 @@ pub(crate) fn add_stress_at(
 /// that attenuates: `forward` holds, per position, after the velocities' change, what the
 /// forward step's relaxations made of its strain rates (the dilatation's, the xx and yy
 /// deviators', the three shears'), and `lost` that's derivative with respect to 1/Q for the
-/// dilatation and the three shears. The same additions, so the same Born run bit for bit;
-/// `noted` gains the strain a free surface takes up, as there.
+/// six strains in the order of [`crate::gradient::LOSSY`]. The same additions, so the same
+/// Born run bit for bit; `noted` gains the strain a free surface takes up, as there.
 pub(crate) fn add_relaxed_stress_at(
     born: &mut Solver,
     points: &[usize],
     change: &[[f32; 8]],
-    loss: &[[f32; 4]],
+    loss: &[[f32; 5]],
     forward: &[[f32; 9]],
-    lost: &[[f32; 4]],
+    lost: &[[f32; 6]],
     noted: Option<&mut [f32]>,
 ) {
     let g = born.grid();
@@ -684,7 +788,11 @@ pub(crate) fn add_relaxed_stress_at(
         let d_two_mu = d[3] - d[4];
         let d_kappa = d_two_mu * THIRD + d[4];
         let pressure = d_kappa * u[3] + kappa * (ds[0] * lost[0]);
-        let (x, y) = (d_two_mu * u[4], d_two_mu * u[5]);
+        let (mut x, mut y) = (d_two_mu * u[4], d_two_mu * u[5]);
+        if ds[4] != 0.0 {
+            x += two_mu * (ds[4] * lost[4]);
+            y += two_mu * (ds[4] * lost[5]);
+        }
         f.sxx[p] += x + pressure;
         f.syy[p] += y + pressure;
         if surface && p / sz == hz {
@@ -951,6 +1059,7 @@ mod tests {
                     apart(&above.sxz, &below.sxz),
                     apart(&above.syz, &below.syz),
                 ],
+                deviator: Some(apart(&above.shear, &below.shear)),
             }),
         };
         assert!(change.loss.as_ref().unwrap().bulk.iter().any(|&d| d > 0.0));
@@ -975,7 +1084,7 @@ mod tests {
         }
         let [below, _, above] = &kept;
         let mut worst = [0.0f64; 2];
-        for c in [0, 3, 4, 5] {
+        for c in 0..6 {
             let pairs = [
                 (&above.strain[c], &below.strain[c], &total.strain[c]),
                 (&above.loss[c], &below.loss[c], &total.loss[c]),

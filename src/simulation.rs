@@ -20,7 +20,7 @@ use crate::memory::{Memory, Plan, human};
 use crate::model::{Files, Model};
 use crate::npy;
 use crate::receiver::{Component, Receivers};
-use crate::simd::Kernels;
+use crate::simd::{Kernels, Subnormals};
 use crate::snapshot::Snapshot;
 use crate::solver::{Band, Fields, PointOp, Solver};
 use crate::source::{Mechanism, Source, Wavelet};
@@ -107,6 +107,10 @@ pub struct RunInfo {
     /// The compiled update loops it runs (crate::simd): AVX2 or plain, the same results, or
     /// the fused ones, close to them.
     pub kernels: Kernels,
+    /// Said only when the CPU flushes subnormal numbers to zero (`--flush-subnormals`,
+    /// crate::simd): the results are then close to the default's, not the same bits.
+    #[serde(skip_serializing_if = "Subnormals::kept")]
+    pub subnormals: Subnormals,
     /// What stepped it, when that wasn't this CPU (crate::cuda): a GPU's name and arithmetic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
@@ -540,6 +544,7 @@ impl Prepared {
             attenuation: mechanisms.as_ref().map(Mechanisms::summary),
             // What a solver starts with (Solver::new).
             kernels: Kernels::chosen(),
+            subnormals: Subnormals::here(),
             device: None,
             setup_seconds: None,
             speed: None,
@@ -1174,7 +1179,11 @@ impl RunInfo {
             Kernels::Plain if cfg!(target_arch = "x86_64") => " (no AVX2 on this CPU)",
             _ => "",
         };
-        let _ = writeln!(s, "kernels   {}{why}", self.kernels);
+        let flushed = match self.subnormals {
+            Subnormals::Kept => "",
+            Subnormals::Flushed => ", subnormal numbers flushed to zero",
+        };
+        let _ = writeln!(s, "kernels   {}{why}{flushed}", self.kernels);
         let _ = write!(
             s,
             "memory    {} at most; `vibe-rations memory` itemises it",

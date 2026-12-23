@@ -70,7 +70,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver); before any of them, [--threads N] [--flush-subnormals]
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed; in a
@@ -79,15 +79,21 @@ src/
   attenuation.rs a visco-elastic medium's relaxation mechanisms: their frequencies, weights
                  as a cubic in 1/Q, the unrelaxed moduli, the step's coefficients, the
                  frequency a step's moduli are those of; how the unrelaxed moduli and 1/Q
-                 move with the model's (`sensitivity`, `curvature`)
+                 move with the model's speeds (`sensitivity`, `curvature`) and with its
+                 own 1/Qp and 1/Qs (`loss_sensitivity`), and their second derivatives
+                 (`loss_curvature`)
   born.rs        the Born run beside the forward one: the traces' change for a model change,
-                 J δm; with Q, from what the forward step's relaxations made
+                 J δm; with Q, from what the forward step's relaxations made, and for a
+                 change of 1/Qp and 1/Qs too
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations;
                  with Q, against the adjoint run's relaxed strain, with sums for 1/Q and the
-                 chain rule through the unrelaxed moduli (`relaxed_to_nodes`)
+                 chain rule through the unrelaxed moduli (`relaxed_to_nodes`), and the
+                 gradient for 1/Qp and 1/Qs from those sums (`losses_to_nodes`)
   inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
-                 truncated Newton steps on Hessian products (`newton_iterate`)
+                 the quality factors as unknowns, the change of 1/Q itself
+                 (`project_losses`); truncated Newton steps on Hessian products
+                 (`newton_iterate`)
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
@@ -113,7 +119,9 @@ src/
                  (Relaxation) and its mechanisms' memory
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
                  (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
-                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused); an
+                 x86-64 CPU's subnormal numbers flushed to zero when asked
+                 (`--flush-subnormals`, Subnormals)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/replay.rs the gradient there, replayed from checkpoints or
@@ -139,7 +147,12 @@ src/
                  /api/plan: TOML, or a form with model files); the machine (GET /api/info);
                  that it is a run server (GET /mode.json, whatever the page's files hold);
                  server/guard.rs the requests it answers: addressed to a name it is reached
-                 by (Host), and changes from its own page or none (Origin)
+                 by (Host), and changes from its own page or none (Origin); server/http.rs
+                 what it answers with and how that is sent, a request's target and query
+                 read; server/status.rs a run as its clients see it (Status, Kind, Phase)
+                 and when one nobody asks about is forgotten; server/form.rs a plan's body
+                 read, text or a form; server/pictures.rs a run's sections, model, volume
+                 and traces as pictures or values
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
                  memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
                  (GpuSearch: each driver asked once, in a process of its own, `vibe-rations
@@ -162,19 +175,29 @@ src/
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
-  src/settings.rs the TOML read and edited for the page's form (toml_edit), the commands
+  src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
+                 mechanism switched whole, the size kept; what an [attenuation] left
+                 out takes, as a run takes it), the commands
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
                  and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
                  cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
                  each (a run server's own from its `/api/info`: server_profiles; a run's
                  speed imported from its file: imported_speed), a bundle to take a run
-                 away (a store-only zip); native tests
+                 away (a store-only zip), why a text doesn't read and where, as the editor
+                 counts (config_error); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
-                 form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
+                 form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
+                 help, a disclosure), editor.js (the configuration's editor: Copy link, a
+                 link's configuration opened, why the text doesn't read and Show),
+                 share.js (a configuration in the page's address: raw DEFLATE,
+                 base64url, a bound),
+                 accuracy.js (how well the grid samples the waves: the Plan and Settings
+                 tabs' one rule), plan.js (the Plan tab), fwi.js, plot.js,
+                 field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
                  box.js (the box's camera, projection, axes and picking), model-view.js
                  (the model under a section as a picture, its interfaces outlined),
@@ -217,7 +240,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
-                 once, a body declared huge and never read, the machine described naming
+                 once, a body declared huge and never read, one sent in chunks and never
+                 read, the machine described naming
                  nobody, GPU drivers that crash or hang leaving it answering, finished
                  runs' speeds kept across a restart, requests for other
                  names or from other sites refused, a running run found near where it got
@@ -305,9 +329,16 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  a medium that attenuates, its quality factors held: J from the Green's
                  tensor at complex speeds, a frequency at a time, and in `lossless` the
                  medium without loss on the same operator (ignored; `cargo test --release
-                 --test analytic_inversion attenuating:: -- --ignored --skip lossless`; the
-                 report's experiments `attenuation/born-inversion` and
+                 --test analytic_inversion attenuating:: -- --ignored --skip lossless --skip
+                 quality`; the report's experiments `attenuation/born-inversion` and
                  `born-inversion-elastic`)
+  analytic_quality.rs  a module of that module (`attenuating::quality`), kept outside its
+                 directory: the same survey with the speeds held and 1/Qp and 1/Qs the
+                 unknowns, Born's sensitivity for them from the medium's own complex moduli,
+                 the solver's gradient against it, Gauss–Newton by damping and the inversion
+                 as it runs (ignored; `cargo test --release --test analytic_inversion
+                 attenuating::quality:: -- --ignored`; the report's experiment
+                 `attenuation/born-quality`)
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
@@ -333,7 +364,8 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  (2026), acoustic, whose model files their own scripts make (overthrust-l2's
                  `fetch.sh` downloads the model, 531 MB)
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
-                 unread drained a few KiB at a time, taken in crates.io's place
+                 unread read out a few KiB at a time, one sent in chunks too, taken in
+                 crates.io's place
                  (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
                  it is from, what differs, and why a fork's fixes for two CVEs are not taken
 ```
@@ -368,6 +400,703 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The page's tests pause a run at a step, and its requests to a run server give up**
+  (2026-12-23, Vegard's "Fix unreliable tests"; the `web-app` skill, the solver's
+  messages and "remote.js doesn't cry wolf"). Three faults behind CI's `web` job failing on
+  trees that changed nothing of the page. (1) **A pause that came after the run's end.**
+  The tests paused with Run, `waitStep(n)`, then Run again as Pause; a watched run is paced
+  to 8 s, and where the page was slow the run ended between the two clicks, so the second
+  ran it again: CI's statuses read "Running, Done, Setting up, Ready to run, Running,
+  Done" (robust.test's 2D planes, box.test's 3D slices, look.test's replay controls).
+  Slowed six times (CDP's `Emulation.setCPUThrottlingRate`), the old way failed 3 of 3
+  with exactly those statuses on explosion-2d at step 300, and `lib.runTo` paused there 3
+  of 3. Now the browser's solver pauses itself: `run` may carry `until`, the scheduler
+  takes no step past it and says the run paused (`state` without `done`), `?debug`'s
+  `window.__vr.pauseAt(n)` makes the next Run carry it, once, and `lib.runTo(page, n)`
+  presses Run (or what it is given) and waits for "Paused" at step `n`; `openPage` gives
+  every page `?debug`. **Pause with `runTo`.** A test that must press Pause itself
+  (Space, the run bar, a run server's runs, which ignore `until`) does it early in a run
+  long enough to wait: a server doesn't pace runs, and the explosion example's 534 steps
+  are over in seconds, so those tests run `long`. (2) **A request nobody answers.** The
+  two tests that routed the run's requests to fail and then unrouted them while requests
+  flowed stopped four times in CI at "Reconnecting…" for a minute. Not reproduced: both
+  passed 40 runs of 40 beside three busy loops, and a probe that routed and unrouted 1,600
+  times while a page fetched left no request unsettled; by Playwright's code (1.63), a
+  request paused just as `page.unroute` turns interception off is never let go, which
+  would be it, unproven. But the page had the gap it would show: remote.js's fetches had no
+  time limit and its frames go one after the other, so one request neither answered nor
+  refused (a tunnel that died between polls) held it for good: given one such picture
+  request in Chromium, the old page sat at "Running", step 0, past the test's 40 s. Now a
+  request that follows a run waits `PATIENCE_MS` (20 s) for the start of an answer and then
+  counts as a lost connection (`call`'s `patience`): "Reconnecting…", tried again. Only the
+  headers are waited for with a limit, so a large picture over a slow line still comes.
+  The tests route from before the page loads and only turn the cut on and off
+  (`cuttable` in server.test.mjs), and one holds a picture request unanswered and sees
+  the page carry on. (3) **A look taken after the run was over.** At 1100 × 800 the gather
+  is 35% on the first screen while the autoplayed run plays and 18% once it is done or
+  paused, the replay's controls then under the section; look.test measured it a request at
+  a time and found 23% in CI twice. It now measures in one look in the page
+  (`lib.waitUntil` resolves to what its predicate returned): on a page slowed six times
+  the old way read 18%, the new 35%. **Measure a page that moves in one look, or pause it
+  with `runTo` first.** The whole suite passed here six times of six (the last three
+  with every change), five of them beside three busy loops.
+
+- **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
+  `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
+  and looking at every tab at 1280 × 800, 1440 × 900 and a 412 px phone, light and dark,
+  found: (1) **on a laptop the tabs opened below the fold**, the example's description and
+  its "Look for" box filling the sidebar's first screen (the Settings tab at 563 px, its
+  first group ending at 837 of 800). From 1200 px across, where the gather is beside the
+  section, "Look for" is now under the picture it is about, whole (`#section-look`,
+  `#section-look-rest`), and the sidebar's copy steps aside: the tabs at 399 px, Grid ending
+  at 633. Between 861 and 1199 px the gather is under the section and the whole would push
+  it off the first screen (7% of it shown at 1100 × 800, where the test asks 30%), so there
+  the sidebar keeps it, as on a phone. (2) **The Settings and FWI tabs take 440 px from 1100
+  px across**, as the Plan tab already did, beside a window of nothing under the pictures: a
+  grid field 131 px wide where it was 84, the editor 410 where it was 290; the Run tab keeps
+  320 (400 from 1600), so the pictures stay large while watching. (3) **On the FWI tab the
+  inversion's pictures come first** (CSS `order` and grid rows under `main[data-tab="fwi"]`,
+  which `showTab` sets), above a section of the starting model, and from 1200 px its misfit
+  chart sits beside its model, 240 px tall, rather than 200 px across the whole width under
+  it. (4) **The switches are in the page's font**: monospace was kept for symbols (vx, xz)
+  and `.words` for words, but the Picture, Show and gather switches were words in monospace,
+  and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. Checks' labels likewise.
+  (5) **Fields, selects, buttons and switches are 32 px tall** with a mouse (they were
+  28–34), and under a finger what the coarse pointer's rules give, as before. (6) **The
+  Settings tab's groups are headed and ruled off**, not boxes inside the tab's box: the
+  legend floats, so the rule runs whole above it, and the fields gain the 22 px the
+  fieldset's border and padding took. (7) The favicon's wave beside the name. (8) **A narrow
+  axis keeps two ticks at least** (plot.js's `ticks`): the gather at 290 px had "0" alone
+  under its offsets, the step of 500 m for −420 to 420 leaving one; it takes the next
+  shorter step. (9) **The layout by tab reads `main`'s `data-tab`, never the tabs through
+  `:has()`**: keyed first on `main:has(#tab-fwi[aria-selected="true"])`, every style
+  recalculation took 4.5 times as long in Chromium while a run drew (1.44 s against 0.32 s
+  over the first example's run, as many of them), the page looking and behaving the same;
+  and CI's runners, the suite taking 418 and 473 s where main's took 331, clicked Pause
+  after the first example's paced run had ended, in up to four tests at once. The Plan tab's
+  440 px, under `:has(.tab-panel[data-panel="plan"]:not([hidden]))`, cost little; read from
+  `data-tab` the whole run's recalculations take 0.13–0.15 s. Measure a selector's cost over
+  a run with the DevTools protocol's `Performance.getMetrics` (`RecalcStyleDuration`), not
+  by eye. 342 of 343 page tests passed before and after (one skipped), in Inter and in CI's
+  DejaVu Sans; four changed on purpose (the "Look for" place, the sidebar's 440 px, the
+  misfit chart moving from beside the model to under it as the window narrows, which made it
+  wider, not narrower).
+
+- **Subnormal numbers are flushed only when asked** (`vibe-rations --flush-subnormals`,
+  `simd::flush_subnormals`, `simd::Subnormals`; the log's "Subnormal numbers ahead of the
+  first arrivals", 2026-12-22). Ahead of every first arrival the stencils' precursors climb
+  from nothing through the subnormal numbers (below $1.2 \times 10^{-38}$), and an Intel CPU
+  leaves each operation on one to microcode, 100–170 times slower (0.4–0.9 ns a value
+  against 66–87 on the cloud's Xeon). In `examples/layered.toml` up to 4.4% of all values
+  are subnormal at once (step 54), all within the first 216 of 1,666 steps. The option sets
+  MXCSR's flush-to-zero and denormals-are-zero flags. What the code doesn't show:
+  (1) **a short run's speed is not the machine's** on an Intel CPU:
+  `examples/explosion.toml`'s whole run goes at two thirds to four fifths of the speed it
+  has flushed (67–83 Mcell/s against 88–120 in ten pairs of runs made in turn; 21% less time
+  by the median of fifteen pairs, 9–33%), and `layered.toml`'s steps 26 to 100 take 45–56 ms
+  each where its later ones take 12–15 (its whole run 11% less time flushed, its gradient
+  14–17%). So time a build's steps after the grid has filled, as the log's "A row's
+  derivative in one pass" does; the planner's built-in profiles were read off whole runs
+  and include it.
+  (2) **Flushed is round-off away, not the same bits**: $3 \times 10^{-7}$ of the peak after
+  the explosion example's 534 steps, $3 \times 10^{-5}$ after the layered one's 1,666, as
+  `--fma`. What is flushed is under $10^{-38}$ and the scheme is linear, but a change of any
+  size sooner or later moves how a sum rounds at a larger value, and from there two runs
+  collect round-off apart: nothing lies between the same bits and round-off apart, so
+  never expect a small perturbation to stay small. (3) **Only where this process's CPU
+  does all the stepping** (`flushing_fits` in `main.rs`): refused with `--gpu` (a card
+  keeps subnormal numbers at no cost, and is the default's bits), with `--remote` and
+  `remote` (a run server flushes if it was started with the option, and its runs say so),
+  with `--worker` and `worker` (a spread inversion is one worker's bit for bit only while
+  every worker computes alike), and anywhere but on an x86-64 CPU under Linux
+  (`simd::FLUSHES`): the threads a run server and an inversion start themselves flush only
+  because Linux starts a thread with the flags of the one that started it, which a unit
+  test holds, and on a system that starts each with the default's a run would flush in
+  some threads and not in others while its record said flushed. (4) **By the letter it
+  is undefined behaviour in Rust**: the compiler assumes the flags as a program starts
+  with them (the standard library's documentation of `_mm_setcsr`, deprecated for it), so
+  what it evaluates itself keeps subnormal numbers. A C program that GCC links with
+  `-ffast-math` stands there too, and the flushed files are the same bytes whether the
+  option or a preloaded C constructor set the flags; but that is why it is the program's
+  option and off, never a library's default, and why `simd::flush_here` is inline
+  assembly. (5) **The option is the program's** (`main.rs` calls `flush_subnormals` and
+  gives the pool's threads `flush_here` to start with; Linux would start them with their
+  parent's flags anyway), so no test binary, and none of CI or the report's experiments,
+  can be flushed by its environment: there is no variable for it, on purpose. A run's
+  record says `"subnormals": "flushed"` and leaves the default unsaid
+  (`skip_serializing_if`), so the default's files are what they were, byte for byte.
+  (6) **A flush inside the loops was thought through and left**: its threshold would be in
+  the fields' own units, which follow the source's size, and the layers' memory and the
+  sponge decay through the same range, so every pass would need one; and it would move
+  every machine's bits at once. (7) Not measured: gauss's and noether's CPUs (Intel's, so
+  most likely alike), an AMD CPU, ARM.
+
+- **A row's derivative is one pass** (`fd::weighted_differences`, `fd::sum_of_terms`; the
+  log's "A row's derivative in one pass" and "The one pass at eight terms", 2026-12-22).
+  `Stencil::forward` and `backward` add a value's $L$ terms in a loop compiled for the
+  stencil's half-length (`differences` dispatches on it, 1 to 8), the sum kept in a
+  register, where each term was a pass over the row that read and wrote the scratch row.
+  **The order of the terms is the bits**: the nearest pair's product first, then each pair
+  outwards added to the sum through `A::product_plus`, as a GPU's kernels add them a node at
+  a time; `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a
+  pass a term at orders 2 to 16, with both arithmetics, on rough values, and fails if the
+  terms are added in another order. A new stencil length needs its arm in `differences`. A
+  step takes 2% less time for it at order 4, 4–5% less at order 8 and 10–12% less at orders
+  12 and 16, on one thread and on four of the cloud's Xeon alike (the longest runs'
+  figures; by the run, 3–7% at order 8). **The eight-term arm writes its three arrays out,
+  and only that arm**: `std::array::from_fn`, which builds them for the other seven, the
+  compiler leaves out of line at eight terms, two calls from every derivative of every row,
+  7–8% of a step at order 16. Don't tidy the arms into one form without timing every order:
+  written out at every length each loop is the committed one or shorter and the default
+  order 8 takes 1.3% (± 0.4%) longer, and filled by a loop order 4 loses 1–3%. A row is
+  short (129 values in the timings), so the code around a loop weighs about as much as the
+  loop, and a kernel is one function holding all eight lengths' loops, placed and allocated
+  as a whole: the eight-term arm's change, which order 4 never runs, made order 4's
+  velocity half 3% slower and its stress half 1.7% faster, a step the same. A kernel
+  compiled for one length alone gained nothing on four threads and 1.8% on one. **The
+  commit's message (2a5b756) says more, 23–25% on one thread, and is wrong**: those were
+  whole programs timed one after the other on a machine whose speed swings by 20–30% within
+  minutes (main's own one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes
+  apart). **To compare builds' loops on a shared machine, step them inside one process, a
+  few steps of each in turn**, and take the median over the rounds of one's time over
+  another's: a crate that depends on the checkouts under different names (the log's entries
+  say how). For a per cent that takes hundreds of rounds and more than one process: a
+  ratio's standard error from its rounds was 0.004–0.006, and the same two builds an hour
+  apart gave 0.968 and 0.942. Read the machine code to find such a thing (`nm`, `objdump`),
+  and time it before believing what it is worth.
+
+- **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
+  `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
+  trial as the gradient run", 2026-12-22). An iteration was a forward run per shot for each
+  trial of its search, then a gradient run per shot at the step taken, whose forward half
+  stepped the accepted trial's runs again: the lead the log's "Inversions on a GPU" left.
+  Now a step L-BFGS scales by its pairs is tried with the gradient run at once, and taken,
+  that run's gradient is the iteration's. What the code doesn't show: (1) **the same bits.**
+  A gradient run's misfit is its forward run's (`Misfit::value` is the first half of
+  `evaluate`), so misfits, steps, pairs and models are what they were: a unit test holds
+  three inversions together over seven iterations, and 28 inversions from the command line
+  write main's model files byte for byte. A change that makes a gradient run's forward
+  traces differ from a forward run's, on any device or worker, would break that.
+  (2) **The rule is counted, not guessed**: in those 28 inversions a stage's first step,
+  the gradient scaled to `initial_step`, was taken whole in 8 of 31 searches, and a step
+  the pairs scaled in 66 of 68, all 16 that followed a stage's shortened first step among
+  them. A first trial not taken costs a gradient run where a forward run would have done,
+  $g - 1$ forward runs more for the one saved otherwise, so it pays above $1 - 1/g$ taken:
+  79–82%. So the guess is tried with a forward run; a scaled step with the gradient run,
+  unless the last scaled step was shortened, and then with a forward run until one is
+  taken whole (`full_steps`, true again at each stage's start). A rule that waited for the
+  search before to take its first trial, written first, saved 16 rounds of forward runs
+  fewer there. (3) **The gain is counted in runs** (`inversion.json`'s `forward_runs`):
+  7% over the 28, 9–14% where a stage has five iterations or more, tending to
+  $1/(1 + g)$ of an iteration, 15–17%; a step shortened once in ten iterations left 3.5%.
+  This cloud machine's clock swings by 10%: five timings in turn gave 41.4 against 37.6 s
+  (medians) for a six-iteration inversion that counts 11% less. No card has run it.
+  (4) **Memory**: the gradient run is made inside the search, which holds its direction,
+  the trial and the bounds' flags (17 bytes an unknown) where the gradient run after a step
+  held the step (8), so the peak is 9 bytes an unknown higher, in the plan and exact
+  (`Plan::inversion_memory`, `counts_what_an_inversion_allocates`). `iterate` takes the
+  pairs out of the inversion for the search, so it adds their bytes by hand. A first trial
+  not taken is dropped before the next trial's run, model and gradient with it.
+  (5) **The planner follows** (`web/src/settings.rs`'s `estimate`): an iteration is a
+  gradient per shot, and a trial's forward run per shot where its step is a guess: a
+  stage's first, and every iteration where L-BFGS remembers no steps (`memory = 0`),
+  which the plan counts for it (`memory::Inversions::guessed_steps`). The times
+  its tests hold were measured with a forward run for every trial, and are held against
+  the count as it was (`eager = false`): a time measured from now on goes against
+  `estimate_time` itself. (6) A gradient run that fails as a first trial is left to the
+  forward run to speak for, so a refusal reads as it did. Truncated Newton's iterations
+  (`newton_iterate`) search with forward runs still, and leave `full_steps` alone.
+  (7) **Three studies count L-BFGS's work themselves**, a forward run a shot for each
+  trial and a gradient run a shot for each iteration (`studies/hessian_disk.rs`,
+  `hessian_study/disk_probe.rs`, `hessian_study/transmission.rs`), and so count a forward
+  run that is no longer made for each first trial taken. Their files are what they were
+  (trial counts, misfits and models are, and a budget of work ends on the same iteration),
+  and where L-BFGS is set against Newton's steps at the same work the count errs against
+  L-BFGS, which came out ahead. Left as they are: the report's disk experiments depend on
+  those files. A new study should take `Inversion::speed`'s `forward_runs`.
+
+- **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
+  skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
+  and `awi` to `MisfitKind` (the note "Misfits against cycle skipping"), and the long-offset
+  examples write them in their first stages, but the Misfit select and each stage card's
+  offered L2, time shifts and phase alone: a select given a value none of its options has
+  shows nothing (`selectedIndex` -1) and says nothing, so `long-offset-1km-awi.toml`'s first
+  stage read as a blank select. Both now offer the six as config.rs names them, "Envelope",
+  "Wasserstein" and "Matching filter" (`awi`, after its Wiener filters), and the Misfit
+  field's help says what each compares, after whom, that AWI's longest lag is `max_shift`,
+  a quarter of the record by default, which the form leaves in the TOML, and that on the
+  long-offset Marmousi2 survey none of the three beat L2. **When `MisfitKind` gains a kind,
+  both selects in index.html (`#fwi-misfit`, `#fwi-stage-card`) and form.test.mjs's
+  `MISFITS` must follow**: nothing ties them to config.rs. The browser's inversion runs each
+  on sphere-inversion (two iterations, about 10 s each; the misfit 58.5 and 18.9% of the
+  start's with the envelopes, 64.9 and 41.3% with W₂, 92.4 and 79.7% with AWI, L2's 53.1
+  and 21.1%). "Matching filter" is 101.4 px in 14 px DejaVu Sans, where the Misfit select
+  shows 112 (its width inside the border less 36 px; 114 from its outer width, as the notes
+  below count it), at 320, 360, 412 and 1280 px with a mouse and under a finger, and 86.9
+  px at a stage card's 12 px, where its select shows 228 px or more; with WCAG 1.4.12's
+  spacing 128.8, the Misfit select's column growing to 129 (`max-content`), and 110.4 in a
+  card.
+
+- **An Add pressed from the keyboard stays in view** (M7, its verification, 2026-12-18; the
+  `web-app` skill, "The focus after a removal"). Add keeps the focus, so pressed again it
+  adds another, and its entry goes in above it; reached by Tab, which leaves it at the
+  window's foot, it was pushed out of sight with its ring at 1280 × 900: 142 px by a line's
+  card, 230 by a stage's, 216 by a snapshot's, 98 by a layer's. The browser doesn't follow
+  a focused element that moves, so form.js's `keepAddInView` scrolls it back
+  (`block: "nearest"`, the page's scroll-padding keeping it off the sticky bars: on a phone
+  it stops at the bottom bar's edge, 839 of 915 px), rather than moving the focus into the
+  new entry, whose fields are a Shift+Tab away. It runs from `showAccuracy`, last after a
+  fill and again after a plan: the points' table is shown only after its rows are filled,
+  and the badge above can change its lines when a plan comes.
+
+- **A link waits for Apply on a run server's page** (M7, the form's review, 2026-12-18; the
+  `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
+  opened it, as an opened file is; on a page `vibe-rations serve` serves, that set the run
+  up on the server with no click: a link of 1.49 KB for a 301 × 301 × 201 grid took the
+  server from 7 to 795 MiB as the page loaded, held until the page was left. Whoever sends a
+  link chooses its size, not whoever opens it, the default address (127.0.0.1:8088) is
+  easily guessed, and the server's memory is shared: short of it, a set-up first lets other
+  runs' finished wavefields go (`evict`), then refuses theirs (507). So there
+  (`openShared` while `state.compute` is "server") the link's text is put in the editor and
+  listed under "Yours" as before, and waits for Apply as an edit does, the Apply bar saying
+  "From a link, not set up yet" (`state.linkWaits`, `markEdited`); opened as the page's
+  first, nothing is set up until then, and pasted over a run, the run stays. In the browser
+  the visitor's own memory is at stake, under the page's own limit, so a link is still set
+  up at once. Copy link says so on a server's page. The words are 170.5 px in 13 px DejaVu
+  Sans, two lines at most in the bar at 320, 360 and 1280 px (the sidebar), one at 412, as
+  "Edited, not applied yet" is.
+
+- **A configuration's error is said at its place, under the editor** (M7, the editor,
+  2026-12-18; the `web-app` skill, "The editor"). (1) **The place as the editor counts it**
+  (settings.rs's `config_error` and `place`, lib.rs's `configError`): toml gives a span of
+  bytes for its own parse errors and for what `Config`'s reading refuses, an unknown key
+  (`deny_unknown_fields`) at the key, a wrong type at the value, a missing key at its
+  table's header; errors found after the reading (a receivers' line of no receivers) have
+  none, and are said without Show, as is a table missing from the root, whose span is empty
+  at the start of the text: "Line 1, column 1" named a comment line in every example, and
+  Show went there, where nothing is wrong. It is the first mistake the reading meets, not
+  the first in the text: toml parses the whole text before it reads any of it, and reads a
+  table's keys and the root's tables in an order of its own, not the text's (an unknown key
+  on line 22 was said after a wrong type on line 23, `[boundary]` on line 33 before
+  `[time]` on line 22), so the README doesn't say "first". The line and column count
+  characters (scalar values) from 1; `from` and `to` count UTF-16 code units, as HTML's
+  selection APIs count in the code units of a textarea's API value, which has its newlines
+  normalised (the HTML Living Standard, 4.10.11 and 4.10.20; Infra's "normalize newlines"),
+  so a CRLF (TOML v1.0.0's other newline) or a lone CR is one break of one unit. toml's own
+  message isn't reused: it counts lines by LF alone and falls back to bytes for a column at
+  a multi-byte character. Tested over every example with LF and CRLF, each place against
+  toml's own line and column (at an ASCII place, with LF, where they agree) and selecting
+  what it names in the textarea's value. (2) **Said once typing has rested a second**
+  (editor.js's `REST`): the line is a polite status (`role="status"`, WCAG 4.1.3), heard
+  each time it changes, and a typist pauses for the form's 300 ms mid-word; a text that
+  reads clears it at once, and a text put there whole (an example, a file, a form's edit) is
+  said at once. Nothing but Show touches the selection, so the caret never jumps; the editor
+  is `aria-invalid` and described by the line while it says something (WCAG 3.3.1). One more
+  read of the text a pause: under 0.1 ms for every example in Node's WebAssembly. A failure
+  of the reading itself is said as the reason (config.js's `configError`), so the form and
+  the plan still follow the text. (3) **Show** finds the place again in the text as it is,
+  selects it with the focus, and scrolls the editor to it: Chromium doesn't scroll a
+  textarea to a selection set from a script, and lines wrap on a phone, so `depthOf`
+  measures the place on a hidden copy of the text wrapped as the editor wraps it. (4) The
+  form's line at the top says the same reason (config.js's `placed`), where it quoted toml's
+  lines, run together. "Show" is 37.8 px in 14 px DejaVu Sans, on a button as wide as its
+  word; the reason wraps; at 320, 360, 412 and 1280 px nothing runs past its box; the line's
+  colour is 5.05:1 light and 7.38:1 dark.
+
+- **Copy link puts the configuration in the page's address** (M7, the editor, 2026-12-18;
+  the `web-app` skill, "The editor"). (1) **The format** (share.js): the text's UTF-8,
+  raw DEFLATE (RFC 1951) from the browser's `CompressionStream("deflate-raw")` (the WHATWG
+  Compression Standard), base64url without padding (RFC 4648, sections 5 and 3.2), after
+  `#config=`; no library, and the hash never goes to a server with a request. Another key
+  would be another format. The 2D explosion's 2185 characters are 1540 in a link (1548 with
+  `#config=`), and the examples' 1505 to 2734 are 1015 to 1922, so a whole link is 1.0 to
+  2.0 KB (Chromium's DEFLATE; editor.test.mjs's 1603 for 2213 is its edited text's hash).
+  (2) **A
+  bound of 1 MiB of UTF-8, and the reading stops there**: the largest example is 2.9 KiB,
+  but a DEFLATE stream expands up to 1032 times (a 258-byte match from two one-bit codes),
+  and the standard decompresses a whole chunk before the reader sees any of it, so share.js
+  feeds the decompressor 1 KiB at a time, each write waiting for the reader (the transform's
+  backpressure): a bomb of 64 MiB in 65 KB is refused after 1.06 MB read (share.test.mjs
+  counts what the decompressor gives, and what it is given: Node's inflates only as it is
+  read, so a payload written whole there gives no more, where in Chromium the same bomb took
+  39–49 ms to refuse against 6–9 sliced; checked 2026-12-18, when a write of the whole
+  passed every test). Copy link refuses a text over the bound, which no page
+  would open. A link that isn't base64url, doesn't decompress (cut short; bytes after the
+  last block, which Chromium refuses as the standard says and Node's DecompressionStream
+  doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.
+  (3) **Opened as a file is**: under "Yours" as `shared.toml` (`openConfiguration`), its
+  model files the visitor's to open (a link can't carry them, and Copy link says so, naming
+  them); on a run server's page it waits for Apply (the note above, "A link waits for Apply
+  on a run server's page"). The refusal is said again once the example set up in its place is (`state.notice`), as
+  that set-up clears the error box. (4) **The address keeps the link until another
+  configuration takes its place** (an example chosen, a `.toml` opened, a server's run
+  attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the
+  link as copied (the line saying it was copied goes: `followText`); `history.replaceState`,
+  so nothing is reloaded or added to the history, and a link pasted over the page's own
+  address (a `hashchange`, no reload) is opened too, while the page starts as well (the
+  first set-up opens the latest: opened at once, it reached for a solver not yet there).
+  The query is kept (`?threads=`,
+  `?example=`, which the hash overrides). (5) `util.copy` now says whether it copied, so the
+  line says "Copied" or that the link below is selected.
+
+- **The FWI tab's stages are cards, put in first** (M7, the FWI form, 2026-12-18; the
+  `web-app` skill, "FWI"). (1) **Add a lower stage puts one before the first**, below half
+  its corner (or half the sources' dominant frequency, `settings`'s `source_frequency`,
+  `Measure::source_frequency`, before the traces as recorded), with its iterations:
+  frequency continuation goes from low to high, so a stage appended after an as-recorded
+  last one would be one the visitor must reorder by hand. Half the corner after the sphere
+  study, whose "L2 below 6 Hz (3), then all (3)" halved the 12 Hz Ricker (the research
+  log). On none, it writes two, the low-passed one and the traces as recorded, each with
+  the inversion's iterations, which go: `InversionConfig::stages` refuses `iterations`
+  beside stages. Taking out the last stage writes its iterations back, so the inversion
+  runs as many on the traces as recorded. (2) **`settings::edit`'s `insert`**
+  (`{path: "inversion.stage.N", insert: {...}}`, `ArrayOfTables::insert`): the new table
+  has no position, so toml_edit writes it after the table it meets before it, the entry
+  before (its mutes included) or the parent, and the entries from N on keep their own
+  mutes and comments; taking it out again gives the text back character for character
+  (`puts_in_and_takes_out_inversion_stages`, every example). A stage's keys in the
+  README's order (`KEY_ORDER`: `max_frequency`, `misfit`, `iterations`). (3) **Mutes stay
+  in the TOML**: a card says how many its stage has, and they go with it; the form edits
+  none, as a mute's nine keys are a study's, not a form's. (4) **The iterations field steps
+  aside** while there are stages (hidden, where it was disabled with a title), and the
+  total is said under the cards, as the inversion counts its iterations over every stage
+  ("iteration 2 of 2, stage 2 of 2"). The cards' controls are 12 px, as a snapshot's:
+  "as recorded" is 70.8 of the 88 px shown at 320 px (82.5 at 14 px), and every part fits
+  at 320, 360, 412 and 1280 px with three stages.
+
+- **The FWI form holds the rest of `[inversion]`** (M7, the FWI form, 2026-12-18; the
+  `web-app` skill, "FWI"). (1) **Rebuilt, replayed or by machine**: `reconstruct` left out
+  is "By machine", with a line under it saying what that is, rebuilt where the inversion
+  runs alone on a CPU, as the page's do (`InversionView` steps on `Compute::Cpu` alone, in
+  the browser and on a run server), so the memory line shows the same with "By machine" as
+  with "Rebuilt" (form.test.mjs checks it). Where the model attenuates the gradients replay
+  checkpoints whatever the machine (`Inversion::strategy`), so the line says that instead
+  (form.js's `sayByMachine`, from `settings`'s `model.attenuates`; fixed 2026-12-19: it
+  said rebuilt), and Rebuilt is refused. (2) **A step factor emptied goes from the TOML,
+  and `[inversion.scale]` with the last that isn't 1** (form.js's `editScale`): an empty
+  table says nothing. A new one lands after `[inversion]`'s keys and tables, before the
+  next root table (a table `set` makes below the root has no position of its own, and
+  toml_edit writes it after the table before it), in
+  every example (settings.rs's
+  `edits_the_inversions_depths_wavefields_receivers_and_factors`). (3) **The receivers'
+  runs show only with the illumination divided by**, as the floor: the receivers' side
+  multiplies the sources' (`illuminate_from_receivers` does nothing without a water level).
+  What a run refuses, a factor of 0, a `fixed_below` above `fixed_above`, receivers' runs
+  beside `hessian_probes`, is written as typed, and Invert or Gradient stops at once saying
+  why ("The inversion stopped: [inversion.scale] vs must be positive, not 0",
+  `check_settings`), as `invert` does: no guard of the form's to drift from it. The FWI
+  tab's memory line says nothing of it before (fixed 2026-12-18: this note said it did):
+  `memory::estimate_synthetic_inversion` doesn't check `[inversion]`'s settings. (4)
+  sphere-inversion's absorbing layers begin at 170 m, so a `fixed_below` there or deeper
+  frees as many unknowns as none; the test holds it at 120 m (3840 of 7680). Measured with
+  every part open and every help shown at 320, 360, 412 and 1280 px over five examples:
+  "By machine" is 82.5 of the select's 114 px shown, and nothing runs past its box.
+
+- **The FWI tab's fields speak plainly** (M7, the FWI form, 2026-12-18; the `web-app` skill,
+  "A field's help"). (1) **Every field is named in words with its ⓘ help** (help.js, as the
+  Settings tab's), the help from config.rs's doc comments, the README and these notes:
+  "L-BFGS pairs" is "Steps remembered", "First step" and "Largest step" "First step's largest
+  change" and "Any step's largest change", the water level "Illumination floor" (its help
+  says the term), `fixed_above` "Held fixed above (m)", and each bound names its parameter,
+  end and unit ("vs to (m/s)"), where a second "to" said nothing. (2) **The Settings tab's
+  layout** (`.line`, `.group`, `.check` in `#fwi-fields`, which the form disables with its
+  own), and the rarer fields folded in three `<details>` (Steps; Weights and illumination;
+  Where the model may change), as the bounds were, so Gradient and Invert stay near the
+  top of the tab; the true model is a field of its own, always shown (its `<details>` was
+  open by default). (3) **The floor shows only where the gradient is divided by the
+  illumination**: `Inversion::new` takes `water_level` only then. (4) The misfit's select
+  is a `.line.wide` (114 px shown at every width): "L2 waveform" is 90.7 px in DejaVu Sans
+  at the field's 14 px ("Matching filter", since, 101.4: the note "The FWI tab offers every
+  misfit a run takes"). Measured with every part open and every help shown, at 320, 360, 412
+  and 1280 px over five examples: nothing runs past its box.
+
+- **The Settings form reaches what the configuration holds** (M7, its sections, 2026-12-17;
+  the `web-app` skill, "Settings sections"). (1) **A source's mechanism is picked, not
+  typed** (`settings::edit`'s `{path: "source.N", mechanism}`, `set_mechanism` and
+  `mechanism_as`; form.js's `showMechanism`): the one chosen is written in place of the one
+  there (else before the wavelet), and the others go, as a run takes exactly one
+  (`SourceConfig::mechanism`); the comments on the old one's line and above it go with it,
+  since they describe it, and the blank lines above it stay. The size carries over: an
+  explosion's, a force's or a tensor's largest component, a fault's $M_0$. Where the new one
+  can say the same source it does (an explosion or a fault as its moment tensor, an
+  isotropic tensor as an explosion), else a force down, or a vertical strike-slip fault
+  along $x$ (strike 0, dip 90, rake 0: $M_{xy}$ alone, LOH.1's). A fault's tensor is rounded
+  to its largest component's seven figures: `source::double_couple`'s sines and cosines left
+  0.005 beside $8.7\times10^{13}$ (cos 90° is $6\times10^{-17}$), which reads as a value
+  someone set, single precision keeps about seven, and seven fit the field (two columns of
+  the six, 104 px each at 320 px; "-8.660254e13" is 100.5 in DejaVu Sans, three columns
+  showed "-8.6602"). **A force is its three components**, not a direction and a size: the
+  configuration writes three, so a read and an edit are exact, and a direction would need
+  angles and a convention config.rs doesn't have. **Sizes are named with their units, which
+  the wavelet sets** (`SIZES`): a Ricker peaks at 1, so its sizes are peak moment rates
+  (N·m/s) or forces (N); a Gaussian has unit area, so they are final moments (N·m) or
+  impulses (N·s); in 2D, per metre of the line source; the ⓘ's name follows
+  (`renameHelp`). A number outside $10^{-4}$ to $10^{6}$ is written in exponent form, in the
+  TOML and the field (`float`, Rust's `{:e}`, the shortest that reads back and valid TOML),
+  so a size reads "1e10", not "10000000000.0", and one too long for its field ends in "…"
+  rather than looking shorter. (2) **The receivers' lines and points are cards** as the
+  layers are (`#receiver-lines`, `#receiver-points`, `LINE_COLUMNS`, `POINT_COLUMNS`): a
+  line's ends a row each and its count under them, so the cards keep the order the fields
+  are reached in. A new `[[receivers.line]]` or `[[receivers.point]]` goes after those there,
+  before the table that followed them, from, to and count in that order (`KEY_ORDER`). Add a
+  line puts one along $x$ on the surface, one receiver per node between the side layers, as
+  the examples' lines are (without a free surface, on the first node under the layer at the
+  top); it may repeat the example's own, which is still the likeliest start. In an
+  inversion it keeps half the stencil's nodes from the layers (form.js's `clear`; fixed
+  2026-12-18), as sphere-inversion's and Marmousi2's lines do: up to them, sphere-inversion's
+  new line had 6 of its 20 receivers reading velocities the layers damp, and `invert` warned
+  that the gradient was approximate. The last line
+  or point can't be removed (a run without receivers records no traces), and a count that
+  isn't a whole number from 1 is refused in the field, as `positions` would refuse the
+  configuration and the form could no longer read it. (3) **A section an edit adds goes
+  where the examples have theirs** (`SECTION_ORDER`, `section_position`): after the last
+  table of the sections before it, so a first `[[snapshot]]` lands before `[output]` and
+  `[inversion]`, and the 2D switch's `[scheme]` after `[time]`. toml_edit writes tables by
+  their document positions, a tie in the order it meets them, and meets a new key last; a
+  table without a position takes the one before it, so before this every new section went
+  to the end, after `[inversion]` and its stages. (4) **The snapshots are cards** (form.js's
+  `fillSnapshots`, from index.html's `<template id="snapshot-card">`, kept in place while
+  there are as many, like `fillRows`): field and plane are selects, `at` is named for the
+  axis along the plane's normal ("at y (m)") and hidden for a volume, the clip for the
+  field's unit (m/s or Pa). A volume is written as `.npy` alone (snapshot.rs skips its PNG),
+  so choosing one writes `formats = ["npy"]` when it lacks npy, and its PNG box is disabled;
+  the last format, an interval or clip that isn't positive, are refused in the field (set-up
+  would refuse them: `Simulation`'s layout). The page writes no snapshots, a run server's runs
+  and `vibe-rations run` do; the page only opens an example on its first. Add a snapshot is
+  a $v_z$ section on the $x$–$z$ plane through the first source, ten over the run. A key the
+  form adds to a table that has others goes at its end, in the order edited. (5) **The
+  side layers' plain damping (`pml_sponge`) and `surface_slope` show only with a free
+  surface**, as config.rs gives them meaning only there; hidden, what the TOML holds stays.
+  Their help is the README's and the notes' numbers (LOH.1's 4.1 to 14.0%, Lamb's 3.3–3.8%
+  to 1.3–2.3%), so it says when to set the damping to 0 and why the slope is off. The
+  damping's name is "Side layers' damping", not "sponge": config.rs's "plain damping".
+  **Interfaces** (`[model] interfaces`) is a select under the layers, hidden for a model
+  from files; set, it writes a `[model]` table before the first `[[model.layer]]`, where
+  toml_edit puts a new parent of an array of tables. **Results in** (`[output] dir`) is a
+  text field; emptied, its key goes and the field shows the default, "out" (an edit with
+  `null`), rather than an empty path being written. It is what `run`, `gradient` and `invert` write into, not a run
+  server's (its runs keep their results with them), and the Plan tab's Results in, given,
+  takes its place as `--out`. (6) **The layers' and spheres' quality factors are two more
+  columns** (form.js's `qualities`), empty where nothing is lost that way, which removes
+  the key: qs's placeholder is ∞, qp's the $Q_p$ an empty qp runs at, $\tfrac34
+  (v_p/v_s)^2 Q_s$ (model.rs's `losses`), which is also the most a qp may be, so it is cut
+  to a whole number, not rounded (67.7 or 68 for 67.66 would be refused if typed). A quality
+  factor under 5 or a qp past that is not refused in the field: the plan says why in the
+  memory line, in the model's words. JSON has no infinity, so `qs = inf` reads as empty,
+  which means the same for qs (a qp of inf beside a finite qs is refused anyway); a model
+  whose quality factors are all inf still attenuates (`ModelConfig::attenuates`), so its
+  gradients replay checkpoints and Rebuilt is refused while the form shows nothing lost:
+  rare, left. Add a layer and Add
+  a sphere copy the quality factors of the layer they start from. Nine numbers in a row gave
+  a sphere's each under 64 px in a fieldset of 441, so spheres, and layers with them, are
+  cards up to 600 px. **`[attenuation]` is a fieldset of its own, shown where the model
+  attenuates alone**, as config.rs gives it no meaning otherwise (hidden, what it holds
+  stays): the mechanisms a select of 1 to 5, the band both ends or neither (one alone waits
+  for the other, as an inversion's range does), the reference frequency removed when
+  emptied (`data-optional`). **Its defaults are said in numbers**, as placeholders and in a
+  line under the fields: settings.rs's `attenuation_defaults` repeats the rule of
+  `simulation::mechanisms`, which isn't public (the two decades up to the sources' highest
+  frequency, 2.5 times a wavelet's; the speeds at their dominant frequency), and
+  `the_attenuations_defaults_are_a_runs` checks it against the plan's in every example with
+  layers. **The FWI tab inverts such a model as `invert` does**, its quality factors held
+  (the note "Gradients and the Hessian with attenuation"): its gradients replay checkpoints
+  whatever the machine (`Inversion::strategy`), which the memory line counts, and Rebuilt
+  is refused, in that line and when Gradient or Invert starts (`attenuation::not_rebuilt`'s
+  words); the layers' help says so. **The true model doesn't follow the start's edits**,
+  so the test puts it back after giving the layer a $Q$ (The start with a sphere). Its
+  sphere loses as the rock at its centre does (`default_truth`, fixed 2026-12-19): one that
+  lost nothing differed in a way no step of $v_p$, $v_s$ or $\rho$ makes. That rock is one
+  of the start's spheres where one holds the centre (fixed 2026-12-20): Add a sphere puts
+  one in the middle, where the true one often sits, and given the layer's speeds and $Q$
+  the true sphere differed from the start inside it in $Q$ alone (sphere-inversion, a
+  sphere added at $Q_s = 25$ in a layer at 40: both 2640 m/s). Where the true sphere
+  reaches past what holds its centre, into another layer or out of a sphere, it still
+  differs there in $Q$ as in speed. By hand, two
+  iterations on the 2D explosion with $Q_s = 30$, $Q_p = 60$ took the misfit to 64.8% and
+  49.3% in 5.6 s (the true model left elastic, to 29% and 12.7%, fitting a loss with
+  speeds), and on sphere-inversion with $Q_s = 40$, $Q_p = 80$ to 59.9% and 21% in 13 s
+  (elastic: 53.1% and 21.1% in about 10 s), its memory 89 MiB.
+
+- **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
+  skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**
+  (`web/www/help.js`): the WAI-ARIA APG's disclosure pattern, a real `<button>` (Enter and
+  Space need no handler) with `aria-expanded` and `aria-controls`, named "About <the field's
+  name>", showing a `<p class="help">` under the field; the field's inputs, selects and
+  textareas are described by it (`aria-describedby`), shown or not, and a table as a whole,
+  not each cell, which would repeat it at every one. Closed at first and not remembered:
+  kept open, the helps push the controls apart. It stays enabled while the form is disabled
+  (a configuration that doesn't read): what a field is for may be why. Its "i" is drawn in a
+  ring, as CI's DejaVu Sans has no U+24D8. **The sentences are the configuration's
+  documentation in other words** (config.rs's doc comments, the README): nothing ties them
+  to the code, so when a default or a limit changes there, its `data-help` in index.html
+  must follow. (2) **The Courant fraction's default is said under the field**, the number
+  alone in it: "0.85 (default)" measured 96 px in DejaVu Sans (CI's font) and "0.3
+  (default)" 87, where the 110 px field shows 81 beside its spin buttons (69 in the 96 px
+  field it had), and a placeholder goes once typed over; the sentence also says why that
+  default (config.rs's `default_courant`). (3) **The Settings tab's accuracy badge is the
+  Plan tab's rule** (`web/www/accuracy.js`, one function both use; words, not colour alone,
+  WCAG 1.4.1), from the plan the page already makes of the text as it is edited
+  (`state.plan`, through form.js's `planned` hook), so a keystroke asks the WebAssembly for
+  nothing more; the plan of the text before, shown while new model files come, is dimmed. A
+  grid just under the minimum has two decimals, cut, not rounded, so 3.46 doesn't read as
+  the 3.5 it falls short of. (4) **The layers' and spheres' fields are named for their row
+  and column** ("Layer 2, vp (m/s)", "Remove layer 2"), set again on every fill, since a row
+  kept in place holds the next entry once one above it goes; layers are cards under 440 px
+  as spheres were (600 since the quality factors, the note above), so in the sidebar
+  always, and each card's names (`::before`) are in the inputs' names (WCAG 2.5.3). (5) **Under a finger (`pointer: coarse`) the Settings and FWI
+  tabs' targets are 44 px at least** (WCAG 2.5.5): buttons, selects, fields, the ⓘ, check
+  boxes' and radio buttons' labels, summaries and the link; before, a Pixel 7 had 49 under
+  it on the Settings tab alone. A fine pointer keeps the sizes it had (the ⓘ 24 px, 2.5.8's
+  least). Every label and option was measured in DejaVu Sans at 320, 360, 412 and 1280 px
+  against what its box shows (the tightest, "optimised" in the coefficients' select, 69 of
+  74 px, as before). `getComputedStyle(control).font` is "" in Chromium for form controls:
+  build the font from its parts, or a measurement takes 10 px sans and passes what is cut.
+  `web/e2e/form.test.mjs` reads a field's description as Chromium computes it through the
+  DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no Playwright
+  `expect`.
+
+- **The quality factors as unknowns** (`[inversion] parameters = ["qp", "qs"]`,
+  `Gradient::loss`, `gradient::losses_to_nodes`, `Mechanisms::loss_sensitivity`,
+  `Inversion::project_losses`, `studies/analytic_quality.rs`; the log's "The quality
+  factors as unknowns", 2026-12-18). A gradient run in a model that attenuates gives the
+  misfit's derivative with respect to $1/Q_p$ and $1/Q_s$ too, and an inversion takes them
+  as unknowns, beside the speeds or alone, on the CPU, on a device and spread over workers,
+  one worker's bits whichever. What the code doesn't show: (1) **no kernel changed.** The
+  five sums for $1/Q$ (`Losses`) were made since the gradients with $Q$ held; the chain
+  from them to a node's $1/Q_p$ and $1/Q_s$ is the host's, in double precision
+  (`losses_to_nodes`), so a card's gradient for $Q$ is the CPU's by construction once the
+  sums are. **Its seven terms are each as large as the whole**: with the speeds held at
+  the reference frequency, more loss means stiffer unrelaxed moduli, and the modulus's
+  change and its $1/Q$'s nearly cancel. Left out one at a time, each failed the first
+  model's check, five of them by 0.55–0.92 of the gradient, the shear positions by
+  $6 \times 10^{-2}$ and their mean $1/Q$'s move with the nodes' stiffening by
+  $3.1 \times 10^{-4}$. So a fault there is a gradient of the wrong size or sign, and the
+  check against differences is $7.2 \times 10^{-6}$ to $3.9 \times 10^{-5}$ in the four
+  lossy test models (`gradient_for_q` of `verification/identities`). (2) **The unknown is
+  the change of $1/Q$ itself**, $x = 1/Q - 1/Q_0$, where the speeds' is relative. $1/Q$ is
+  already relative (a modulus's imaginary part over its real one), a node that loses
+  nothing at the start can come to lose, and the sizes then match: in the full space a
+  unit of $1/Q_s$ moves the data 0.495 times as far as a unit relative change of $v_s$. A
+  relative unknown would be weaker by the start's $1/Q$, 25 to 40 times there.
+  `[inversion.scale]` takes `qp` and `qs` for the rest. (3) **The bounds are given as
+  $Q$** (`qp_range`, `qs_range`: the smallest, 5 or more, then the largest, `inf` for
+  nothing lost) and kept as $1/Q$; left out, from nothing lost to twice the most the start
+  loses. **A third bound couples the two**: the bulk modulus's own $1/Q$,
+  $(v_p^2/Q_p - \frac43 v_s^2/Q_s)/(v_p^2 - \frac43 v_s^2)$, stays at or above zero.
+  Below it the scheme holds the bulk modulus lossless (`Mechanisms::unrelaxed`), a kink in
+  the misfit, beyond which $1/Q_p$ is felt not at all. The projection keeps it after the
+  speeds' (`project_losses`: $1/Q_p$ rises as far as its range goes, then $1/Q_s$ gives
+  way), a start beyond the edge is put on it (`onto_the_edge`: a layer without `qp`, the
+  nodes of an interface between water and rock; the medium the scheme stepped anyway), and
+  on the edge `loss_sensitivity` gives the derivative of the allowed side
+  (`BULK_LOSS_SLACK`, $10^{-5}$, for $1/Q$ kept in single precision). $v_p$'s bound follows
+  the smallest $Q$ the bounds admit (`Model::stiffening_up_to`), since the scheme steps
+  the unrelaxed medium, and a start already past it is refused in words. (4) **A check by
+  differences perturbs $1/Q$ by a tenth of itself**, where a speed takes 1.6%: the misfit
+  owes about a hundred times less to a relative change of $1/Q$ and is nearly linear in
+  it. The inversion's check takes $h = 4 \times 10^{-3}$ of the unknown itself and comes
+  out at $3.0 \times 10^{-5}$ alone and $1.9 \times 10^{-5}$ beside the speeds
+  (`inversion_gradient_for_q`). (5) **Against theory**
+  (`studies/analytic_quality.rs`, the module `attenuating::quality` of the full-space
+  study, speeds held, $1/Q_p$ and $1/Q_s$ free on its 125 hats): the solver's gradient is
+  Born's $J^T \delta d$ to 0.03% for $1/Q_p$ and 0.01% for $1/Q_s$, Born's sensitivity
+  taken by central differences of the medium's own complex moduli with none of the chain
+  rule. **What that survey's data see:** a unit of $1/Q_s$ moves them 0.495 as far as a unit
+  relative change of $v_s$ and nearly a quarter of a period apart (cosine 0.15: about
+  $i\mu$ added to the shear modulus against $2\mu$), so the data tell the two apart. A unit
+  of $1/Q_p$ moves them 0.003–0.061 as far: with $1/Q_s$ held it changes $\lambda$ alone,
+  an isotropic scatterer that only P excites, and a force's P wave is $(v_s/v_p)^2$ of its
+  S wave. $J^T J$ of the 250 unknowns has a condition number of $2.1 \times 10^8$
+  ($5.3 \times 10^3$ for $v_s$ alone). One Gauss–Newton step on the solver's data finds
+  $1/Q_s$ to 1.25% and leaves $1/Q_p$ 83% off undamped and 18.5% at the best damping,
+  since the data's 0.86% of nonlinearity is amplified along its weak directions (on the
+  data's odd part: 3.8% and 0.09%). L-BFGS with every node free takes, iteration by
+  iteration, the path it took for $v_s$ with $Q$ held (after eight, $1/Q_s$ 46.3% from the
+  truth in its support against $v_s$'s 46.4%, cosine 0.94, 0.97% of the misfit left) and
+  leaves $1/Q_p$ 99.8% away. **On S-rich data an inversion finds $Q_s$ and not $Q_p$: a
+  $Q_p$ that hasn't moved is no sign of one that is right**, so judge the two apart.
+  (6) **Workers send the gradient for $1/Q$ back** with the rest (protocol version 5:
+  build both ends from the same code), and the memory plan counts the two sums more,
+  exactly (`InversionSize::losses`). (7) **The Born run and the Hessian's
+  products take a change of $1/Q$** (`Change::with_losses`, `LossChange::deviator`,
+  `hessian::add_lossy_factors_change`, `Mechanisms::loss_curvature`; the log's "The Born
+  run and the Hessian for a change of $Q$", 2026-12-21), so the products, the Gauss–Newton
+  diagonal's probes and Newton's steps take the quality factors as unknowns, on the CPU and
+  on a device with its bits. The Born source is `losses_to_nodes` untransposed, and a
+  node's own shear $1/Q$, which a change of the speeds never moves, is a node array of its
+  own (`deviator`; on a device the tenth value of `moved`) that exists only where the
+  quality factors change, so a change that holds them takes the operations it took. The
+  rows for $1/Q$ need the bulk modulus's and its $1/Q$'s second derivatives in the losses
+  (`loss_curvature`) and the stiffening's curve (`stiffening_curve`). **Their checks sit on
+  round-off**: the traces and the gradient owe little to $1/Q$, so their differences'
+  round-off doubles as $h$ halves and extrapolation triples it, and the checks take the
+  smaller of the central difference's error and the extrapolation's (the Born run
+  $\le 2.4 \times 10^{-4}$ against $5 \times 10^{-4}$, the products where $Q$ takes part
+  $\le 9.0 \times 10^{-5}$ against $2 \times 10^{-4}$; the transpose $\le 1.8 \times
+  10^{-7}$). Twelve terms left out one at a time failed them by $9.4 \times 10^{-4}$ to 1.4,
+  and five faults in the kernels failed the bit-for-bit test. Against theory (the
+  full-space study's `products_against_born` for the quality factors) the Gauss–Newton
+  products are $J^T J$'s to $2.0$–$3.9 \times 10^{-5}$ wherever $1/Q_s$ changes, as the
+  speeds' are, and $5.8 \times 10^{-4}$ for a hat of $1/Q_p$ alone, which the data barely
+  feel; $1/Q_p$'s rows alone come to $7.8 \times 10^{-5}$–$7.1 \times 10^{-4}$, about as
+  close as its gradient is to $J^T \delta d$: the run's error, magnified in rows so weak.
+  **The Hessian between nodes has rows and columns for them** (`hessian_block`: five
+  parameters a node where the model attenuates, `Block::parameters`; the log's "The
+  Hessian between nodes for a change of $Q$", 2026-12-21). A column of $1/Q_p$ or $1/Q_s$
+  changes the node's own by its own $1/Q$ (a $Q$ of 100's where it loses nothing,
+  `column_change`), and a column of $1/Q_s$ also changes the deviators' $1/Q$ at the node,
+  which a change of the speeds never moves. So the gradient run keeps the derivatives with
+  respect to $1/Q$ of all six strains at the positions where it kept four (`LOSSY`: the
+  deviators last, so the first four are what they were), the deviators' sum for $1/Q$ is
+  summed there (`correlate_relaxed_at`), and what the sums gain has the deviators' share
+  (`Column::relaxed`, `Lossy::curved`'s fifth). A column's moduli rows take
+  `add_lossy_factors_change` where the change has $\delta(1/Q)$ and the old
+  `add_relaxed_factors_change` where it hasn't (`add_lossy_factors_changes`, which the
+  products share), so the speeds' part keeps its bits. Against the products, the entries
+  where $1/Q$ takes part are $1.8 \times 10^{-7}$ apart in the library's test and
+  $2.3$–$4.4 \times 10^{-7}$ in the physics test's 3D models (bounded at $2 \times
+  10^{-6}$, as the speeds' are); their Born-against-adjoint terms $8.5 \times 10^{-8}$ to
+  $2.8 \times 10^{-7}$, more than the speeds' ($5.7 \times 10^{-10}$ to $4.4 \times
+  10^{-8}$), not traced. **Weigh the entries in the inversion's units, not by the
+  Gauss–Newton diagonal**, wherever a node lies on the surface of water: the library's
+  test, all rock, takes each entry per unit of the diagonal's root at its ends, but in
+  the physics test's walls and water that put the entries 0.49 apart, every one of the
+  largest at the surface node's $1/Q_p$. A fluid node's plane-stress modulus is zero on
+  the free surface, so its $1/Q_p$ changes nothing and both sides' entries there are
+  round-off, which the diagonal's tiny root made the largest of all. Per unit relative
+  change of the speeds and density and per unit of $1/Q$ they agree as above.
+  Nine faults left in one at a time failed the library's check, eight by 0.65 to 1.2
+  where $1/Q$ takes part and the ninth, in what the block and the products share, by
+  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. No card
+  has run a product or a block for $Q$. The host's chain rule runs on one thread and
+  keeps the last node's medium, so a layered model pays
+  nothing and a model whose every node differs, as after an iteration for $Q$, about
+  1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
+  a cloud core): not timed in a large inversion. **The page's FWI tab offers both as
+  unknowns where the model attenuates** (fixed 2026-12-22; before, its Invert for boxes were
+  vp, vs and ρ, so a tick there wrote `parameters` without $Q$, and with $Q$ alone the view
+  found no parameter to show and threw): `qp` and `qs` boxes and step factors
+  (`data-loss`), shown where the model attenuates or the TOML holds them already, so they
+  can be taken out; the inversion panel pictures 1/Qp and 1/Qs (`view::Pictures`, 1/Q 0
+  where a model loses nothing, so a start that attenuates against an elastic truth, or the
+  other way round, pictures), and its Download gives Q, as model files and `Model::write`
+  have it. The bounds `qp_range` and `qs_range` stay in the TOML: their `inf` has no JSON,
+  and a number field can't hold it. (8) **In the report** the section on attenuation has the subsection
+  "The quality factors as unknowns", from the two values of `verification/identities` above
+  and the experiment `attenuation/born-quality` (the module's three studies, about half an
+  hour on four cores). **The module's file lies outside `studies/analytic_inversion/` on
+  purpose** (`#[path]` in `attenuating.rs`): `born-inversion` and `born-inversion-elastic`
+  depend on that directory, an hour and a half of data, and a change to the quality
+  factors' study leaves them current; `born-inversion`'s command skips the module
+  (`--skip quality`). `attenuation/gradient-cards` gained the two files a gradient with $Q$
+  now writes, nine where it had seven. (9) **On the cards** (gauss's and noether's GTX
+  1080s, 2026-12-18):
+  the library's fourteen card tests pass on both through CUDA and through OpenCL at this
+  code, and the tutorial's gradient with $Q$ is the same nine files from gauss's CPU and
+  by both routes, the two for $1/Q$ among them, each route within half a second of
+  2026-12-14's time (103.0 s on the CPU, 29.8 and 28.0 s on the card). An inversion for
+  $Q$ hasn't run on a card beyond the kernels' tests on the host.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the
@@ -408,8 +1137,8 @@ doesn't show.
   steps one medium**: the band $Q$ is held over and the reference frequency are the whole
   survey's (`Config::attenuation_band`, pinned by `Config::shot`), whatever a shot's own
   wavelet, which also changes `run --shots` for shots with different wavelets. A worker is
-  sent $1/Q$ with the model (protocol version 4), and the $v_p$ bound follows the unrelaxed
-  speed. (7) **The Hessian between nodes has a term with no elastic counterpart**: the
+  sent $1/Q$ with the model (protocol version 4; 5 since it sends the gradient for $1/Q$
+  back), and the $v_p$ bound follows the unrelaxed speed. (7) **The Hessian between nodes has a term with no elastic counterpart**: the
   gradient's sums themselves change with the model, through $1/Q$ of the relaxations the
   adjoint strain went through (`Lossy::curved`, `Column::relaxed`; left out, the block is
   $5.6 \times 10^{-3}$ off). An unscaled block is dominated by a node next to a receiver
@@ -476,9 +1205,10 @@ doesn't show.
   `VIBE_RATIONS_REPORT_RAW`. Both experiments depend on `studies/analytic_inversion.rs`,
   its module and `tests/common`, so a change to the elastic study's file makes an hour
   and a half of data stale: change it on purpose, in one commit, then rerun both.
-  (13) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
-  the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
-  beside an elastic one.
+  (13) **Since then:** $Q$ as an unknown of the inversion, from the five sums for $1/Q$
+  the gradient already made (`Losses`), with the Born run, the products and the block
+  between nodes for a change of it: the note above. **Not done:** what a product of the
+  Hessian with $Q$ costs beside an elastic one.
 
 - **Misfits against cycle skipping** (`misfit = "envelope"`, `"wasserstein"`, `"awi"`;
   `src/misfit.rs`, `src/fft.rs`; the log's "Marmousi2: remedies for cycle skipping at long
@@ -551,8 +1281,11 @@ doesn't show.
   `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.
-  (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
-  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
+  (5) The Hessian's products replay checkpoints whatever it says (their symmetry, below); its
+  probes are gradient runs and go as the shots' do (`shots::gradient_here`; until 2026-12-22
+  a card's replayed whatever it said, so with `reconstruct = true` written and
+  `hessian_probes` its preconditioner wasn't the CPU's bits, and the plan held the card to a
+  replay's memory); a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
   the rebuild alone (a step back has no mechanisms' memory to undo; its gradients replay). The page's Plan tab
   still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
 
@@ -914,9 +1647,17 @@ doesn't show.
   no long unbreakable word near its end (`loh3`'s first title ran 42 pt into the margin and
   cost a rerun). And three rows more in the introduction's table of results pushed it past
   the foot of its page without a warning in the log: look at that page after adding one.
-  (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
-  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
-  $Q$ as an unknown (gradients with $Q$ known are the note above).
+  (12) **Not done:** the web page's Plan tab times a run that attenuates as an elastic one
+  of as many steps (`estimate_time`: `layered.toml` with $Q_p = 80$, $Q_s = 40$ at 20–22 s
+  on the workstation's profile, as without, 2026-12-20), where three mechanisms make a step
+  1.7–2.0 times as long on a CPU and 1.6–1.7 times on a card (points 7, 10 and 11); its
+  plan shows the `loss` line (it prints `Preview::summary`) and counts the mechanisms'
+  memory, its Run choice greys out the two gradients that rebuild the forward wavefield,
+  saying why (`offerModes`, since 2026-12-19), and its Settings form edits `qp`, `qs` and
+  `[attenuation]` since 2026-12-17 (the note "The Settings form reaches what the
+  configuration holds"). Gradients with $Q$ known, $Q$ as an unknown of the inversion,
+  and the Born run, products and block between nodes for a change of it are the two
+  notes above.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
@@ -1389,7 +2130,8 @@ doesn't show.
   to 0.52; they now ask it of the picture's lightest hundredth, `lib.lightestLuminance`,
   0.82 at least in the light map and 0.39 at most in the dark one over the whole run).
   Before blaming a runner for such a failure, pause late on purpose: asking for step 300
-  failed all three at once.
+  failed all three at once. Since 2026-12-23 the tests pause with `lib.runTo`, on the step
+  they name (the note "The page's tests pause a run at a step").
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -1470,9 +2212,10 @@ doesn't show.
   step's 4.4), and on Gullfaks's 3.8 M-node extrusion 3 h 52 min against 15 h 34 min (4.0
   times; 6.0 of the card's 8 GiB), with every iteration's model the CPU's bit for bit in
   both; fused multiply-adds were 1% slower and drifted to $3$–$7 \times 10^{-3}$ of a value
-  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
-  a forward run that the gradient at the accepted model then repeats: 14% of an iteration
-  on the card, 18% on the CPU.
+  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial
+  was then a forward run that the gradient at the accepted model repeated, 14% of an
+  iteration on the card and 18% on the CPU; since 2026-12-22 that trial is the gradient run
+  (the note "A search's first trial is the iteration's gradient run").
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
   the log's "A 2D solver", 2026-11-27). Plane strain on the 3D code, not a second solver: the
   kernels skip the $y$-derivatives, so a 2D step is bit for bit the 3D step of a field
@@ -1657,8 +2400,13 @@ doesn't show.
 - **The web page edits, inverts and explains** (2026-11-21). The TOML stays the source of
   truth: the Settings form reads it (`settings::settings`, defaults filled in from `Config`) and
   writes into it (`settings::edit`, `toml_edit`), so comments and layout survive; new keys are
-  typed by name (`INTEGER_KEYS`) and new tables follow their siblings (a table without a
-  position follows the one before it). The page loads the single-threaded `pkg/` on its own
+  typed by name (`INTEGER_KEYS`, every whole number `Config` has: `mechanisms = 3.0` doesn't
+  read) and new tables follow their siblings (a table without a position follows the one
+  before it). A value is replaced where it stands, not inserted again: toml_edit keeps the
+  comment lines above a key in the key's decor, and `insert` formats a key it replaces
+  afresh, which dropped them (2026-12-17: the Duration field took `loh1.toml`'s two lines
+  on the test's 9 s with it; `a_value_set_again_leaves_the_configuration_and_its_comments`
+  sets every value of every example). The page loads the single-threaded `pkg/` on its own
   thread for this, whichever solver runs. The FWI tab inverts synthetic data: the
   configuration is the start, a `[model]` block the truth, and `settings::synthetic` writes both
   with one `dt`, `pml_vp_max` and `optimised_for` (`inversion::shared_operator`: the faster
@@ -1890,11 +2638,19 @@ doesn't show.
   allowed (answers get pasted). It is no authentication: anything that isn't a browser and
   reaches the port does what it likes. A proxy serving the page over https would need its
   origin accepted besides, and authentication, before `--allow-host` is enough. **A run's
-  files and outputs come back as data** (fixed 2026-12-11, `Reply::Data`): bytes (a TOML
+  files and outputs come back as data** (fixed 2026-12-11, `Reply::data`): bytes (a TOML
   file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
   configuration may name a model file anything, and one named `.html` or `.svg` was served
   as a page of the server's own origin, where its script could do all the page does; the
-  page fetches what it reads, so nothing of it changed. A raw request
+  page fetches what it reads, so nothing of it changed. **An upload says how long it is**
+  (2026-12-22): a `PUT …/files/…` without a `Content-Length` is refused (411) before
+  anything is written, and one that brings fewer bytes than it declared is refused after
+  (400), the run needing the file as before. A connection lost on the way ends a body
+  with no error, and tiny_http's chunked decoder reads a chunk cut short as the body's
+  end, so a part of a file was the run's file and the run started on it. Both clients
+  declare the length (the page's `fetch` of a buffer, ureq's of a `File`), and a client
+  that doesn't hears why, whenever it sends its body (below, "A body in chunks left
+  unread"). A raw request
   in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
   API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
   same way. A run the page set up but
@@ -1957,7 +2713,7 @@ doesn't show.
   latest release; tiny_http_dh 0.12.4, a fork, makes the same change among larger ones (at
   most 64 threads, a queue that refuses connections past 256), so the one line was
   vendored instead. A newer tiny_http, or another HTTP server, must pass that test and
-  the drain's (below), and `just lint` fails if `Cargo.lock` takes tiny_http from
+  the two of bodies left unread (below), and `just lint` fails if `Cargo.lock` takes tiny_http from
   crates.io (a `[patch]` that stops matching is dropped with only a warning).
   `server.test.mjs` no longer warms the pool before each page, as it had since 2026-12-02
   (16 connections opened one at a time, each once the one before was answered): without
@@ -1970,7 +2726,35 @@ doesn't show.
   upload to a run gone meanwhile, a refusal) aborted it (SIGABRT), every run's wavefield
   with it. It reads 4 KiB at a time now, as the fork and upstream's unmerged pull requests
   #290 and #294 do (`a_body_declared_huge_and_never_read_aborts_nothing`, which failed 3 of
-  3 runs before). **tiny_http's two CVEs** (2026-07-28; checked 2026-12-10, VENDORED.md)
+  3 runs before). **A body in chunks left unread reset its connection** (found 2026-12-22,
+  from a test another thread saw fail once; VENDORED.md; the log's "A refused upload's
+  connection, reset"): tiny_http read out what a handler left of a body with a length and
+  never one sent in chunks, so the 411 an upload in chunks gets (above) left its body in
+  the connection. A connection that closed then closed on unread data, or under a client
+  still sending, which Linux answers with a reset: the client's sending fails (`EPIPE`, or
+  `ENOTCONN` from a half-close), and a reset can cost it the answer (RFC 9112 §9.6).
+  Python's `http.client`, which sends a whole body before it reads, got a broken pipe in 39
+  of 40 such uploads and the 411 with its reason in one, where curl, which reads while it
+  sends, was told either way; on a connection kept open the next request was read from the
+  middle of the body (a 400). `ReadOut` in the library's `request.rs` now reads such a
+  body to its end as the request is dropped, 4 KiB at a time, and nothing past it
+  (`a_body_in_chunks_and_never_read_resets_nothing`: its client hears the refusal first,
+  then sends 16 MiB, which without the fix broke after 1 to 58 chunks of 64 KiB, so a short
+  body would have passed now and then). **A raw-socket test that fails now and then with
+  `ENOTCONN`, `EPIPE` or `ECONNRESET` is the server closing on a body it hasn't read, not
+  the machine**: `an_upload_says_how_long_it_is`, whose client half-closes after its body,
+  failed 4 of 800 runs beside 24 busy loops, and that client made to wait 0.3 s before its
+  body in 40 of 40 uploads in chunks; 0 of 2,400 and 0 of 40 since. To find such a fault,
+  put a wait where the race is and see it fail every time; to hold it, order the client's
+  steps so that the worst order is the only one (the answer read first, the body sent
+  after). The reading is the client's
+  to end, as with a length: a body never finished holds its request's thread until the
+  connection closes. And the body is read whether or not its client was told to send it:
+  one that asked `Expect: 100-continue`, was refused without one, and neither sends its
+  body nor closes has its next request read as the body (RFC 9110 §10.1.1 has a server
+  close or go on reading; with a length that request waits unanswered, as it always did,
+  and in chunks it now gets a 400 where it was answered; curl closes the connection
+  there). **tiny_http's two CVEs** (2026-07-28; checked 2026-12-10, VENDORED.md)
   don't reach `serve` as it is used: CVE-2026-66752's request smuggling (any
   `Transfer-Encoding` read as chunked, `Content-Length` then ignored) needs a proxy in front
   that frames a request by the other header, and `serve` has none (SSH and the container's
@@ -2006,8 +2790,10 @@ doesn't show.
   its peak; when `gradient` gains an array, add it to both. `gradient` frees the replay before
   making the gradient, so the output never adds to the peak. An inversion
   (`Plan::inversion_memory`, `memory --invert`, checked by `invert`) adds every shot's
-  observed traces, three models, the sums over the shots, and per unknown $8(2m + 5)$ bytes
-  for L-BFGS memory $m$; `counts_what_an_inversion_allocates` compares it with
+  observed traces, three models, the sums over the shots, and per unknown $16m + 49$ bytes
+  for L-BFGS memory $m$ (40 until 2026-12-22: a search's direction, trial and bound flags
+  are now held through its first trial's gradient run);
+  `counts_what_an_inversion_allocates` compares it with
   `Inversion::memory_bytes`, measured the same way. Keep `Inversion::new` from holding a
   solver while it evaluates (it drops its set-up run).
 - **Stencil coefficients are optimised by default** (`[scheme] coefficients`, opt out with
@@ -2157,7 +2943,11 @@ doesn't show.
   gradient $1.1 \times 10^{-5}$, the Born run $\le 1.1 \times 10^{-4}$ and the gradient its
   transpose to $\le 2.7 \times 10^{-8}$, the Hessian's product $\le 3.1 \times 10^{-5}$
   (bounded at $8 \times 10^{-5}$) and the Hessian between nodes within
-  $1.0 \times 10^{-7}$ of the products. In 2D (`_in_2d`, `line_`): the line explosion
+  $1.0 \times 10^{-7}$ of the products; for a change of $1/Q_p$ or $1/Q_s$ the Born run
+  $\le 2.4 \times 10^{-4}$ (the better of plain and extrapolated differences, bounded at
+  $5 \times 10^{-4}$) and the gradient its transpose to $\le 1.8 \times 10^{-7}$, and the
+  Hessian's product wherever $Q$ takes part $\le 9.0 \times 10^{-5}$ (bounded at
+  $2 \times 10^{-4}$; twelve deliberate faults gave $9.4 \times 10^{-4}$ and more). In 2D (`_in_2d`, `line_`): the line explosion
   0.003–0.006% (velocity) and 0.002–0.005% (pressure), the line force 0.0002–0.0005%, both
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$

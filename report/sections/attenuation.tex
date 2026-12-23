@@ -1,10 +1,10 @@
 % A medium that attenuates: the rheology and how the solver steps it, the checks against
 % closed forms, the test LOH.3 against two references, what the medium costs on the CPU and
-% on a GPU, its gradients and Hessian, an inversion against Born's solution, and what is not
-% there yet. Numbers come from the experiments of report/experiments/attenuation/, from
-% verification/identities for the checks with Q (its keys that end in _with_q) and, where a
-% number was measured once, from the research log's entries of 2026-12-09, 2026-12-14 and
-% 2026-12-15.
+% on a GPU, its gradients and Hessian, an inversion against Born's solution, the quality
+% factors as unknowns, and what is not there yet. Numbers come from the experiments of
+% report/experiments/attenuation/, from verification/identities for the checks with Q (its
+% keys that end in _with_q or _for_q) and, where a number was measured once, from the
+% research log's entries of 2026-12-09, 2026-12-14, 2026-12-15 and 2026-12-18.
 
 % A value of attenuation/<experiment>/<key> to #1 significant figures (two unless given),
 % plain and in per cent; to one decimal and to two; and as it stands.
@@ -22,6 +22,8 @@
 % and of the same survey without loss (\be), to #1 significant figures (two unless given).
 \providecommand{\bq}[2][2]{\attpct[#1]{born-inversion/#2_percent}}
 \providecommand{\be}[2][2]{\attpct[#1]{born-inversion-elastic/#2_percent}}
+% The same of the survey whose unknowns are the quality factors.
+\providecommand{\bu}[2][2]{\attpct[#1]{born-quality/#2_percent}}
 % A misfit of LOH.1 against Axitra to one decimal, as the benchmarks section has it.
 \providecommand{\lohax}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-axitra/#1}}
 % Columns of this section's tables: a fraction in per cent with #1 decimals, a number with
@@ -46,6 +48,9 @@
 \IfFileExists{\data/attenuation/born-inversion/mismatch.png}{%
   \IfFileExists{\data/attenuation/born-inversion-elastic/iterations.csv}%
     {\attborntrue}{\attbornfalse}}{\attbornfalse}
+\newif\ifattquality
+\IfFileExists{\data/attenuation/born-quality/gauss_newton.csv}%
+  {\attqualitytrue}{\attqualityfalse}
 
 \section{A medium that attenuates}
 \label{sec:attenuation}
@@ -75,11 +80,20 @@ held, it ends \bq{hats_error} from the true model after
 \atti{born-inversion/iterations} iterations. The same survey without loss ends
 \be{hats_error} from it (\cref{sec:attenuation:inversion}).
 
+The quality factors can be unknowns as well. The gradient for $1/Q_p$ and $1/Q_s$ agrees
+with finite differences to \vsci{identities/gradient_for_q}, and the Hessian's products for
+a change of them to \vsci{identities/hessian_for_q}.
+\ifattquality
+In the same full space it differs from Born's sensitivity by \bu{qp_gradient} and
+\bu{qs_gradient}. The data of that survey find $1/Q_s$ and barely see $1/Q_p$
+(\cref{sec:attenuation:quality}).
+\fi
+
 We first describe the medium and how the solver steps it. Next, we compare runs with closed
 forms and with the two references of LOH.3. We then measure what the medium costs, and
 repeat the checks of \cref{sec:inversion-checks} for its gradients and its Hessian. After
-that, we set an inversion against Born's solution of the same problem. Lastly, we list what
-is not there yet.
+that, we set an inversion against Born's solution of the same problem, with the quality
+factors held and then as the unknowns. Lastly, we list what is not there yet.
 
 \subsection{The medium}
 \label{sec:attenuation:medium}
@@ -787,8 +801,9 @@ The adjoint run, the gradients, the Born run, and the Hessian take a medium that
 attenuates, and each passes its elastic check about as closely.
 \Cref{tab:attenuation:derivatives} sets the checks of \cref{sec:inversion-checks:adjoint}
 beside the same checks in models whose layers and sphere each have a $Q_p$ and a $Q_s$ of
-their own. The quality factors are held, and the unknowns are still $\vp$, $\vs$, and $\rho$
-at the reference frequency.
+their own. The quality factors are held here, and the unknowns are $\vp$, $\vs$, and
+$\rho$ at the reference frequency. \Cref{sec:attenuation:quality} adds the gradient for
+the quality factors themselves.
 
 \begin{table}[htb]
 \centering\small
@@ -865,8 +880,9 @@ models. The observed traces of each gradient come from its own true model.
 
 The files which the three routes write are \val{attenuation/gradient-cards/identical} for
 each gradient, byte for byte. That is \atti{gradient-cards/arrays} arrays, namely the
-traces and the gradient for $\vp$, $\vs$, and $\rho$ of both. The GPU makes the gradient
-with $Q$ \attd{gradient-cards/cuda_over_cpu} times faster than the CPU does.
+traces and the gradient for $\vp$, $\vs$, and $\rho$ of both, and the gradient for
+$1/Q_p$ and $1/Q_s$ of the one with $Q$ (\cref{sec:attenuation:quality}). The GPU makes
+the gradient with $Q$ \attd{gradient-cards/cuda_over_cpu} times faster than the CPU does.
 
 The memory is \attdd{gradient-cards/cpu_memory_times} times the elastic gradient's on the
 CPU and \attdd{gradient-cards/cuda_memory_times} times on the GPU. A checkpoint holds the
@@ -1202,7 +1218,7 @@ the plane of \cref{fig:attenuation:born-models}, its largest changes sit at the 
 A misfit which falls therefore proves little where the operator lacks the loss. The better
 the elastic model fits these data, the further it lies from the target. Data which
 attenuate need $Q$ in the operator, either known or as an unknown of its own
-\citep{kamei2013}.
+\citep{kamei2013}. \Cref{sec:attenuation:quality} makes it an unknown.
 
 An inversion which also estimated its source's wavelet would take up a part of the direct
 waves' loss. We have not tried that.
@@ -1212,14 +1228,221 @@ waves' loss. We have not tried that.
   \code{attenuation/born-inversion-elastic}}
 \fi
 
+\subsection{The quality factors as unknowns}
+\label{sec:attenuation:quality}
+
+\ifattquality
+An inversion can take the quality factors as unknowns, beside the speeds or alone. In the
+full space of \cref{sec:attenuation:inversion}, its gradient differs from Born's
+sensitivity by \bu{qp_gradient} for $1/Q_p$ and by \bu{qs_gradient} for $1/Q_s$. Against
+finite differences the gradient agrees to \vsci{identities/gradient_for_q}.
+
+The data of that survey do not say as much about both. One Gauss--Newton step on the
+solver's data finds $1/Q_s$ to \bu{qs_step}. It finds $1/Q_p$ to \bu{qp_step_best} at
+best.
+
+\paragraph{The gradient.} The gradient run of \cref{sec:attenuation:gradients} already
+makes the sums which a gradient for $1/Q$ needs, so no kernel changes, on the CPU or on a
+GPU. What is new is the chain rule from those sums to a node's $1/Q_p$ and $1/Q_s$. It
+holds the density and the speeds at the reference frequency.
+
+A node's quality factors reach the step in three ways. First, the bulk modulus's $1/Q$ of
+\eqref{eq:attenuation:bulk} takes both of them, and the shear modulus's is $1/Q_s$ itself.
+Next, the unrelaxed moduli stiffen with the loss, since the model's speeds are those at
+the reference frequency. Lastly, the shear modulus between nodes is a harmonic mean of
+four nodes' moduli, and its $1/Q$ is their mean weighted by compliance. Both of those move
+with a node's $1/Q_s$.
+
+These terms are each about as large as the gradient, and they partly cancel. We left each
+of the seven out once, and the check against finite differences failed every time. Five
+of those faults changed the gradient by more than half, as the research log records.
+
+\paragraph{The unknown and its bounds.} The unknown is the change of $1/Q$ itself, whereas
+the unknown of a speed is its relative change. By \eqref{eq:attenuation:q}, $1/Q$ is
+already a ratio, and a node which loses nothing has no relative change to make. The data
+are also nearly linear in it.
+
+The bounds are given as quality factors and kept as $1/Q$. A third bound couples the two.
+The bulk modulus's $1/Q$ of \eqref{eq:attenuation:bulk} must stay at or above zero, since
+the solver holds it at zero beyond that (\cref{sec:attenuation:inversion}). The misfit has
+a kink there, and it does not feel $1/Q_p$ on the far side. After each step, the inversion
+therefore raises $1/Q_p$ to that edge where it has fallen below. Where the range of
+$1/Q_p$ ends, it lowers $1/Q_s$ instead.
+
+A start which lies beyond the edge is put on it, which is the medium the solver stepped
+anyway. A layer without a $Q_p$ starts there, and so do the nodes of an interface between
+water and rock.
+
+The inversion's gradient for the two agrees with finite differences to
+\vsci{identities/inversion_gradient_for_q}. A test inverts for them on the CPU, through a
+worker process, and on the GPU's kernels, and the three models are the same bit for bit.
+
+\paragraph{The Born run and the Hessian.} The Born run takes a change of $1/Q_p$ and
+$1/Q_s$ through the same seven terms, run forward. One of them needs a source of its own.
+At a node the shear modulus's $1/Q$ is $1/Q_s$ itself, and its change acts on the two
+deviators of the strain. The Hessian's products gain rows for the quality factors, with
+the chain rule's second derivatives in the losses. The Hessian between nodes gains rows and
+columns for them, five parameters a node, and each new column is one more Born run.
+
+Against finite differences the Born run agrees to \vsci{identities/born_for_q}, and the
+gradient is its transpose to \vsci{identities/born_transpose_for_q}. Wherever the quality
+factors take part, the products agree to \vsci{identities/hessian_for_q}. The data owe so
+little to $1/Q_p$ that round-off sets these numbers. Halving the step doubles the error,
+so the checks take the better of the plain and the extrapolated differences. The Hessian
+between nodes needs no differences. Where the quality factors take part, it agrees with
+the products to \vsci{identities/hessian_block_for_q}. Each entry is then taken in the
+inversion's own unknowns at its two ends, a relative change of the speeds and density and
+an absolute change of $1/Q$. Weighed by the Gauss--Newton diagonal instead, a node on the
+surface of water spoils the measure. Its $1/Q_p$ changes nothing there, so its entries are
+round-off.
+
+Each of the new terms, left out once, fails its check by more than four times its bound.
+The probes of the Gauss--Newton diagonal and Newton's steps then take the quality factors,
+on the CPU and on a GPU's kernels.
+
+\paragraph{Against Born's solution.} The survey is that of
+\cref{sec:attenuation:inversion} with the speeds held. The unknowns are the changes of
+$1/Q_p$ and of $1/Q_s$ on its hats, \atti{born-quality/unknowns} in all. The target is its
+Gaussian, which raises $1/Q_p$ by \atti{born-quality/qp_change} and $1/Q_s$ by
+\atti{born-quality/qs_change} at the peak. There $Q_p$ falls from \atti{born-quality/qp}
+to \att{born-quality/qp_at_peak}, and $Q_s$ from \atti{born-quality/qs} to
+\att{born-quality/qs_at_peak}.
+
+Born's data follow from \eqref{eq:attenuation:moment} with the $\delta\lambda(\omega)$ and
+$\delta\mu(\omega)$ of a unit of $1/Q_p$ or of $1/Q_s$. We take those by differences of
+the medium's complex moduli in double precision. The solver's chain rule does not enter,
+so the two derivations again share only the medium's definition. The code is in
+\file{studies/analytic_quality.rs}, and the command is
+\commands{attenuation/born-quality}
+
+\paragraph{What the data see.} The data feel a unit of $1/Q_s$ half as much as a unit
+relative change of $\vs$. Hat by hat, the norms of the two columns of $\tens J$ are in the
+ratio \att[3]{born-quality/qs_over_vs_size_smallest}--\att[3]{born-quality/qs_over_vs_size_largest}.
+The change of $1/Q$ itself is therefore scaled about as the relative change of a speed is.
+
+The two are not alike, though. The cosine between their columns is
+\att{born-quality/qs_over_vs_cosine_smallest}--\att{born-quality/qs_over_vs_cosine_largest}.
+We expect both from \eqref{eq:attenuation:q}. At the reference frequency, a unit of
+$1/Q_s$ adds $i\mu$ to the shear modulus, where a unit relative change of $\vs$ adds
+$2\mu$. The scattered waves are then half as large and a quarter of a period apart.
+
+$1/Q_p$ is another matter. Its columns have
+\att{born-quality/qp_over_vs_size_smallest}--\att{born-quality/qp_over_vs_size_largest} of
+the norm of those of $\vs$. With $1/Q_s$ held, a change of $1/Q_p$ moves $\lambda$ alone.
+By \eqref{eq:attenuation:moment} such a scatterer is isotropic, so only P waves excite it,
+and it sends only P waves back. A point force radiates P waves at a third of the amplitude
+of its S waves here. In Born's data for the target, the part of $1/Q_p$ has only
+\bu{qp_part} of their norm.
+
+\paragraph{The solver against the theory.} The target changes the solver's traces by
+\bu{difference} of their norm. Born's data differ from that change by \bu{born}, and
+nearly all of it is the nonlinearity. The part of the solver's change which is odd in the
+target is \bu{linear} from Born's data.
+
+The gradient at the start differs from $-\tens J\T\delta\vect d$ by \bu{qp_gradient} for
+$1/Q_p$ and by \bu{qs_gradient} for $1/Q_s$. For $\vs$ with the quality factors held, the
+same difference is \bq{gradient} (\cref{tab:attenuation:born}).
+
+The Gauss--Newton products for the quality factors are $\tens J\T\tens J$'s to
+\attsci{born-quality/products_least}--\attsci{born-quality/products_most}. Wherever
+$1/Q_s$ changes they are as close as the speeds' products with $Q$ held. The worst is a
+hat of $1/Q_p$ alone, which the data barely feel. The products are exact for the run, so
+what differs is the run's error against Stokes's solution, magnified in such weak rows.
+
+\paragraph{One Gauss--Newton step.} The data determine $1/Q_s$ well and $1/Q_p$ poorly.
+$\tens J\T\tens J$ of the \atti{born-quality/unknowns} unknowns has a condition number of
+\attsci{born-quality/condition}, where that of $\vs$ alone has
+\attsci{born-inversion/condition}. \Cref{tab:attenuation:quality-steps} takes one step
+with it, on Born's own data and on the solver's.
+
+On the solver's data, the step without damping finds $1/Q_s$ to \bu{qs_step}. The same
+step leaves $1/Q_p$ \bu{qp_step} from its target, since it amplifies the nonlinearity in
+the data along the weak directions. Damping stops that, but it also damps what the data do
+say of $1/Q_p$. The best step of the table is \bu{qp_step_best} away.
+
+On the odd part of the solver's change, the step without damping ends
+\bu{qp_odd_step} and \bu{qs_odd_step} away. The solver's own error therefore costs the
+step little.
+
+\begin{table}[htb]
+\centering\small
+\caption{One Gauss--Newton step for the \atti{born-quality/unknowns} unknowns, by damping
+  $\mu$ as a fraction of the largest eigenvalue, on Born's own data for the target and on
+  the solver's. \emph{Error} is the distance from the target over the target's size, and
+  \emph{Cosine} that between the step and the target. \source{attenuation/born-quality}}
+\label{tab:attenuation:quality-steps}
+\pgfplotstabletypeset[
+  columns={data,damping,qp_error,qp_cosine,qs_error,qs_cosine},
+  skip rows between index={12}{18},
+  columns/data/.style={att text, column name={Data},
+    string replace={born}{Born's}, string replace={solver}{The solver's}},
+  columns/damping/.style={att text, column name={$\mu$},
+    string replace={0.00000e0}{0}, string replace={1.00000e-8}{$10^{-8}$},
+    string replace={1.00000e-6}{$10^{-6}$}, string replace={1.00000e-4}{$10^{-4}$},
+    string replace={1.00000e-3}{$10^{-3}$}, string replace={1.00000e-2}{$10^{-2}$}},
+  columns/qp_error/.style={att percent=1, column name={$1/Q_p$: error (\%)}},
+  columns/qp_cosine/.style={att fixed=3, column name={Cosine}},
+  columns/qs_error/.style={att percent=2, column name={$1/Q_s$: error (\%)}},
+  columns/qs_cosine/.style={att fixed=4, column name={Cosine}},
+  every row no 5/.style={after row=\addlinespace},
+]{\data/attenuation/born-quality/gauss_newton.csv}
+\end{table}
+
+\paragraph{The inversion as it runs.} L-BFGS with every node free does what the step
+does, as \cref{fig:attenuation:quality-iterations} shows. After
+\atti{born-quality/iterations} iterations, \bu{free_misfit} of the misfit is left. In the
+target's support, $1/Q_s$ is then \bu{qs_free_error} from the target, and $1/Q_p$ is
+still \bu[3]{qp_free_error} away.
+
+Iteration by iteration, $1/Q_s$ takes the path which $\vs$ took with the quality factors
+held (\cref{fig:attenuation:born-iterations}). Those iterations end \bq{free_error} from
+their target. We expect that from the two sensitivities, which differ by a factor and by
+a quarter of a period.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.9cm},
+        width=0.45\linewidth, height=0.38\linewidth,
+        xmin=0, xmax=\val{attenuation/born-quality/iterations},
+        xtick distance=2, xlabel={Iteration},
+      ]
+      \nextgroupplot[ymode=log, ylabel={Misfit / misfit at the start}]
+      \addplot[solver] table[x=iteration, y=misfit]
+        {\data/attenuation/born-quality/iterations.csv};
+      \nextgroupplot[ymin=0, ymax=1.1, ylabel={Model error / target's size},
+        legend pos=south west, legend style={font=\footnotesize}]
+      \addplot[black!30, solid, line width=2.4pt] table[x=iteration, y=free_error]
+        {\data/attenuation/born-inversion/iterations.csv};
+      \addplot[vrorange, densely dashed] table[x=iteration, y=qp_error]
+        {\data/attenuation/born-quality/iterations.csv};
+      \addplot[solver] table[x=iteration, y=qs_error]
+        {\data/attenuation/born-quality/iterations.csv};
+      \legend{$\vs$ with $Q$ held, $1/Q_p$, $1/Q_s$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The inversion for $Q_p$ and $Q_s$ with every node free: the misfit, and the
+    error of $1/Q_p$ and of $1/Q_s$ in the target's support, by iteration. The grey line
+    is the error of $\vs$ in the inversion of \cref{fig:attenuation:born-iterations} with
+    every node free. \source{attenuation/born-quality}}
+  \label{fig:attenuation:quality-iterations}
+\end{figure}
+
+An inversion on this survey therefore finds $Q_s$ and leaves $Q_p$ near its start. A
+$Q_p$ which has not moved is then no sign of a $Q_p$ which is right. We have not tried a
+survey which sends more P waves through the target, nor the speeds and the quality factors
+free together.
+\else
+\pending{the quality factors as unknowns against Born's solution, which needs the data of
+  the experiment \code{attenuation/born-quality}}
+\fi
+
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
-The quality factors are known and held. Inverting for $Q$ itself needs unknowns for $1/Q_p$
-and $1/Q_s$, with their bounds and scaling. The gradient already makes the sums which
-their kernels need \citep{fichtner2014}, though nothing uses them as a gradient yet. The
-survey of \cref{sec:attenuation:inversion} is where those kernels can be checked first,
-since the same sums over frequency give Born's data for a change of $1/Q$.
+No GPU has run a product or the Hessian between nodes for the quality factors, beyond the
+kernels' tests on the host.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
@@ -1227,9 +1450,10 @@ a medium that attenuates does not allow. A step back would grow the memory as
 $e^{\omega_l t}$, and \citet{komatitsch2016} show that undoing the decay is unstable. The
 rebuilt gradients therefore refuse a model with a quality factor.
 
-Three more things are missing. The inversion of \cref{sec:attenuation:inversion} has a
-weak target in a full space. No inversion of a layered model uses the medium yet, and we
-have not timed a product of the Hessian in it. The web page's form does not offer the
+Three more things are missing. The inversions of \cref{sec:attenuation:inversion} and
+\cref{sec:attenuation:quality} have a weak target in a full space, and their data have no
+noise. No inversion of a layered model uses the medium yet, and we have not timed a product
+of the Hessian in it. The web page's form does not offer the
 quality factors. Lastly, no forward run of this section has water, a sphere, or a model file with
 a quality factor, though the checks of \cref{tab:attenuation:derivatives} have the first
 two.

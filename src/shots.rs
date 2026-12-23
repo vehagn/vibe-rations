@@ -8,8 +8,9 @@
 //! maths library for the stencil's design, the layers' damping and the wavelets.
 //!
 //! The misfit stays with the inversion: a worker in another process returns its forward run's
-//! traces, is sent the residuals, and returns the gradient in vp, vs and ρ with the
-//! illumination, in double precision as the sums take them.
+//! traces, is sent the residuals, and returns the gradient in vp, vs and ρ (and in 1/Qp and
+//! 1/Qs where the model attenuates) with the illumination, in double precision as the sums
+//! take them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -38,6 +39,9 @@ pub struct ShotGradient {
     pub misfit: f64,
     /// The gradient with respect to vp, vs and ρ ([`crate::gradient::Gradient::velocities`]).
     pub velocities: [Vec<f64>; 3],
+    /// Where the model attenuates, the gradient with respect to 1/Qp and 1/Qs
+    /// ([`crate::gradient::Gradient::loss`]).
+    pub loss: Option<[Vec<f64>; 2]>,
     /// The forward run's Σₙ |v|² at every interior node.
     pub illumination: Vec<f64>,
     /// The most memory the run held on this machine (none for another process).
@@ -115,7 +119,10 @@ fn forward_here(compute: Compute, config: &Config, model: &Model) -> Result<Vec<
     Ok(std::mem::take(&mut sim.receivers.traces))
 }
 
-fn gradient_here(
+/// A shot's gradient run on this machine, on `compute`, its forward wavefield got back as
+/// `strategy` says: an inversion's shots take it, and its Hessian's probes, which are
+/// gradient runs driven by something other than a residual.
+pub(crate) fn gradient_here(
     compute: Compute,
     config: &Config,
     model: &Model,
@@ -134,6 +141,7 @@ fn gradient_here(
     Ok(ShotGradient {
         misfit: run.misfit,
         velocities: run.gradient.velocities(model),
+        loss: run.gradient.loss,
         illumination: run.illumination,
         memory_bytes: run.memory_bytes,
     })
@@ -431,7 +439,8 @@ mod tag {
     pub const RESIDUALS: u8 = b'R';
     /// Inversion → worker: no residuals, since the misfit failed; the worker answers ERROR.
     pub const ABORT: u8 = b'A';
-    /// Worker → inversion: the gradient in vp, vs and ρ, and the illumination.
+    /// Worker → inversion: the gradient in vp, vs and ρ, the illumination, and 1 with the
+    /// gradient in 1/Qp and 1/Qs where the model attenuates, else 0.
     pub const DONE: u8 = b'D';
     /// Worker → inversion: what failed, after which it waits for the next job.
     pub const ERROR: u8 = b'E';
@@ -440,7 +449,7 @@ mod tag {
 }
 
 /// Changes with the messages, so that a worker built from other code refuses to start.
-const PROTOCOL: u64 = 4;
+const PROTOCOL: u64 = 5;
 
 /// Sends how a gradient run gets the forward wavefield back: 0 to replay checkpoints, 1 to
 /// rebuild from the band, then the interval or segment asked for, 0 for the default.
@@ -689,9 +698,16 @@ impl Remote {
             }
             let velocities = [c.wire.f64s()?, c.wire.f64s()?, c.wire.f64s()?];
             let illumination = c.wire.f64s()?;
+            // Then, where the model attenuates, the gradient for 1/Qp and 1/Qs.
+            let loss = match c.wire.u64()? {
+                0 => None,
+                1 => Some([c.wire.f64s()?, c.wire.f64s()?]),
+                n => bail!("{n} where a gradient says whether it has the quality factors'"),
+            };
             Ok(Ok(ShotGradient {
                 misfit,
                 velocities,
+                loss,
                 illumination,
                 memory_bytes: 0,
             }))
@@ -875,6 +891,13 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
                         wire.put_tag(tag::DONE)?;
                         run.velocities.iter().try_for_each(|v| wire.put_f64s(v))?;
                         wire.put_f64s(&run.illumination)?;
+                        match &run.loss {
+                            Some(loss) => {
+                                wire.put_u64(1)?;
+                                loss.iter().try_for_each(|v| wire.put_f64s(v))?;
+                            }
+                            None => wire.put_u64(0)?,
+                        }
                         wire.flush()?;
                     }
                     Err(e) => send_error(&mut wire, &e)?,

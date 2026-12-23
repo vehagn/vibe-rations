@@ -19,7 +19,7 @@ use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::slabs::Split;
 use vibe_rations::speed::{self, Speed};
-use vibe_rations::{machine, memory, remote, section, server};
+use vibe_rations::{machine, memory, remote, section, server, simd};
 
 fn main() -> ExitCode {
     match run() {
@@ -33,10 +33,18 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let mut pool = rayon::ThreadPoolBuilder::new();
     if let Some(n) = cli.threads {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build_global()?;
+        pool = pool.num_threads(n);
+    }
+    if cli.flush_subnormals {
+        flushing_fits(&cli.command)?;
+        simd::flush_subnormals()?;
+        // The pool's threads as this one, whatever flags the system starts a thread with.
+        pool = pool.start_handler(|_| simd::flush_here());
+    }
+    if cli.threads.is_some() || cli.flush_subnormals {
+        pool.build_global()?;
     }
     match cli.command {
         Command::Run(args) if args.remote.is_some() => run_remote(args),
@@ -54,6 +62,39 @@ fn run() -> Result<()> {
         Command::Gpus(args) => gpus(args),
     }
 }
+
+/// Refuses `--flush-subnormals` where it would do nothing, or harm. A GPU keeps subnormal
+/// numbers, at no cost. A run server and a worker are processes of their own, which this
+/// one's flags don't reach. And an inversion's shots must come out the same bits whichever
+/// worker takes each (crate::shots), which no mix of flushing and keeping gives.
+fn flushing_fits(command: &Command) -> Result<()> {
+    let (gpu, why_not) = match command {
+        Command::Run(args) if args.remote.is_some() => (false, Some(SERVER_DECIDES)),
+        Command::Remote(_) => (false, Some(SERVER_DECIDES)),
+        Command::Run(args) => (args.gpu.is_some(), None),
+        Command::Gradient(args) => (args.gpu.is_some(), None),
+        Command::Invert(args) if !args.worker.is_empty() => (false, Some(WORKERS_KEEP)),
+        Command::Invert(args) => (args.gpu.is_some(), None),
+        Command::Worker(_) => (false, Some(WORKERS_KEEP)),
+        _ => (false, None),
+    };
+    ensure!(
+        !gpu,
+        "--flush-subnormals is for the CPU: a GPU keeps subnormal numbers, and loses no time \
+         by it"
+    );
+    match why_not {
+        Some(why) => anyhow::bail!(why),
+        None => Ok(()),
+    }
+}
+
+const SERVER_DECIDES: &str = "--flush-subnormals is for runs in this process: a run server \
+     flushes if it was started with it (`vibe-rations --flush-subnormals serve`)";
+
+const WORKERS_KEEP: &str = "--flush-subnormals is not for an inversion spread over workers: a \
+     shot's results must be the same bits whichever worker takes it, so every worker keeps \
+     subnormal numbers";
 
 /// Asks a GPU driver for its GPUs and prints what it said, for a server that asked in this
 /// process rather than its own (machine::in_processes).
@@ -657,7 +698,8 @@ fn iterate_stages(inversion: &mut Inversion, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes the gradient of the L2 misfit to observed traces for vp, vs and ρ.
+/// Writes the gradient of the L2 misfit to observed traces for vp, vs and ρ, and in a model
+/// that attenuates for 1/Qp and 1/Qs.
 fn gradient(args: GradientArgs) -> Result<()> {
     let GradientArgs {
         config,
@@ -711,7 +753,13 @@ fn gradient(args: GradientArgs) -> Result<()> {
     sim.write_outputs(&out)?;
     let shape = sim.solver.grid().shape();
     let [vp, vs, rho] = run.gradient.velocities(sim.solver.model());
-    for (name, values) in [("vp", vp), ("vs", vs), ("rho", rho)] {
+    let mut parts = vec![("vp", vp), ("vs", vs), ("rho", rho)];
+    // Where the model attenuates, for its quality factors too: with respect to 1/Qp and
+    // 1/Qs, which the misfit is nearly linear in, the speeds and the density held.
+    if let Some([qp, qs]) = run.gradient.loss.clone() {
+        parts.extend([("inverse_qp", qp), ("inverse_qs", qs)]);
+    }
+    for (name, values) in parts {
         let single: Vec<f32> = values.iter().map(|&v| v as f32).collect();
         npy::write(&out.join(format!("grad_{name}.npy")), &shape, &single)?;
     }
@@ -733,6 +781,9 @@ fn gradient(args: GradientArgs) -> Result<()> {
         "device": device,
         "setup_seconds": info.setup_seconds,
     });
+    if !info.subnormals.kept() {
+        summary["subnormals"] = serde_json::json!(info.subnormals);
+    }
     speed::merge(&mut summary, &Speed::new(seconds, cells, runs));
     std::fs::write(
         out.join("gradient.json"),
@@ -838,9 +889,7 @@ type Card = Box<dyn vibe_rations::cuda::Device>;
 /// variable that asks it of the CPU's loops does, which is all `gradient` and `invert` have.
 #[cfg(unix)]
 fn fuses(asked: bool) -> bool {
-    asked
-        || std::env::var(vibe_rations::simd::SIMD_VARIABLE)
-            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("fma"))
+    asked || std::env::var(simd::SIMD_VARIABLE).is_ok_and(|v| v.trim().eq_ignore_ascii_case("fma"))
 }
 
 /// Opens this machine's GPU as `how` says, to fuse products into sums if `fused`.

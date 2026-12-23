@@ -1244,6 +1244,21 @@ fn the_gradient_matches_finite_differences_with_walls_and_water() {
 /// stiffening to the unrelaxed ones, no change of 1/Q) vp was 1.4e-2 off; and with the
 /// forward run's ∂z vz on the free surface taken from the strain rates, not from what the
 /// stress update's constraint made of it, 9.9e-2.
+///
+/// The same runs check the gradient for the quality factors themselves, 1/Qp and 1/Qs
+/// perturbed at every node with the speeds and the density held (`Gradient::loss`), by a
+/// tenth where the others take 1.6%: the misfit owes a hundred times less to a relative
+/// change of 1/Q than to one of a speed, and is nearly linear in it. Measured, extrapolated
+/// (1/Qp, 1/Qs): order 4 7.5e-6, 7.2e-6; order 8 3.9e-5, 9.0e-6; between nodes 2.5e-5,
+/// 7.0e-6; walls and water 3.7e-5, 1.1e-5. Its seven terms were each left out once
+/// (2026-12-18), and the first model's check failed each time: without the unrelaxed shear
+/// modulus's stiffening with 1/Qs at the nodes 1/Qs was 0.64 off, and 0.55 without it
+/// between nodes; without the unrelaxed bulk modulus's change 1/Qp was 0.81 off; without
+/// the bulk modulus's 1/Q 0.92; without the shear modulus's at the nodes 1/Qs was 0.72 off;
+/// without the shear positions altogether 6.0e-2; and without their mean 1/Q moving as the
+/// nodes' moduli stiffen, 3.1e-4. The parts are each as large as the whole: with the
+/// speeds held at the reference frequency, more loss also means stiffer unrelaxed moduli,
+/// and the two nearly cancel.
 #[test]
 fn the_gradient_matches_finite_differences_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -1650,6 +1665,20 @@ fn gradient_check(
     );
     let run = gradient_with(&mut sim, |r| misfit(&r.traces), strategy).unwrap();
     let [g_vp, g_vs, g_rho] = run.gradient.velocities(&model);
+    // In a medium that attenuates the run also gives the gradient for 1/Qp and 1/Qs, checked
+    // as the others are, with a larger step: the misfit is nearly linear in them, and a
+    // change of 1/Q moves it far less than the same relative change of a speed. A tenth keeps
+    // every node's bulk modulus losing (the sphere's 1/Qp is 1.18 times its shear part).
+    let for_q = run.gradient.loss.clone();
+    assert_eq!(for_q.is_some(), label.starts_with("with Q"));
+    let mut parameters = vec![
+        ("vp", &g_vp, 3, 1.6e-2),
+        ("vs", &g_vs, 4, 1.6e-2),
+        ("rho", &g_rho, 5, 1.6e-2),
+    ];
+    if let Some([for_qp, for_qs]) = &for_q {
+        parameters.extend([("1/Qp", for_qp, 6, 0.1), ("1/Qs", for_qs, 7, 0.1)]);
+    }
 
     // Every node outside the layers, the fastest included: dt and the layers are held. Down
     // the gradient, by a random amount at each node: along random signs the predicted change
@@ -1662,7 +1691,7 @@ fn gradient_check(
     };
     // For the report: each parameter's errors at h, at h/2 and extrapolated.
     let mut measured: Vec<[f64; 3]> = Vec::new();
-    for (name, grad, seed) in [("vp", &g_vp, 3), ("vs", &g_vs, 4), ("rho", &g_rho, 5)] {
+    for (name, grad, seed, h) in parameters {
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(grad.iter())
@@ -1671,7 +1700,9 @@ fn gradient_check(
         let values = |m: &Model| match name {
             "vp" => m.vp.clone(),
             "vs" => m.vs.clone(),
-            _ => m.rho.clone(),
+            "rho" => m.rho.clone(),
+            "1/Qp" => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
         };
         let base_values = values(&model);
         let mut mask = vec![0.0f64; g.interior_len()];
@@ -1694,7 +1725,9 @@ fn gradient_check(
             let target = match name {
                 "vp" => &mut m.vp,
                 "vs" => &mut m.vs,
-                _ => &mut m.rho,
+                "rho" => &mut m.rho,
+                "1/Qp" => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
             };
             for (v, &w) in target.iter_mut().zip(&mask) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
@@ -1703,7 +1736,6 @@ fn gradient_check(
         };
         // Central differences at h and h/2, then Richardson's extrapolation to cancel their
         // h² error: smaller steps drown in single-precision round-off first.
-        let h = 1.6e-2;
         let [coarse, fine] =
             [h, h / 2.0].map(|h| (misfit_of(perturbed(h)) - misfit_of(perturbed(-h))) / (2.0 * h));
         let extrapolated = (4.0 * fine - coarse) / 3.0;
@@ -1725,10 +1757,9 @@ fn gradient_check(
     // The report's table is of the elastic checks; its section on attenuation quotes the
     // worst with Q.
     if label.starts_with("with Q") {
-        record().worst(
-            "gradient_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[2])),
-        );
+        let worst = |of: &[[f64; 3]]| of.iter().fold(0.0f64, |m, e| m.max(e[2]));
+        record().worst("gradient_with_q", worst(&measured[..3]));
+        record().worst("gradient_for_q", worst(&measured[3..]));
         return;
     }
     let (dimensions, rebuilt, model) = case(label);
@@ -1775,14 +1806,20 @@ fn the_born_run_is_the_derivative_and_the_gradient_its_transpose() {
     born_check("walls and water", 0, &walls_and_water);
 }
 
-/// The same in media that attenuate, the quality factors held: the gradient checks' lossy
-/// models ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a
-/// change of the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus
-/// and of the shear modulus between nodes.
+/// The same in media that attenuate: the gradient checks' lossy models
+/// ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a change of
+/// the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus and of the
+/// shear modulus between nodes; and a change of 1/Qp or 1/Qs itself, the speeds held.
 ///
 /// Measured as above (vp, vs, ρ): order 4 2.9e-5, 8.5e-6, 7.1e-5; order 8 3.2e-5, 8.7e-6,
 /// 9.3e-5; walls and water 5.2e-5, 2.0e-5, 1.1e-4. The transposes: order 4 1.2e-8, 1.0e-8,
-/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8.
+/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8. For
+/// (1/Qp, 1/Qs), the smaller of the central difference's error and the extrapolation's:
+/// order 4 2.1e-4, 5.5e-5; order 8 2.2e-4, 5.2e-5; walls and water 2.4e-4, 2.4e-4. 1/Qp's
+/// is round-off (5.7e-4, 6.5e-4 and 7.6e-4 extrapolated; doubled at h/2), and so is 1/Qs's
+/// with water. The transposes 3.7e-8, 1.3e-9; 1.9e-8, 3.5e-8; 1.8e-8, 1.8e-7. Left out,
+/// a node's own 1/Qs in the deviators' sources failed 1/Qs's check by 1.4, the shear
+/// positions' change of 1/Q by 0.95, and the bulk modulus's 1/Q's change by 1.1 (1/Qp).
 #[test]
 fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -1831,33 +1868,58 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
-    // For the report: each parameter's extrapolated error and its transpose's.
+    // For the report: each parameter's extrapolated error and its transpose's. In a medium
+    // that attenuates the quality factors change too, 1/Qp and 1/Qs each by a share of
+    // itself with the speeds held, and by a larger step: the traces are nearly linear in
+    // them, and a tenth keeps every node's bulk modulus losing, as in the gradient's check.
+    // Their traces change little, so round-off sets their check (below).
     let mut measured: Vec<[f64; 2]> = Vec::new();
-    for (p, seed) in [(0, 13), (1, 14), (2, 15)] {
-        let name = ["vp", "vs", "rho"][p];
+    let with_q = label.starts_with("with Q");
+    let mut parameters = vec![(0, 13, 1.6e-2), (1, 14, 1.6e-2), (2, 15, 1.6e-2)];
+    if with_q {
+        parameters.extend([(3, 16, 0.1), (4, 17, 0.1)]);
+    }
+    for (p, seed, h) in parameters {
+        let name = ["vp", "vs", "rho", "1/Qp", "1/Qs"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(&mask)
             .map(|(v, m)| v * m)
             .collect();
-        let values = |m: &Model| [&m.vp, &m.vs, &m.rho][p].clone();
+        let values = |m: &Model| match p {
+            0 => m.vp.clone(),
+            1 => m.vs.clone(),
+            2 => m.rho.clone(),
+            3 => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
+        };
         let start = values(&model);
-        let mut speeds = [vec![0.0; u.len()], vec![0.0; u.len()], vec![0.0; u.len()]];
-        speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
-        let change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
+        let of: Vec<f64> = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let nothing = || vec![0.0; u.len()];
+        let mut speeds = [nothing(), nothing(), nothing()];
+        let mut losses = [nothing(), nothing()];
+        if p < 3 {
+            speeds[p] = of;
+        } else {
+            losses[p - 3] = of;
+        }
+        let mut change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
+        if p >= 3 {
+            change = change.with_losses(losses);
+        }
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-        assert_eq!(
-            sim.solver.relaxation().is_some(),
-            label.starts_with("with Q")
-        );
+        assert_eq!(sim.solver.relaxation().is_some(), with_q);
         let jv = born(&mut sim, &change).unwrap().traces;
 
         let perturbed = |h: f64| {
             let mut m = model.clone();
-            let target = [&mut m.vp, &mut m.vs, &mut m.rho]
-                .into_iter()
-                .nth(p)
-                .unwrap();
+            let target = match p {
+                0 => &mut m.vp,
+                1 => &mut m.vs,
+                2 => &mut m.rho,
+                3 => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
+            };
             for (v, &w) in target.iter_mut().zip(&u) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
             }
@@ -1875,7 +1937,6 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                 })
                 .collect()
         };
-        let h = 1.6e-2;
         let (coarse, fine) = (difference(h), difference(h / 2.0));
         // Each component's error relative to its own size: pressure is 10⁶ times velocity.
         // A trace that stays zero (vy without SH sources in 2D) has no size to compare with.
@@ -1938,23 +1999,26 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&fine),
             error(&extrapolated)
         );
-        measured.push([error(&extrapolated), transpose]);
-        assert!(
-            error(&extrapolated) < 5e-4,
-            "{label}, {name}: {}",
-            error(&extrapolated)
-        );
+        // For 1/Q the smaller of the central difference's error and the extrapolation's:
+        // the traces owe little to it, so round-off, which doubles as h halves and which
+        // the extrapolation triples, can outweigh the central difference's truncation.
+        let exact = match p < 3 {
+            true => error(&extrapolated),
+            false => error(&extrapolated).min(error(&coarse)),
+        };
+        measured.push([exact, transpose]);
+        assert!(exact < 5e-4, "{label}, {name}: {exact}");
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
     }
     let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
     // The report's table is of the elastic checks; its section on attenuation quotes the
     // worst with Q.
-    if label.starts_with("with Q") {
-        record().worst(
-            "born_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
-        );
-        record().worst("born_transpose_with_q", transpose);
+    if with_q {
+        let worst = |of: &[[f64; 2]], i: usize| of.iter().fold(0.0f64, |m, e| m.max(e[i]));
+        record().worst("born_with_q", worst(&measured[..3], 0));
+        record().worst("born_transpose_with_q", worst(&measured[..3], 1));
+        record().worst("born_for_q", worst(&measured[3..], 0));
+        record().worst("born_transpose_for_q", worst(&measured[3..], 1));
         return;
     }
     let (dimensions, _, model) = case(label);
@@ -1990,11 +2054,12 @@ fn the_hessian_product_is_the_gradients_derivative() {
     hessian_check("walls and water", 0, &walls_and_water);
 }
 
-/// The same in media that attenuate, the quality factors held
+/// The same in media that attenuate
 /// ([`the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate`]'s
 /// models): both adjoint runs keep what their relaxations make of their strains, and the
 /// change of the model changes 1/Q of the bulk modulus and of the shear modulus between
 /// nodes with the unrelaxed moduli, in the wavefields and in the chain rule to the nodes.
+/// The products have rows for 1/Qp and 1/Qs, and the model changes in those too.
 ///
 /// Measured as above: order 8 1.2e-5, 2.8e-6, 1.6e-5, with the Gauss–Newton product 3.1e-2,
 /// 1.1e-2, 1.0e-2 apart; walls and water 7.5e-6, 3.8e-6, 3.1e-5, and 1.7e-2, 2.2e-2, 2.3e-2
@@ -2005,6 +2070,20 @@ fn the_hessian_product_is_the_gradients_derivative() {
 /// chain rule's factors, 1.4e-4, 4.2e-4, 2.4e-3; the strain a free surface takes up of the
 /// changed run's sources, 2.5e-3 (vp). So the bound here is 8e-5, not the elastic check's
 /// 5e-4, which would let the first two pass.
+///
+/// Where the quality factors take part, in their rows or in the change, the smaller of the
+/// central difference's error and the extrapolation's, as in the Born run's check. The rows
+/// for 1/Q, for vp, vs and ρ: order 8 1.3e-5, 3.1e-6, 1.6e-5; walls and water 1.8e-6,
+/// 1.4e-5, 8.0e-5. For a change of (1/Qp, 1/Qs), the speeds' rows then the quality
+/// factors': order 8 7.5e-5, 8.7e-5 and 1.5e-5, 1.6e-5; walls and water 4.1e-5, 4.3e-5 and
+/// 2.5e-5, 9.0e-5, the Gauss–Newton product 9.6e-3 to 3.2e-2 apart. Round-off sets most of
+/// these (1/Qp's double at h/2), so their bound is 2e-4. Left out one at a time, each term
+/// for the quality factors failed it, by 9.4e-4 to 2.0e-2: F's second derivatives mixed in
+/// the speeds and the losses 6.2e-3 and in the losses alone 2.0e-2, the bulk 1/Q's mixed
+/// 3.7e-3, the stiffening's curve at a node 1.2e-3 and its slope in μ's row 1.5e-3; at the
+/// shear positions the mean's own 1/Qs 1.1e-3, its weights' change with a corner's 1/Qs
+/// 1.4e-3 and the stiffening's curve 9.4e-4; the deviators' share in what the changed
+/// adjoint run keeps 1.5e-3.
 #[test]
 fn the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -2052,10 +2131,16 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             .map(|(d, &w)| d.iter().map(|&x| (w * x as f64) as f32).collect())
             .collect())
     };
-    let gradient = |m: Model| {
+    // In vp, vs and ρ, and in a medium that attenuates in 1/Qp and 1/Qs after them.
+    let gradient = |m: Model| -> Vec<Vec<f64>> {
         let mut sim = Simulation::with_model(&cfg, m.clone()).unwrap();
         let run = gradient_with(&mut sim, |r| misfit(&r.traces), Strategy::default()).unwrap();
-        run.gradient.velocities(&m)
+        let for_q = run.gradient.loss.clone().into_iter().flatten();
+        run.gradient
+            .velocities(&m)
+            .into_iter()
+            .chain(for_q)
+            .collect()
     };
 
     let relaxes = Simulation::with_model(&cfg, model.clone())
@@ -2074,40 +2159,70 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
-    // For the report: each parameter's extrapolated error and Gauss–Newton's distance.
-    let mut measured: Vec<[f64; 2]> = Vec::new();
-    for (p, seed) in [(0, 23), (1, 24), (2, 25)] {
-        let name = ["vp", "vs", "rho"][p];
+    // For the report: each parameter's extrapolated error and Gauss–Newton's distance, in
+    // the rows for the speeds and density and, with Q, in those for 1/Qp and 1/Qs. With Q
+    // the quality factors change too, each by a share of itself as in the Born run's check.
+    let mut measured: Vec<[f64; 4]> = Vec::new();
+    let mut parameters = vec![(0, 23, 1.6e-2), (1, 24, 1.6e-2), (2, 25, 1.6e-2)];
+    if relaxes {
+        parameters.extend([(3, 26, 0.1), (4, 27, 0.1)]);
+    }
+    for (p, seed, h) in parameters {
+        let name = ["vp", "vs", "rho", "1/Qp", "1/Qs"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(&mask)
             .map(|(v, m)| v * m)
             .collect();
-        let values = |m: &Model| [&m.vp, &m.vs, &m.rho][p].clone();
+        let values = |m: &Model| match p {
+            0 => m.vp.clone(),
+            1 => m.vs.clone(),
+            2 => m.rho.clone(),
+            3 => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
+        };
         let start = values(&model);
-        let mut speeds = [vec![0.0; u.len()], vec![0.0; u.len()], vec![0.0; u.len()]];
-        speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let of: Vec<f64> = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let nothing = || vec![0.0; u.len()];
+        let mut speeds = [nothing(), nothing(), nothing()];
+        let mut losses = [nothing(), nothing()];
+        if p < 3 {
+            speeds[p] = of;
+        } else {
+            losses[p - 3] = of;
+        }
         let speeds = speeds.each_ref().map(Vec::as_slice);
-        let change = Change::from_velocities(&model, speeds);
+        let mut change = Change::from_velocities(&model, speeds);
+        if p >= 3 {
+            change = change.with_losses(losses);
+        }
+        let rows = |product: vibe_rations::hessian::Product| -> Vec<Vec<f64>> {
+            let for_q = product.losses().cloned().into_iter().flatten();
+            let of_speeds = product.velocities(&model, speeds);
+            of_speeds.into_iter().chain(for_q).collect()
+        };
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-        let product = hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None)
-            .unwrap()
-            .velocities(&model, speeds);
+        let product = rows(
+            hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None).unwrap(),
+        );
+        assert_eq!(product.len(), if relaxes { 5 } else { 3 });
         // Without the residuals: the Gauss–Newton product.
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
         let zeros = |r: &vibe_rations::receiver::Receivers| {
             Ok((0.0, r.traces.iter().map(|t| vec![0.0; t.len()]).collect()))
         };
-        let gauss_newton = hessian_product(&mut sim, &change, zeros, curvature, None)
-            .unwrap()
-            .velocities(&model, speeds);
+        let gauss_newton =
+            rows(hessian_product(&mut sim, &change, zeros, curvature, None).unwrap());
 
         let perturbed = |h: f64| {
             let mut m = model.clone();
-            let target = [&mut m.vp, &mut m.vs, &mut m.rho]
-                .into_iter()
-                .nth(p)
-                .unwrap();
+            let target = match p {
+                0 => &mut m.vp,
+                1 => &mut m.vs,
+                2 => &mut m.rho,
+                3 => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
+            };
             for (v, &w) in target.iter_mut().zip(&u) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
             }
@@ -2120,16 +2235,17 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                 .map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b) / (2.0 * h)).collect())
                 .collect()
         };
-        let h = 1.6e-2;
         let (coarse, fine) = (difference(h), difference(h / 2.0));
         let extrapolated: Vec<Vec<f64>> = coarse
             .iter()
             .zip(&fine)
             .map(|(c, f)| c.iter().zip(f).map(|(c, f)| (4.0 * f - c) / 3.0).collect())
             .collect();
-        // Each parameter's error relative to its own size, outside the layers.
-        let error = |a: &[Vec<f64>]| {
-            a.iter()
+        // Each row's error relative to its own size, outside the layers: the largest of
+        // the rows for vp, vs and ρ, then of those for 1/Qp and 1/Qs (zero without).
+        let error = |a: &[Vec<f64>]| -> [f64; 2] {
+            let rows: Vec<f64> = a
+                .iter()
                 .zip(&product)
                 .map(|(a, b)| {
                     let diff: f64 = a
@@ -2141,33 +2257,55 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                     let size: f64 = b.iter().zip(&mask).map(|(b, m)| m * b * b).sum();
                     (diff / size).sqrt()
                 })
-                .fold(0.0f64, f64::max)
+                .collect();
+            let worst = |of: &[f64]| of.iter().copied().fold(0.0f64, f64::max);
+            [worst(&rows[..3]), worst(&rows[3..])]
+        };
+        // The speeds' rows, and in brackets the quality factors'.
+        let show = |[of_speeds, of_q]: [f64; 2]| match relaxes {
+            true => format!("{of_speeds:.1e} ({of_q:.1e})"),
+            false => format!("{of_speeds:.1e}"),
         };
         println!(
-            "Hessian, {label}, {name}: against central differences of the gradient {:.1e} \
-             (h {h:.1e}), {:.1e} (h/2), extrapolated {:.1e}; Gauss–Newton {:.1e} apart",
-            error(&coarse),
-            error(&fine),
-            error(&extrapolated),
-            error(&gauss_newton)
+            "Hessian, {label}, {name}: against central differences of the gradient {} \
+             (h {h:.1e}), {} (h/2), extrapolated {}; Gauss–Newton {} apart",
+            show(error(&coarse)),
+            show(error(&fine)),
+            show(error(&extrapolated)),
+            show(error(&gauss_newton))
         );
-        measured.push([error(&extrapolated), error(&gauss_newton)]);
-        // With Q the terms that 1/Q's change adds are each about 1e-4 of the product.
+        // Where the quality factors take part, the smaller of the central difference's error
+        // and the extrapolation's, as in the Born run's check.
+        let (c, x) = (error(&coarse), error(&extrapolated));
+        let exact = match p < 3 {
+            true => [x[0], x[1].min(c[1])],
+            false => [x[0].min(c[0]), x[1].min(c[1])],
+        };
+        let apart = error(&gauss_newton);
+        measured.push([exact[0], apart[0], exact[1], apart[1]]);
+        // With Q the terms that 1/Q's change adds to the speeds' rows are each about 1e-4
+        // of the product; where the quality factors take part round-off nears 1e-4.
         let bound = if relaxes { 8e-5 } else { 5e-4 };
-        assert!(
-            error(&extrapolated) < bound,
-            "{label}, {name}: {}",
-            error(&extrapolated)
-        );
-        assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
+        let for_q = 2e-4;
+        let first = if p < 3 { bound } else { for_q };
+        assert!(exact[0] < first, "{label}, {name}: {}", exact[0]);
+        assert!(exact[1] < for_q, "{label}, {name}, for Q: {}", exact[1]);
+        if p < 3 {
+            assert!(apart[0] > 5e-3, "{label}, {name}");
+        }
     }
     // The report's table is of the elastic cases; its section on attenuation quotes the
-    // worst with Q.
+    // worst with Q: of the speeds' and density's block, and of all that the quality factors
+    // have a part in.
     if label.starts_with("with Q") {
+        let worst = |of: &mut dyn Iterator<Item = f64>| of.fold(0.0f64, f64::max);
         record().worst(
             "hessian_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+            worst(&mut measured[..3].iter().map(|e| e[0])),
         );
+        let for_q = measured[..3].iter().map(|e| e[2]);
+        let of_q = measured[3..].iter().flat_map(|e| [e[0], e[2]]);
+        record().worst("hessian_for_q", worst(&mut for_q.chain(of_q)));
         return;
     }
     let (dimensions, _, model) = case(label);
@@ -2227,20 +2365,30 @@ fn the_hessian_between_nodes_is_the_products() {
     );
 }
 
-/// The same in media that attenuate, the quality factors held
+/// The same in media that attenuate
 /// ([`the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate`]'s models
-/// and the nodes above): a column's Born run scatters what the forward steps' relaxations
-/// made of their strain rates, kept at the positions as the steps are replayed, and is
-/// correlated with what the adjoint run's had made of its strain; and what the gradient's
-/// sums gain as 1/Q of a modulus changes with the model comes from the sums for 1/Q and
-/// from the strain rates summed against the relaxations' second derivative there, where a
-/// product's changed adjoint run keeps it.
+/// and the nodes above), with five parameters a node, 1/Qp and 1/Qs after the speeds and
+/// density: a column's Born run scatters what the forward steps' relaxations made of their
+/// strain rates, kept at the positions as the steps are replayed, and is correlated with
+/// what the adjoint run's had made of its strain; and what the gradient's sums gain as 1/Q
+/// of a modulus changes with the model comes from the sums for 1/Q and from the strain
+/// rates summed against the relaxations' second derivative there, where a product's
+/// changed adjoint run keeps it. A column of 1/Q changes the node's own 1/Q by itself, or
+/// by 0.01 where the node loses nothing, the speeds held.
 ///
-/// Measured as above: order 8, the Hessian 1.0e-7 and the term 2.1e-8; walls and water
-/// 6.8e-8 and 4.4e-8, as without Q. The block's own asymmetry 2.5e-9 and 1.4e-9;
-/// Gauss–Newton is 0.77 and 2.4 of the Hessian apart. What each of the two new terms is
-/// worth, left out, is measured where every node weighs alike, in the library's
-/// `the_block_in_a_medium_that_attenuates_is_the_products`.
+/// Measured as above over the speeds' 12 × 12 part: order 8, the Hessian 1.0e-7 and the
+/// term 2.1e-8; walls and water 6.8e-8 and 4.4e-8, as without Q. Over the entries where
+/// 1/Qp or 1/Qs takes part, each per unit relative change of the speeds and density and
+/// per unit of 1/Q at its two ends (the inversion's unknowns): order 8 2.3e-7 and 2.1e-7,
+/// walls and water 4.4e-7 and 2.8e-7. The block's own asymmetry 1.7e-9 and 1.9e-9;
+/// Gauss–Newton is 0.77 and 2.4 of the speeds' part apart. Per unit of the Gauss–Newton
+/// diagonal's root, as the library's test weighs them, walls and water's entries came out
+/// 0.49 apart, every one of the largest at the node on the water's surface and its 1/Qp:
+/// on the free surface a fluid node's plane-stress modulus is zero, so its 1/Qp changes
+/// nothing, both sides' entries there are round-off, and the diagonal's tiny root made
+/// them the largest of all.
+/// What each new term is worth, left out, is measured where every node weighs alike, in
+/// the library's `the_block_in_a_medium_that_attenuates_is_the_products`.
 #[test]
 fn the_hessian_between_nodes_is_the_products_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -2296,14 +2444,13 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
         .map(|&[i, j, k]| g.interior_idx(i, j, k))
         .collect();
     let n = nodes.len();
-    let side = 3 * n;
     let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-    assert_eq!(
-        sim.solver.relaxation().is_some(),
-        label.starts_with("with Q"),
-        "{label}"
-    );
+    let lossy = label.starts_with("with Q");
+    assert_eq!(sim.solver.relaxation().is_some(), lossy, "{label}");
     let block = hessian_block(&mut sim, &nodes, |r| misfit(&r.traces), curvature, None, 2).unwrap();
+    // Where the model attenuates, five parameters a node: vp, vs, ρ, 1/Qp and 1/Qs.
+    let side = block.side();
+    assert_eq!(side, if lossy { 5 * n } else { 3 * n }, "{label}");
     let hessian = block.velocities(&model);
     let scattered = block.in_velocities(&model, &block.scattered);
     let norm = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -2317,39 +2464,104 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
     for column in 0..side {
         let (p, b) = (column / n, nodes[column % n]);
         let mut speeds = [(); 3].map(|_| vec![0.0; g.interior_len()]);
+        let mut losses = [(); 2].map(|_| vec![0.0; g.interior_len()]);
         // A change the size of the parameter, or of vp where vs is zero, for a Born
-        // wavefield of the forward one's size; the product is per unit of it.
-        let scale = [
-            model.vp[b],
-            model.vs[b].max(model.vp[b] / 2.0),
-            model.rho[b],
-        ][p] as f64;
-        speeds[p][b] = scale;
+        // wavefield of the forward one's size; the product is per unit of it. For 1/Q the
+        // node's own, or a Q of 100's where it loses nothing.
+        let scale = match p {
+            0..3 => [
+                model.vp[b],
+                model.vs[b].max(model.vp[b] / 2.0),
+                model.rho[b],
+            ][p] as f64,
+            _ => {
+                let lost = model.loss.as_ref().expect("a model that attenuates");
+                let own = [&lost.p, &lost.s][p - 3][b] as f64;
+                if own > 0.0 { own } else { 0.01 }
+            }
+        };
+        match p {
+            0..3 => speeds[p][b] = scale,
+            _ => losses[p - 3][b] = scale,
+        }
         let by_ref = speeds.each_ref().map(Vec::as_slice);
-        let change = Change::from_velocities(&model, by_ref);
+        let mut change = Change::from_velocities(&model, by_ref);
+        if lossy {
+            change = change.with_losses(losses);
+        }
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
         let product =
             hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None).unwrap();
-        // The conversion's own change is linear in the change of the model too.
+        // The conversion's own change is linear in the change of the model too; the rows for
+        // 1/Q, the speeds held, take none.
         let whole = product.velocities(&model, by_ref);
         let term = product.terms[0].velocities(&model);
+        let none = [Vec::new(), Vec::new()];
+        let (whole_q, term_q) = (
+            product.losses().unwrap_or(&none),
+            product.terms[0].loss.as_ref().unwrap_or(&none),
+        );
         for row in 0..side {
             let (q, a) = (row / n, nodes[row % n]);
-            products[row * side + column] = whole[q][a] / scale;
-            terms[row * side + column] = term[q][a] / scale;
+            let (of_whole, of_term) = match q {
+                0..3 => (whole[q][a], term[q][a]),
+                _ => (whole_q[q - 3][a], term_q[q - 3][a]),
+            };
+            products[row * side + column] = of_whole / scale;
+            terms[row * side + column] = of_term / scale;
         }
     }
+    // The speeds' part, as it was measured before the quality factors were parameters.
+    let speeds = 3 * n;
+    let of_speeds = |m: &[f64]| -> Vec<f64> {
+        (0..speeds * speeds)
+            .map(|i| m[(i / speeds) * side + i % speeds])
+            .collect()
+    };
     let apart = |ours: &[f64], theirs: &[f64]| {
         let diff: Vec<f64> = ours.iter().zip(theirs).map(|(a, b)| a - b).collect();
         norm(&diff) / norm(theirs)
     };
-    let (whole, term) = (apart(&hessian, &products), apart(&scattered, &terms));
+    let (whole, term) = (
+        apart(&of_speeds(&hessian), &of_speeds(&products)),
+        apart(&of_speeds(&scattered), &of_speeds(&terms)),
+    );
     let gauss_newton = block.in_velocities(&model, &block.gauss_newton);
+    // Where 1/Qp or 1/Qs takes part, each entry per unit relative change of the speeds and
+    // density at its ends and per unit of 1/Q, the inversion's own unknowns, which the data
+    // feel about alike. (Per unit of the Gauss–Newton diagonal's root, as the library's
+    // test takes them, a node on the surface of water would weigh most: the free surface
+    // leaves its 1/Qp nothing to change but round-off.)
+    let unit: Vec<f64> = (0..side)
+        .map(|i| {
+            let b = nodes[i % n];
+            [model.vp[b], model.vs[b], model.rho[b], 1.0, 1.0][i / n] as f64
+        })
+        .collect();
+    let of_losses = |m: &[f64]| -> Vec<f64> {
+        (0..side * side)
+            .map(|i| {
+                let (a, b) = (i / side, i % side);
+                match a < speeds && b < speeds {
+                    true => 0.0,
+                    false => m[i] * unit[a] * unit[b],
+                }
+            })
+            .collect()
+    };
+    let (for_q, term_for_q) = match lossy {
+        true => (
+            apart(&of_losses(&hessian), &of_losses(&products)),
+            apart(&of_losses(&scattered), &of_losses(&terms)),
+        ),
+        false => (0.0, 0.0),
+    };
     println!(
         "Hessian between {n} nodes, {label}: the block and the products {whole:.1e} apart, \
-         their Born-against-adjoint terms {term:.1e}; the block's asymmetry {asymmetry:.1e}; \
-         Gauss–Newton {:.1e} of the Hessian apart",
-        apart(&gauss_newton, &hessian)
+         their Born-against-adjoint terms {term:.1e}; where 1/Q takes part {for_q:.1e} and \
+         {term_for_q:.1e}; the block's asymmetry {asymmetry:.1e}; Gauss–Newton {:.1e} of the \
+         Hessian apart",
+        apart(&of_speeds(&gauss_newton), &of_speeds(&hessian))
     );
     // The report's table is of the elastic cases.
     if !label.starts_with("with Q") {
@@ -2369,9 +2581,12 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
         record().worst("hessian_block", whole.max(term));
     } else {
         record().worst("hessian_block_with_q", whole.max(term));
+        record().worst("hessian_block_for_q", for_q.max(term_for_q));
     }
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
+    assert!(for_q < 2e-6, "{label}: {for_q}");
+    assert!(term_for_q < 2e-6, "{label}: {term_for_q}");
     assert!(asymmetry < 2e-6, "{label}: {asymmetry}");
     assert_eq!(block.jacobian.len(), side);
 }
@@ -2499,6 +2714,207 @@ fn an_inversion_finds_a_sphere() {
     assert!(last < 0.2 && vs < 0.93, "misfit {last}, vs error {vs}");
 }
 
+/// A small inversion for the quality factors: a sphere that loses more than the rock around
+/// it and is otherwise the same, between three shots on one side (two forces and an
+/// explosion) and receivers on the other and above, inverted for Qp and Qs from a start
+/// without the sphere. The unknowns are the changes of 1/Qp and 1/Qs at the free nodes;
+/// L-BFGS must lower the misfit and bring what the sphere loses closer, and it leaves the
+/// speeds alone.
+///
+/// Measured (2026-12-18): after four iterations 14.8% of the misfit is left and the sphere's
+/// 1/Qs is 77.4% from the truth (84.7, 77.8, 78.7% on the way), while its 1/Qp is where it
+/// started (99.5%). P's loss is a fourteenth of this misfit (the trial below starts at
+/// 6.5e-4 against 9.0e-3): the sphere is a third of a P wavelength across and half an S
+/// wavelength, and S spends 1.8 times as long in it losing 1.9 times as much a cycle.
+/// Without the explosion: 16.7% of the misfit, 79.7% and 100.2%.
+#[test]
+fn an_inversion_finds_what_a_sphere_loses() {
+    let found = invert_a_sphere_of_its_own_q([30.0, 18.0]);
+    let [qp, qs] = found.error;
+    assert!(
+        found.misfit < 0.2 && qs < 0.82 && qp < 1.02,
+        "misfit {}, 1/Qp error {qp}, 1/Qs error {qs}",
+        found.misfit
+    );
+}
+
+/// The same survey with a sphere that loses more through P alone (Qp 30 in rock of 90, Qs
+/// the rock's 70): is Qp found where nothing louder hides it, and what does it cost Qs?
+///
+/// Measured (2026-12-18): four iterations leave 17.0% of the misfit, the sphere's 1/Qp
+/// 90.1% from the truth (94.0, 93.3, 92.9% on the way), and 1/Qs there changed by 0.060 of
+/// what 1/Qp should have changed by (root mean squares): P's loss is seen, slowly, and
+/// little of it is taken for S's.
+#[test]
+#[ignore = "a trial for the research log, 100 s: Qp alone"]
+fn an_inversion_finds_a_sphere_that_loses_through_p_alone() {
+    let found = invert_a_sphere_of_its_own_q([30.0, 70.0]);
+    let [qp, _] = found.error;
+    println!(
+        "1/Qs in the sphere changed by {:.3} of 1/Qp's anomaly",
+        found.leak
+    );
+    assert!(
+        found.misfit < 0.25 && qp < 0.95 && found.leak < 0.2,
+        "misfit {}, 1/Qp error {qp}, 1/Qs changed by {} of 1/Qp's anomaly",
+        found.misfit,
+        found.leak
+    );
+}
+
+/// What four iterations for Qp and Qs made of a sphere of its own quality factors.
+struct SphereOfItsOwnQ {
+    /// The misfit left, as a share of the start's.
+    misfit: f64,
+    /// 1/Qp's and 1/Qs's distance from the truth over the sphere's nodes, as a share of the
+    /// start's (root mean squares); for one the sphere doesn't change, of nothing.
+    error: [f64; 2],
+    /// 1/Qs's change over those nodes as a share of what 1/Qp's should be.
+    leak: f64,
+}
+
+/// A sphere with the quality factors `sphere` (Qp, Qs) in rock of Qp 90 and Qs 70, the
+/// speeds and density the rock's, inverted for Qp and Qs from the rock alone.
+fn invert_a_sphere_of_its_own_q(sphere: [f64; 2]) -> SphereOfItsOwnQ {
+    use vibe_rations::config::Config;
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
+    use vibe_rations::model::Model;
+    use vibe_rations::simulation::Simulation;
+
+    let model = |sphere: &str| {
+        format!(
+            r#"
+            [grid]
+            points = [36, 32, 26]
+            spacing = 10.0
+            [time]
+            duration = 0.3
+            dt = 4.5e-4
+            [boundary]
+            pml_width = 8
+            pml_vp_max = 3000.0
+            [[model.layer]]
+            top = 0.0
+            vp = 2400.0
+            vs = 1300.0
+            rho = 2100.0
+            qp = 90.0
+            qs = 70.0
+            {sphere}
+            [[source]]
+            position = [100.0, 150.0, 80.0]
+            force = [0.0, 0.0, 1e9]
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [[source]]
+            position = [100.0, 160.0, 140.0]
+            force = [1e9, 0.0, 0.0]
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [[source]]
+            position = [100.0, 155.0, 110.0]
+            explosion = 2e12
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [receivers]
+            components = ["vx", "vy", "vz"]
+            [[receivers.line]]
+            from = [250.0, 155.0, 60.0]
+            to = [250.0, 155.0, 160.0]
+            count = 11
+            [[receivers.line]]
+            from = [250.0, 110.0, 110.0]
+            to = [250.0, 200.0, 110.0]
+            count = 10
+            [[receivers.line]]
+            from = [110.0, 155.0, 0.0]
+            to = [250.0, 155.0, 0.0]
+            count = 15
+            [inversion]
+            observed = "unused"
+            parameters = ["qp", "qs"]
+            iterations = 4
+            qp_range = [10.0, inf]
+            qs_range = [8.0, inf]
+            "#
+        )
+    };
+    let [qp, qs] = sphere;
+    let sphere = format!(
+        "[[model.sphere]]\ncenter = [175.0, 155.0, 110.0]\nradius = 40.0\n\
+         vp = 2400.0\nvs = 1300.0\nrho = 2100.0\nqp = {qp:?}\nqs = {qs:?}"
+    );
+    let base = std::path::Path::new(".");
+    let truth = Config::from_toml(&model(&sphere)).unwrap();
+    let observed: Vec<Observed> = (0..truth.sources.len())
+        .map(|s| {
+            let mut sim = Simulation::new(&truth.shot(s).unwrap(), base).unwrap();
+            sim.run(None, false).unwrap();
+            sim.receivers.traces.into()
+        })
+        .collect();
+    let true_model =
+        Model::from_config(Simulation::grid(&truth).unwrap(), &truth.model, base).unwrap();
+
+    let cfg = Config::from_toml(&model("")).unwrap();
+    let settings = cfg.inversion.clone().unwrap();
+    let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
+    let mut inversion =
+        Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
+    let losses = |m: &Model| m.loss.clone().expect("a model that attenuates");
+    let (lost, at_first) = (losses(&true_model), losses(&start));
+    let inside: Vec<usize> = (0..lost.s.len())
+        .filter(|&n| lost.s[n] != at_first.s[n] || lost.p[n] != at_first.p[n])
+        .collect();
+    assert!(inside.len() > 200, "{}", inside.len());
+    // A root mean square over the sphere's nodes of the difference of two arrays.
+    let apart = |a: &[f32], b: &[f32]| -> f64 {
+        let sum: f64 = inside.iter().map(|&n| ((a[n] - b[n]) as f64).powi(2)).sum();
+        (sum / inside.len() as f64).sqrt()
+    };
+    // The error of each 1/Q inside the sphere, relative to its anomaly.
+    let error = |m: &Model| {
+        let now = losses(m);
+        [
+            (&now.p, &lost.p, &at_first.p),
+            (&now.s, &lost.s, &at_first.s),
+        ]
+        .map(|(now, lost, first)| apart(now, lost) / apart(first, lost).max(1e-30))
+    };
+    let first = inversion.misfit();
+    println!(
+        "inversion for Q: {} unknowns, misfit {first:.4e}",
+        inversion.unknowns()
+    );
+    for _ in 0..settings.iterations.unwrap() {
+        let it = inversion
+            .iterate()
+            .unwrap()
+            .expect("a step that lowers the misfit");
+        let [qp, qs] = error(inversion.model());
+        println!(
+            "inversion for Q, iteration {}: misfit {:.1}% of the start, step {:.2}, {} \
+             trial(s), largest change of 1/Q {:.4}, sphere 1/Qp error {:.1}%, 1/Qs error {:.1}%",
+            it.iteration,
+            100.0 * it.misfit / first,
+            it.step,
+            it.trials,
+            it.largest_change,
+            100.0 * qp,
+            100.0 * qs,
+        );
+    }
+    let model = inversion.model();
+    model.validate().unwrap();
+    assert_eq!(
+        (&model.vp, &model.vs, &model.rho),
+        (&start.vp, &start.vs, &start.rho)
+    );
+    let now = losses(model);
+    SphereOfItsOwnQ {
+        misfit: inversion.misfit() / first,
+        error: error(model),
+        leak: apart(&now.s, &at_first.s) / apart(&lost.p, &at_first.p).max(1e-30),
+    }
+}
+
 /// The inversion's gradient, with respect to its own unknowns (relative changes of vs, ρ and
 /// vp, listed in that order, summed over two shots that record velocity and pressure), is the
 /// derivative of its misfit, checked down the gradient by extrapolated central differences.
@@ -2530,6 +2946,31 @@ fn the_inversion_gradient_matches_finite_differences_in_a_medium_that_attenuates
     let quality = [[90.0, 45.0], [140.0, 70.0], [60.0, 30.0]];
     let e = inversion_gradient_check_with("inversion gradient with Q", "", 1e-2, false, &quality);
     assert!(e < 3e-5, "{e}");
+}
+
+/// The same with the quality factors as unknowns: the inversion's gradient with respect to
+/// the change of 1/Qp and 1/Qs at every free node, alone and beside the relative changes of
+/// vs, ρ and vp, is the derivative of its misfit. P and S waves lose about alike here, so
+/// that a step keeps the bulk modulus's own 1/Q clear of zero, where the scheme holds it
+/// (a kink no difference should straddle), and the steps are smaller than the speeds':
+/// a change of 1/Q of 4e-3 is a quarter of the smallest the model has.
+///
+/// Measured (2026-12-18, extrapolated from h = 4e-3 and 2e-3): 3.0e-5 for the quality
+/// factors alone (the plain differences 6.4e-5 and 3.8e-5 off) and 1.9e-5 beside the speeds
+/// (4.2e-3 and 1.1e-3: the speeds' h²); recorded as `inversion_gradient_for_q`.
+#[test]
+fn the_inversion_gradient_matches_finite_differences_for_the_quality_factors() {
+    let quality = [[40.0, 40.0], [60.0, 50.0], [30.0, 25.0]];
+    for (label, parameters) in [
+        ("inversion gradient for Q", r#"parameters = ["qp", "qs"]"#),
+        (
+            "inversion gradient for Q and the speeds",
+            r#"parameters = ["vs", "qs", "rho", "qp", "vp"]"#,
+        ),
+    ] {
+        let e = inversion_gradient_check_with(label, parameters, 4e-3, false, &quality);
+        assert!(e < 1e-4, "{label}: {e}");
+    }
 }
 
 /// The other misfits' gradients, through the same inversion and check: the L2 misfit of
@@ -2678,9 +3119,15 @@ fn inversion_gradient_check_with(
         e(fine),
         e(extrapolated)
     );
-    // The report's table is of the elastic checks; its section on attenuation quotes this.
+    // The report's table is of the elastic checks; its section on attenuation quotes these:
+    // with the quality factors held, and with them among the unknowns.
     if !quality.is_empty() {
-        record().value("inversion_gradient_with_q", e(extrapolated));
+        let key = if settings.contains("\"qs\"") {
+            "inversion_gradient_for_q"
+        } else {
+            "inversion_gradient_with_q"
+        };
+        record().worst(key, e(extrapolated));
         return e(extrapolated);
     }
     record().row(
@@ -2725,6 +3172,12 @@ fn inversion_survey_with(
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
+    // vs, ρ and vp, unless the settings name their own.
+    let parameters = if settings.contains("parameters") {
+        ""
+    } else {
+        "parameters = [\"vs\", \"rho\", \"vp\"]"
+    };
     let model = |sphere_vs: f64| {
         let text = format!(
             r#"
@@ -2783,7 +3236,7 @@ fn inversion_survey_with(
             position = [150.0, 100.0, 120.0]
             [inversion]
             observed = "unused"
-            parameters = ["vs", "rho", "vp"]
+            {parameters}
             {settings}
             "#
         );

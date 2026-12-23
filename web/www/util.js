@@ -202,11 +202,12 @@ export function listNames(names, shown = 5) {
 /// Copies `text` to the clipboard, saying so on `button` for a moment. Where the page may not
 /// write the clipboard (an origin that isn't secure has no navigator.clipboard), `shown` is
 /// selected and copied the old way (execCommand), or left selected for the visitor to copy:
-/// an element showing the text, or a textarea to show it in.
+/// an element showing the text, or a textarea to show it in. Whether it was copied.
 export async function copy(text, button, shown) {
   try {
     await navigator.clipboard.writeText(text);
-    return flash(button, "Copied");
+    flash(button, "Copied");
+    return true;
   } catch {} // no clipboard here, or no leave to write it
   if (shown.tagName === "TEXTAREA") {
     shown.value = text;
@@ -224,6 +225,7 @@ export async function copy(text, button, shown) {
     copied = document.execCommand("copy");
   } catch {}
   flash(button, copied ? "Copied" : "Selected: copy it");
+  return copied;
 }
 
 function flash(button, text) {

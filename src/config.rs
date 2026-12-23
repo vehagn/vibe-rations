@@ -658,18 +658,26 @@ pub enum Parameter {
     Vp,
     Vs,
     Rho,
+    /// The quality factor of P waves, where the model attenuates: updated as 1/Qp.
+    Qp,
+    /// The quality factor of S waves, updated as 1/Qs.
+    Qs,
 }
 
 impl Parameter {
-    /// Every parameter, in the order of their indices (`p as usize`).
+    /// The parameters every model has, in the order of their indices (`p as usize`).
     pub const ALL: [Parameter; 3] = [Parameter::Vp, Parameter::Vs, Parameter::Rho];
 
-    /// The parameter called `name` (vp, vs or rho), as configurations name it.
+    /// The quality factors, which a model that attenuates has besides.
+    pub const LOSSES: [Parameter; 2] = [Parameter::Qp, Parameter::Qs];
+
+    /// The parameter called `name` (vp, vs, rho, qp or qs), as configurations name it.
     pub fn from_name(name: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
+            .chain(Self::LOSSES)
             .find(|p| p.name() == name)
-            .with_context(|| format!("unknown parameter {name}; use vp, vs or rho"))
+            .with_context(|| format!("unknown parameter {name}; use vp, vs, rho, qp or qs"))
     }
 
     pub fn name(self) -> &'static str {
@@ -677,6 +685,17 @@ impl Parameter {
             Parameter::Vp => "vp",
             Parameter::Vs => "vs",
             Parameter::Rho => "rho",
+            Parameter::Qp => "qp",
+            Parameter::Qs => "qs",
+        }
+    }
+
+    /// Which of [`Parameter::LOSSES`] it is, if it is a quality factor.
+    pub fn loss(self) -> Option<usize> {
+        match self {
+            Parameter::Qp => Some(0),
+            Parameter::Qs => Some(1),
+            _ => None,
         }
     }
 }
@@ -909,6 +928,14 @@ pub struct InversionConfig {
     pub vp_range: Option<[f64; 2]>,
     pub vs_range: Option<[f64; 2]>,
     pub rho_range: Option<[f64; 2]>,
+    /// Bounds on an inverted quality factor, as Q: the smallest (5 or more) and the largest
+    /// (`inf` lets a node lose nothing). By default from half the starting model's smallest
+    /// up. The bulk modulus's own 1/Q stays at or above zero besides, and the bound on vp is
+    /// lower by as much as the smallest Q stiffens the medium the scheme steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qp_range: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qs_range: Option<[f64; 2]>,
 }
 
 /// A factor for each parameter an inversion can update.
@@ -921,6 +948,10 @@ pub struct ParameterScale {
     pub vs: f64,
     #[serde(default = "one")]
     pub rho: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub qp: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub qs: f64,
 }
 
 impl Default for ParameterScale {
@@ -929,6 +960,8 @@ impl Default for ParameterScale {
             vp: 1.0,
             vs: 1.0,
             rho: 1.0,
+            qp: 1.0,
+            qs: 1.0,
         }
     }
 }
@@ -939,6 +972,8 @@ impl ParameterScale {
             Parameter::Vp => self.vp,
             Parameter::Vs => self.vs,
             Parameter::Rho => self.rho,
+            Parameter::Qp => self.qp,
+            Parameter::Qs => self.qs,
         }
     }
 
@@ -950,6 +985,10 @@ impl ParameterScale {
 
 fn one() -> f64 {
     1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
 }
 
 impl InversionConfig {

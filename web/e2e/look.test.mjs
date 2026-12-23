@@ -125,10 +125,7 @@ async function pausedTiny(page) {
   await lib.applyConfig(page, tiny);
   await lib.waitStatus(page, "Ready to run", { since: mark });
   await page.click("#tab-run");
-  await page.click("#run");
-  await lib.waitStep(page, 40);
-  await page.click("#run");
-  await lib.waitStatus(page, "Paused", { since: mark });
+  await lib.runTo(page, 40);
 }
 
 test("the replay's controls sit under the picture's scale and key, in no colour of the data's", SLOW, () =>
@@ -183,11 +180,7 @@ test("the play button is over the picture before the first step, and off it when
     const ready = await pictureUnder(page, "#play-overlay");
     assert.ok(ready > 0.9, `the play button is over ${(100 * ready).toFixed(0)}% picture before the run`);
     // Paused, the picture is what one paused for: the button keeps to the margin.
-    const mark = await lib.statusMark(page);
-    await page.click("#play-overlay");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100, { press: () => page.click("#play-overlay") });
     assert.ok(await page.isVisible("#play-overlay"));
     assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Resume");
     const paused = await pictureUnder(page, "#play-overlay");
@@ -195,6 +188,7 @@ test("the play button is over the picture before the first step, and off it when
     // Still inside the figure, and it resumes.
     const [button, stage] = await Promise.all([box(page, "#play-overlay"), box(page, ".stage")]);
     assert.ok(button.left >= stage.left && button.bottom <= stage.bottom, "the play button is outside the picture's frame");
+    const mark = await lib.statusMark(page);
     await page.click("#play-overlay");
     await lib.waitStatus(page, "Running", { since: mark });
   }),
@@ -233,11 +227,7 @@ for (const scheme of ["light", "dark"]) {
   test(`the key's marks are its words' size and on their line, its shades outlined at 3:1 (${scheme})`, SLOW, () =>
     withPage(`key-${scheme}`, { context: { colorScheme: scheme } }, async (page) => {
       await lib.waitReady(page);
-      const mark = await lib.statusMark(page);
-      await page.click("#run");
-      await lib.waitStep(page, 50);
-      await page.click("#run");
-      await lib.waitStatus(page, "Paused", { since: mark });
+      await lib.runTo(page, 50);
       await lib.waitUntil(page, "the key", () => !document.querySelector("#key").hidden);
       const items = await page.$$eval("#key li", (items) =>
         items.map((li) => {
@@ -428,11 +418,7 @@ test("a first look says what the picture is: the example and its field in words,
     assert.equal(await page.textContent("#section-title"), "Explosion 2D · vertical velocity (vz) on the x–z plane");
     assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
     // The time is the picture's, live and in the replay.
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 200);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200);
     const live = parseFloat((await page.textContent("#section-time")).slice(4));
     assert.ok(live > 0.1, `the picture's time reads ${live} s at step 200 or later`);
     assert.equal((await page.textContent("#stat-time")).split(" /")[0], live.toFixed(3));
@@ -441,9 +427,16 @@ test("a first look says what the picture is: the example and its field in words,
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
-    // On a wide screen the sidebar says what to look for, beside the picture.
-    assert.ok(await page.isHidden("#section-look"));
-    assert.ok(await page.isVisible("#example-look"));
+    // On a wide screen what to look for is under the picture, whole, and the sidebar's copy
+    // steps aside (it took the first screen, and the tabs opened below a laptop's fold).
+    assert.ok(await page.isVisible("#section-look"));
+    assert.ok(await page.isVisible("#section-look-rest"));
+    assert.match(await page.innerText("#section-look"), /from the source; where it meets the free surface .* hyperbola\.$/s);
+    assert.ok(await page.isHidden("#example-look"));
+    // So on a 1280 × 800 laptop the Settings tab's first group starts on the first screen.
+    await page.click("#tab-settings");
+    const grid = await page.$eval("#settings legend", (l) => l.getBoundingClientRect().bottom + scrollY);
+    assert.ok(grid <= 800, `the Settings tab's first group ends at ${grid} px`);
   }),
 );
 
@@ -471,9 +464,21 @@ test("on a laptop's screen the gather is on the first screen, beside the section
   ]) {
     await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
       await lib.waitReady(page);
-      await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
-      await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
-      const [gather, section] = [await box(page, "#gather"), await box(page, "#section")];
+      // Measured in the page once the scale, the key and the gather's axes are drawn, while
+      // the run plays: done (or paused), the replay's controls sit under the section and the
+      // gather starts lower (at 1100 × 800, 18% of it on the first screen against 35%), and a
+      // slow page measured a request at a time found the paced run over (23% in CI, twice).
+      const measured = await lib.waitUntil(page, "the scale, the key and the gather's axes", () => {
+        if (document.querySelector("#section-legend").hidden || document.querySelector("#key").hidden) return null;
+        if (!(window.__drawn.gather ?? []).some((d) => d.rotated)) return null;
+        const box = (selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
+        };
+        return { gather: box("#gather"), section: box("#section"), playing: document.querySelector("#replay").hidden };
+      });
+      assert.ok(measured.playing, "the run was over before the gather was drawn");
+      const { gather, section } = measured;
       const at = `at ${viewport.width} × ${viewport.height}`;
       if (viewport.width >= 1200) {
         assert.ok(gather.bottom <= viewport.height, `the gather ends at ${gather.bottom} ${at}`);
@@ -496,7 +501,7 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
     "[[source]]",
     "[[model.sphere]]\ncenter = [200.0, 200.0, 180.0]\nradius = 40.0\nvp = 2400.0\nvs = 1380.0\nrho = 2100.0\n\n[[source]]",
   );
-  const NAMES = ["x (m)", "y (m)", "z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "none"];
+  const NAMES = ["x (m)", "y (m)", "z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs", "none"];
   for (const viewport of [
     { width: 1280, height: 900 },
     { width: 1920, height: 1080 },
@@ -510,8 +515,9 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
       await lib.waitStatus(page, "Ready to run", { since: mark });
       await page.evaluate(() => document.querySelector("#spheres").scrollIntoView({ block: "center" }));
       await lib.sleep(100);
-      // A sphere: its seven numbers in two rows of four cells, each under its name, and wide
-      // enough for four digits (a row of seven in the sidebar left 33 px each: "20" of 200).
+      // A sphere: its nine numbers in three rows of four cells, each under its name, the
+      // quality factors and the remove button the last, and wide enough for four digits (a
+      // row of seven in the sidebar left 33 px each: "20" of 200).
       const cells = await page.$$eval("#spheres tbody td", (tds) =>
         tds.map((td) => {
           const input = td.querySelector("input")?.getBoundingClientRect();
@@ -523,8 +529,8 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
         NAMES,
         `the sphere's cells are named ${JSON.stringify(cells.map((c) => c.name))} ${at}`,
       );
-      for (const c of cells.slice(0, 7)) assert.ok(c.width >= 56, `${c.name}'s field is ${c.width} px wide ${at}`);
-      assert.equal(new Set(cells.map((c) => c.top)).size, 2, `the sphere's cells are on rows ${JSON.stringify(cells.map((c) => c.top))} ${at}`);
+      for (const c of cells.slice(0, 9)) assert.ok(c.width >= 56, `${c.name}'s field is ${c.width} px wide ${at}`);
+      assert.equal(new Set(cells.map((c) => c.top)).size, 3, `the sphere's cells are on rows ${JSON.stringify(cells.map((c) => c.top))} ${at}`);
       const views = await page.$eval("#views", (v) => ({ position: getComputedStyle(v).position, top: v.getBoundingClientRect().top }));
       if (viewport.width < 861) {
         // A phone has the pictures first and the controls under them: nothing beside them.
@@ -535,7 +541,8 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
       const section = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
       assert.ok((await page.evaluate(() => scrollY)) > 300, `the page didn't scroll ${at}`);
       assert.ok(section.top >= 0 && section.bottom <= viewport.height, `the section is at ${section.top}–${section.bottom} ${at}`);
-      if (viewport.width >= 1600) assert.equal((await box(page, "aside")).width, 400, at);
+      // The Settings tab as wide as the Plan tab's where there is room, 440 px.
+      if (viewport.width >= 1100) assert.equal((await box(page, "aside")).width, 440, at);
       // Taller than the window (an inversion and a trace under them, say), they scroll with
       // the page, so their foot can be reached.
       await page.evaluate(() => document.querySelector("#views").append(Object.assign(document.createElement("div"), { id: "tall", style: "height: 2000px" })));
@@ -598,11 +605,7 @@ test("an inversion too large for the page says so at the top of its tab, on a la
 test("on a phone the words keep to their lines and the controls are a finger's size", SLOW, () =>
   withPage("phone-polish", { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 } }, async (page) => {
     await lib.waitReady(page);
-    const mark = await lib.statusMark(page);
-    await page.click("#run-bar-play");
-    await lib.waitStep(page, 200);
-    await page.click("#run-bar-play");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200, { press: () => page.click("#run-bar-play") });
     await lib.waitUntil(page, "the replay", () => !document.querySelector("#replay").hidden);
     const lines = (selector) =>
       page.$eval(selector, (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));

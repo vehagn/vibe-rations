@@ -24,7 +24,8 @@ import {
   ticks,
   withInversionOf,
 } from "./config.js";
-import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
+import { initForm, newConfiguration, refreshForm, settings, showAccuracy } from "./form.js";
+import { followText, forgetLink, initEditor, linked } from "./editor.js";
 import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
@@ -182,6 +183,12 @@ const state = {
   loading: null,
   loadedAs: null,
   loadingAs: null,
+  // Said once the next set-up is done, where the error box would be cleared: why the link
+  // the page was opened with wasn't, under the example set up in its place.
+  notice: null,
+  // A link's configuration put in the editor on a run server's page and not set up there
+  // until applied (`openShared`), which the Apply bar says while it is the text.
+  linkWaits: null,
   // The run on the server, and the inversion there, for the commands; and the one of them the
   // list of the server's runs shows, the one set up or attached last.
   runId: null,
@@ -209,6 +216,13 @@ const debug = params.has("debug")
   ? {
       posted: {},
       renderer: () => sections.kind,
+      // The step the next Run pauses at (pauseAt), whatever the machine's speed: a test that
+      // pressed Pause once it saw a step could find the run over by then, on a slow machine,
+      // and Run again then. The browser's solver alone (`run`'s `until`, protocol.js).
+      stop: null,
+      pauseAt: (step) => {
+        debug.stop = step;
+      },
       // Where a plane's picture is on #section, in CSS pixels ({left, top, width, height}).
       picture: () => (state.sectionBox && state.sectionBox.kind !== "3d" ? { ...state.sectionBox } : null),
       // And the gather's on #gather.
@@ -422,14 +436,17 @@ const on = {
     // configuration being edited; without the list of examples there may be nothing yet.
     const text = state.restarting ? state.loaded ?? editor().value : state.switched ? editor().value : null;
     if (text) load(text);
-    else if (text === null && $("#example").value) loadExample($("#example").value);
-    else state.restarting = null;
+    else if (text === null) {
+      // The page's first: the configuration its address carries, else the example chosen.
+      if (!(await openLink()) && $("#example").value) loadExample($("#example").value);
+    } else state.restarting = null;
     state.switched = true;
   },
   loaded({ info, toml, name, id }) {
     if (toml !== undefined) {
       // An attached run: show its configuration, and its example if it is one, where it looks.
       state.fresh = true;
+      forgetLink();
       if ([...$("#example").options].some((o) => o.value === name)) $("#example").value = name;
       setText(toml);
       showDescription(toml);
@@ -443,6 +460,9 @@ const on = {
     if (state.restarting) {
       showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had: the run starts from its first step`);
       state.restarting = null;
+    } else if (state.notice) {
+      showError(state.notice);
+      state.notice = null;
     } else {
       clearError();
     }
@@ -745,6 +765,7 @@ let exampleLoads = 0;
 async function loadExample(file) {
   const ticket = ++exampleLoads;
   state.autoplay = null;
+  forgetLink();
   // One the visitor opened: its text is here, and its model files.
   if (file.startsWith(OPENED)) {
     useFiles(filesOf(file), { replace: true });
@@ -769,14 +790,15 @@ async function loadExample(file) {
 
 /// A configuration of its own, `toml` saved as `file` (an example's, or the visitor's): said
 /// what it is, edited from scratch, and set up where its first snapshot looks.
-function useConfiguration(file, toml) {
+function useConfiguration(file, toml, { setUp = true } = {}) {
   showDescription(toml);
   newConfiguration();
   nameCommands(file);
   editor().value = toml;
   fwi.resetTruth();
+  state.linkWaits = setUp ? null : toml;
   setText(toml);
-  load(toml, { fresh: true });
+  if (setUp) load(toml, { fresh: true });
 }
 
 // ---------------------------------------------------------------------------- the visitor's files
@@ -861,7 +883,10 @@ async function openFiles(list) {
   if (left.length) notes.push(`${listNames(left)}: not a configuration (.toml) or a model file (.npy)`);
   if (unnamed.length) notes.push(`${listNames(unnamed)}: left, as the configuration names no model file by that name`);
   if (notes.length) showError(`Opened, with a word: ${notes.join("; ")}`);
-  if (text !== null) return openConfiguration(toml.name, text, given);
+  if (text !== null) {
+    forgetLink();
+    return openConfiguration(toml.name, text, given);
+  }
   if (!given.length) return;
   // Kept with the visitor's configuration shown, to come back with it.
   const record = opened.get($("#example").value);
@@ -872,8 +897,8 @@ async function openFiles(list) {
 /// The visitor's configuration, `text` from the file `name`, with the model files `given` with
 /// it: chosen in the list, under "Yours", and set up. Files it names that the visitor opened
 /// before (for it, or for the configuration shown) are its too: an edited copy opened alone
-/// keeps them.
-function openConfiguration(name, text, given) {
+/// keeps them. Not `setUp`, it waits for Apply.
+function openConfiguration(name, text, given, { setUp = true } = {}) {
   const value = `${OPENED}${name}`;
   const names = named(text);
   const before = [...filesOf(value), ...files.openedFiles()].filter(([n]) => names.includes(n));
@@ -890,8 +915,75 @@ function openConfiguration(name, text, given) {
   state.plan = null;
   exampleLoads += 1;
   useFiles(filesOf(value), { replace: true });
-  useConfiguration(name, text);
+  useConfiguration(name, text, { setUp });
 }
+
+// ---------------------------------------------------------------------------- a link's configuration
+
+/// The configuration the page's address carried as it loaded (editor.js's `linked`), read
+/// while the solver starts; taken by the first set-up.
+let linkRead = null;
+
+/// The name a configuration opened from a link goes by: under "Yours" in the list, and the
+/// commands' file.
+const SHARED = "shared.toml";
+
+/// Opens the configuration the page's address carried, as the page's first: whether it did.
+/// One that can't be read is refused in words, said again once the example set up in its
+/// place is (`state.notice`), and taken out of the address.
+async function openLink() {
+  // The latest read: a link pasted while the page started took the place of the one read as
+  // it loaded (the `hashchange` below), even while this one was being read.
+  let read, link;
+  do {
+    read = linkRead;
+    link = await read;
+  } while (read !== linkRead);
+  linkRead = null;
+  if (!link) return false;
+  if (link.error) {
+    refuseLink(link.error);
+    return false;
+  }
+  openShared(link.text);
+  return true;
+}
+
+function refuseLink(why) {
+  state.notice = `The link's configuration wasn't opened: ${why}. The example in the list is set up instead`;
+  showError(state.notice);
+  forgetLink();
+}
+
+/// A configuration from a link, set up as an opened file is (`openConfiguration`): listed
+/// under "Yours" and chosen, edited from scratch, and set up where it looks. On a run
+/// server's page it waits for Apply, as an edit does: whoever sent the link chose its size,
+/// not whoever opens it, and a run set up there takes the server's memory, which other
+/// people's runs share (short of it, the server lets their finished runs' wavefields go
+/// first), so nothing is asked of the server until the visitor asks. It stays in the
+/// address, so a reload opens it again.
+const openShared = (text) => openConfiguration(SHARED, text, [], { setUp: state.compute !== "server" });
+
+// A link pasted over the page's own address changes only its hash: no reload, so it is opened
+// here. The page's own changes to the hash (Copy link) go through replaceState, which fires
+// nothing. While the page starts, before the first set-up has opened what the address
+// carried (`linkRead` is still to be taken), the new one is read for it to open instead:
+// opened here, it would be set up before the solver is there, and the first set-up would
+// then take it for an example, out of the address.
+addEventListener("hashchange", async () => {
+  if (linkRead) {
+    linkRead = linked();
+    return;
+  }
+  const link = await linked();
+  if (!link) return;
+  if (link.error) {
+    showError(`The link's configuration wasn't opened: ${link.error}`);
+    forgetLink();
+  } else {
+    openShared(link.text);
+  }
+});
 
 /// Says which model files are the visitor's, and offers to forget them.
 function showOpened() {
@@ -947,9 +1039,13 @@ function showDescription(text) {
   $("#example-description").textContent = d.about;
   $("#example-look").hidden = !d.look_for;
   $("#example-look-text").textContent = d.look_for ?? "";
-  // Under the section on a phone (style.css), its first clause.
+  // Under the section: whole where the gather is beside it, and on a phone its first clause
+  // alone, the whole in the sidebar under the pictures (style.css).
+  const look = d.look_for ?? "";
+  const first = look.split(/[;.](?:\s|$)/)[0];
   $("#section-look").hidden = !d.look_for;
-  $("#section-look-text").textContent = d.look_for?.split(/[;.](?:\s|$)/)[0] ?? "";
+  $("#section-look-text").textContent = first;
+  $("#section-look-rest").textContent = look.slice(first.length);
 }
 
 /// Puts a configuration in the editor and has everything that follows it catch up.
@@ -967,6 +1063,7 @@ function edited({ wait = 0 } = {}) {
   if (state.dead === "page") return;
   const run = () => {
     const text = editor().value;
+    followText(text);
     planText(text);
     refreshForm(text);
     markEdited();
@@ -980,9 +1077,11 @@ function edited({ wait = 0 } = {}) {
 /// Shows Apply and Revert while the configuration would run differently from the one set up
 /// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
 /// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
-/// up there is nothing to revert to.
+/// up there is nothing to revert to. A link's configuration waiting on a run server's page
+/// says why it waits.
 function markEdited() {
   $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  writeText($("#changes-said"), state.linkWaits === editor().value ? "From a link, not set up yet" : "Edited, not applied yet");
   $("#revert").hidden = state.loaded === null;
 }
 
@@ -1050,6 +1149,8 @@ async function askServerInfo() {
 /// or why it can't be planned.
 function showPlanned() {
   const planned = state.plan;
+  // The Settings tab's accuracy badge follows the plan as the memory line does.
+  showAccuracy();
   $("#memory").dataset.pending = false;
   if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
   if (planned.error) {
@@ -1091,6 +1192,7 @@ function load(toml, { fresh = false } = {}) {
   $("#run").textContent = "Run";
   state.loading = toml;
   state.loadingAs = shownAs();
+  state.linkWaits = null;
   markEdited();
   // The pictures of the run before go with it, set-up or not, their scale and their replay.
   clearPictures();
@@ -1218,6 +1320,8 @@ function showTab(name) {
     tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
   }
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
+  // The layout by tab (style.css) reads this, not the tabs through `:has()`: see there.
+  $("main").dataset.tab = name;
   if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
   try {
@@ -1591,7 +1695,9 @@ function ask(type) {
   if (type === "run") state.lead = "run";
   // The browser's inversion has a worker of its own: it stops after the unit under way.
   if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
-  worker.postMessage({ type, id: state.asked });
+  const until = type === "run" ? debug?.stop ?? undefined : undefined;
+  if (until !== undefined) debug.stop = null;
+  worker.postMessage({ type, id: state.asked, ...(until === undefined ? {} : { until }) });
   syncReplay();
   syncRunControls();
 }
@@ -2827,6 +2933,7 @@ function clearError() {
 const stem = () => ($("#command-file").value.trim() || "run.toml").replace(/\.toml$/, "");
 
 examplesLoaded = loadExamples();
+linkRead = linked();
 if (await configReady.then(() => true, couldNotLoad)) await start();
 
 /// The page's own WebAssembly (the form, the commands) didn't load; nor would the solver's.
@@ -2845,7 +2952,13 @@ async function start() {
     change: setText,
     info: () => state.info,
     plan: () => (state.plan?.text === editor().value ? state.plan.plan ?? null : null),
+    planned: () => state.plan,
     switched: fwi.followSwitch,
+  });
+  initEditor({
+    text: () => editor().value,
+    // Served by the run server: a link opened from this page sets its run up there, once applied.
+    server: () => Boolean(state.serverInfo),
   });
   initPlan({
     text: () => editor().value,

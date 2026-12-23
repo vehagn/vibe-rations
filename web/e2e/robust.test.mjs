@@ -561,11 +561,7 @@ test("a 2D grid shows its x–z plane, SH and kind, and gets a disc for a sphere
     assert.deepEqual(sphere.slice(0, 4), [800, 0, 500, 125]);
     await page.click("#revert");
     await page.click("#tab-run");
-    mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100);
     assert.equal(await page.textContent("#section-title"), "Vertical velocity (vz) on the x–z plane, in 2D");
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the xz section shows ${colours} colours: no wavefield`);
@@ -735,15 +731,16 @@ test("the misfit chart follows the window's size", SLOW, () =>
     // A live region announces each status once, not once per unit of the inversion.
     assert.deepEqual((await page.evaluate(() => window.__statuses)).slice(mark), ["Inverting", "Inversion done"]);
     assert.ok(await page.isVisible("#misfit"), "no misfit chart");
-    // Its pixels match its box, before and after the window narrows.
+    // Its pixels match its box, before and after the window narrows: beside the model at
+    // 1280 px, under it and wider at 1000.
     const fits = () => page.$eval("#misfit", (c) => [c.width, Math.round(c.getBoundingClientRect().width)]);
     const [before, box] = await fits();
     assert.equal(before, box);
     await page.setViewportSize({ width: 1000, height: 900 });
     await lib.sleep(300);
-    const [after, narrower] = await fits();
-    assert.ok(narrower < box, "the chart didn't narrow");
-    assert.equal(after, narrower, "the chart wasn't redrawn at its new size");
+    const [after, resized] = await fits();
+    assert.notEqual(resized, box, "the chart kept its size");
+    assert.equal(after, resized, "the chart wasn't redrawn at its new size");
   }),
 );
 

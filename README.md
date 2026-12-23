@@ -154,7 +154,24 @@ so it costs next to nothing to host. **Open files…** (or a drop anywhere on th
 your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
 their file names; others are left): it is set up as an example is, listed under "Yours", and
 nothing of it is sent anywhere. Model files opened over an example take its own's place, and
-the run is set up again from them, until the example is chosen again or **Forget them**. The
+the run is set up again from them, until the example is chosen again or **Forget them**.
+**Copy link**, under the configuration's text on the **Settings** tab, puts the configuration
+in the page's address (after `#config=`, compressed as raw DEFLATE by the browser's own
+`CompressionStream` and written in base64url; a hash isn't sent when the page is fetched)
+and copies that link. Opened, it puts the same text in the editor and sets it up as an
+opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations serve`
+serves, it waits for **Apply** to set the run up on that server ("From a link, not set up
+yet"), since whoever sent the link chose its size and the server's memory is shared. A link
+can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
+names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
+refused in words, and the page's example is set up instead. A configuration that doesn't
+read says why under its text, at the first mistake the reading meets ("Line 22, column 1:
+unknown field `durationx`, …", the line and column the editor shows, counted in
+characters), which needn't be the first in the text: a mistake of TOML's grammar is found
+before any of meaning, and tables and keys aren't read in the order they are written, so
+once it is fixed the next may be above it. It is said once typing
+has rested a second, so it neither interrupts a word half-typed nor moves the caret;
+**Show** selects that place in the text. The
 **Plan** tab's **Download bundle (.zip)** takes a run away: the
 configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
 its plan, what it writes and how long it takes.
@@ -174,12 +191,52 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
-  layers, free surface, record interval, each source's position and wavelet, the recorded
-  components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
+  layers, free surface (and with it the side layers' plain damping, `pml_sponge`, and
+  `surface_slope`), record interval, the results' directory (empty for `out`), each source's
+  position, wavelet and mechanism (an
+  explosion, a force, a double couple's strike, dip, rake and $M_0$, or a moment tensor's six
+  values, each size named with its unit, which the wavelet sets: a Ricker's peak moment rate
+  or force, a Gaussian's final moment or impulse; per metre in 2D), the receivers (what
+  they record, their lines and points, and how many there are in all), the snapshots a run
+  writes (each a card: field, plane, where along its normal, interval, PNG or `.npy`, and
+  the PNGs' clip, empty for each snapshot's own), and the model's layers, how their
+  interfaces meet the nodes (band-limited or at the nodes), and spheres, each with its
+  quality factors `qp` and `qs` (empty where nothing is lost that way; an empty `qp` shows
+  the $Q_p$ it runs at, $\tfrac34 (v_p/v_s)^2 Q_s$, the most a `qp` may be, cut to a whole
+  number), and, where the
+  model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
+  frequency the speeds are given at, each empty for its default, which is said in numbers
+  under them (the **FWI** tab's Gradient and Invert take a model that attenuates,
+  replaying checkpoints, as `gradient` and `invert` do, its quality factors held or among
+  the unknowns); a **2D** switch
+  makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
   $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
+  Each field is named in words, with an ⓘ button that shows a line under it saying what it
+  does, its default and when to change it (closed at first; a screen reader hears it with
+  the field; a command-line flag in it isn't broken across lines). An empty Courant fraction says under it what it runs at ("Empty: 0.3, the
+  default at order 8 with the time step's error kept"). **Accuracy** at the top says what
+  the Plan tab says, in words: whether the grid samples the waves enough, just enough or too
+  coarsely, as points per shortest wavelength against what the order and coefficients need.
+  Every field of a layer, sphere, receiver line or point is named for its row and column
+  ("Layer 2, vp (m/s)", "Remove layer 2"), and in the sidebar or on a phone each is a card;
+  **Add a line** puts receivers along $x$ on the surface, one per node between the side
+  layers (in an inversion, half the stencil's nodes further in, where none reads a value
+  the layers damp), **Add a point** one above the middle, and the last line or point
+  stays; a row,
+  card or stage removed from the keyboard leaves the focus on the one now in its place,
+  and one added from the keyboard leaves its Add button, which keeps the focus, in view.
+  Another **Mechanism**
+  takes the source's own place in the TOML with the same size, as the same source where it
+  can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
+  force down or a vertical strike-slip fault along $x$; a source with none, or two, which a
+  run refuses, says so, shows those it gives and has none chosen, so that any one can be
+  taken alone with its own size. Under a finger the Settings and FWI tabs' controls are 44 px across
+  at least. An edit the configuration refuses (7.5 nodes, 2.5 iterations) is said at the
+  top of the tab it was made on, Settings or FWI, and its field shows what the TOML holds
+  again.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),
@@ -187,12 +244,25 @@ The configuration's TOML is the whole story, and four tabs work on it:
   worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
-  sources) makes the observed traces, and each source is a shot. The controls are `[inversion]`'s
-  (parameters, iterations, L-BFGS pairs, step limits, balancing, `fixed_above`, the
-  preconditioner's water level, bounds). **Gradient** computes the misfit and gradient at the
+  sources, losing as the rock there does) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
+  each named in words with an ⓘ as the Settings tab's are: what to invert for (`qp` and
+  `qs` too where the model attenuates), the misfit,
+  the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
+  iterations and misfit; **Add a lower stage** puts one first below half the first one's
+  corner, or half the sources' dominant frequency, and the last one taken out gives its
+  iterations back; a stage's mutes stay as the TOML has them), and folded under them the
+  steps remembered, each step's largest change
+  and each parameter's step factor (`[inversion.scale]`, gone once every factor is 1 again),
+  the balancing, the division by the illumination with its floor and the runs from the
+  receivers (both shown only with it), the depths the model is held fixed above and below,
+  the bounds, and whether the gradients rebuild the forward wavefields or replay them (by
+  machine, left out: rebuilt here, where the inversion runs alone on a CPU, but replayed
+  where the model attenuates, as a step that loses can't be taken back, which the line
+  under it says then). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
-  plane. In the browser it runs in a worker of its own, so the Run tab answers while it
+  plane, and for $1/Q_p$ and $1/Q_s$ where the start or the true model attenuates (**Download**
+  gives a quality factor as $Q$, as model files take it). In the browser it runs in a worker of its own, so the Run tab answers while it
   computes. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
@@ -200,7 +270,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Plan**: the configuration as it is edited, planned without setting it up, whatever its
   size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
-  per shortest wavelength against the minimum for its order and coefficients, the time step
+  per shortest wavelength against the minimum for its order and coefficients, to two
+  decimals where one would round a grid under the minimum up to it, the time step
   as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
   each place it could run: this browser (a forward run, as the page sets it up), the page's
   run server, the machine chosen, and the GPU chosen with what the way chosen holds on it
@@ -227,7 +298,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
   arrays, or the model an inversion ends with; and what comes back from another machine).
   Choose the way to run it
-  (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
+  (a forward run, each source as a shot, a gradient by strategy, the inversion; a way that
+  can't run is greyed out, saying why, as a gradient rebuilt backwards is where the model
+  attenuates) and where
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
   `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
@@ -332,10 +405,10 @@ surface.
 | `[attenuation]` | Where the model has a `qp` or a `qs`: `mechanisms` (1 to 5, default 3), the `band` of frequencies $Q$ is held over (Hz; by default the two decades up to the sources' highest frequency) and `reference_frequency`, the one the model's speeds are those of (by default the sources' dominant frequency) |
 | `[[source]]` | `position`, `wavelet` (Ricker or Gaussian), and one of `explosion`, `moment`, `double_couple` (strike, dip, rake, m0) or `force` |
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
-| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
+| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`; a volume is written as `.npy` alone), `clip` (the PNGs' colour limit; by default each snapshot's 99.5th percentile of its magnitudes) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
-| `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho` (1 by default; only their ratios matter) |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`, and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
+| `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho`, `qp`, `qs` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
 
@@ -396,6 +469,10 @@ the L2 misfit, `--balance` weighting each component by its observed energy, and 
 - `grad_vp.npy`, `grad_vs.npy`, `grad_rho.npy`: $\partial\chi/\partial v_p$, $\partial\chi /
   \partial v_s$ and $\partial\chi/\partial\rho$ at every node, shape (nz, ny, nx) like model
   files; approximate inside the absorbing layers
+- `grad_inverse_qp.npy`, `grad_inverse_qs.npy`, where the model attenuates:
+  $\partial\chi/\partial(1/Q_p)$ and $\partial\chi/\partial(1/Q_s)$, the speeds at the
+  reference frequency and the density held (the derivative with respect to $Q$ itself is
+  $-1/Q^2$ times these)
 - `gradient.json`: the misfit, the component weights, the checkpoint interval, the most
   memory the run held (with the observed traces: what `memory --gradient` works out
   beforehand), how many receivers sit next to the layers (which makes the gradient
@@ -414,7 +491,8 @@ its time is the whole gradient, from the first forward step to the gradient made
 opening included (as the planner's figures were measured), not the set-up or the outputs.
 An inversion counts its runs as they happen: a forward run for each shot of each line-search
 trial and for each of the receivers' runs (`receiver_runs`), a gradient for each shot at
-each stage's start and after each step, and for each probe (`hessian_probes`); its time is
+each stage's start and after each step, and for each probe (`hessian_probes`); a trial made
+as the gradient run (`invert`, below) counts as the gradient it is; its time is
 its runs' own, each run's set-up included, not its pauses on a server nor the observed
 traces it makes there. A machine profile at the speed recorded puts the planner's range for
 the same run evenly around the time it took: the planner adds a run's and a gradient's
@@ -435,7 +513,8 @@ just gradient guess.toml out/observed --balance --out out/gradient
 `invert` runs the configuration's `[inversion]`: each source is a shot, whose observed
 traces are in `<observed>/shot-NNN/` as `run --shots` writes them (or `<observed>/` itself for
 one source). After every iteration it writes the model, `vp.npy`, `vs.npy` and `rho.npy`
-(shape (nz, ny, nx), ready for `[model.files]`), and `inversion.json`: the settings and each
+(shape (nz, ny, nx), ready for `[model.files]`; where the model attenuates `qp.npy` and
+`qs.npy` too, infinite where a node loses nothing), and `inversion.json`: the settings and each
 iteration's misfit, step and largest change, the most memory it has held, and how fast its
 runs went so far ("Speeds of gradients and inversions", above). The time step,
 the layers' damping and the optimised coefficients' band (`optimised_for`) are held at the
@@ -448,6 +527,17 @@ the configuration's directory, `--out` (and `[output] dir`) to the working direc
 just run truth.toml --shots --out out/observed
 just invert guess.toml --out out/inverted   # guess.toml: [inversion] observed = "out/observed"
 ```
+
+An iteration is a line search and the gradient where it ends. A trial of the search is a
+forward run per shot, and the gradient run at the step taken steps the same forward runs
+again. Once L-BFGS has a change of the model and of the gradient to scale its step by, the
+step is mostly taken whole (every one of the 30 iterations on Marmousi2's central part), so
+the search makes its first trial as the gradient run at once: taken, that is the
+iteration's gradient, a forward run per shot saved, about a sixth of an iteration, with the
+same misfits, steps and models bit for bit. Shortened, it cost a gradient run where a
+forward run would have done, and the searches after it start with a forward run again until
+such a step is taken whole. A stage's first step, the gradient scaled to `initial_step`, is
+a guess and is tried with a forward run.
 
 The misfit is `l2` by default: half the squared differences, each component weighted by
 1/(its observed energy) with `balance`. `traveltime` measures each trace's cross-correlation
@@ -584,9 +674,12 @@ storing it (the roadmap's step 3) is what would cut that. A second test checks t
 against a real gradient run.
 
 `just memory <config> --invert` counts an inversion: one shot's gradient run at a time, every
-shot's observed traces, three models (as it stands, the start, and the one stepped to), the
-gradient and illumination summed over the shots, and per unknown the L-BFGS pairs ($16m$
-bytes for memory $m$) and five more numbers; with a stage that mutes or filters, a muted and
+shot's observed traces, three models (as it stands, the start, and the one a step is tried
+at), the gradient and illumination summed over the shots, and per unknown the L-BFGS pairs
+($16m$ bytes for memory $m$), four more numbers (the unknown, its gradient, the
+preconditioner and the node's index) and what a line search holds while its first trial is
+a gradient run (its direction, the trial, and whether a bound holds the unknown: 17 bytes);
+with a stage that mutes or filters, a muted and
 filtered copy of the observed traces too, and the misfits' weights, offsets and phase kernels.
 Unknowns are counted at every free node, so a
 model with fluids (no $v_s$ unknown there) needs a little less. A third test checks it against
@@ -622,6 +715,14 @@ bit of the results:
   copy, compiled with NEON and SIMD128. A build for the host's CPU (`RUSTFLAGS="-C
   target-cpu=native"`) compiles the plain copy with its features too, so to run without AVX2
   use the default build with the variable.
+- **A row's derivative in one pass.** A derivative along a row adds the stencil's $L$ pairs
+  of values, nearest pair first. The loop that does it is compiled for each $L$ and keeps a
+  value's sum in a register until every term is in, where it used to pass over the row once
+  a term, reading and writing the sum each time: the same operations on each value in the
+  same order, so the same bits, which a test holds at orders 2 to 16. On four cloud cores a
+  step takes 4 to 5% less time for it at order 8, 2% less at order 4 and 10 to 12% less at
+  orders 12 and 16, on one thread and on four alike (the research log's "A row's derivative
+  in one pass" and "The one pass at eight terms").
 - **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
   which a product and the sum it feeds are rounded once instead of twice
   (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64
@@ -629,6 +730,24 @@ bit of the results:
   differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
   `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
   are the same bits from every copy of the loops and from a GPU.
+- **Subnormal numbers flushed, if asked for.** Ahead of every first arrival the stencils'
+  precursors climb from nothing through the numbers below $1.2 \times 10^{-38}$, too small
+  for full precision, and an Intel CPU takes each operation on one through microcode: 100 to
+  170 times slower on a cloud machine's Xeon. In `examples/layered.toml` up to 4.4% of all
+  values are subnormal at once, every one of them within the first 216 of its 1,666 steps.
+  `vibe-rations --flush-subnormals <command>` has an x86-64 CPU read such a number as zero
+  and write zero where it would make one (under Linux, which starts every thread of the
+  program with the flags that do it; refused elsewhere). On that machine's four cores
+  `examples/explosion.toml`'s run of 534 steps then takes a fifth less time (21% by the
+  median of fifteen pairs of runs made in turn, 9 to 33%), the layered example's a tenth
+  less, and its gradient 14 to 17% less. The traces differ from the default's by up to
+  $3 \times 10^{-5}$ of the peak after the layered example's steps, and a run's `run.json`,
+  `gradient.json` or `inversion.json` says `"subnormals": "flushed"`. It is off by default:
+  the default's results are the same bits from every copy of the loops and from a GPU, which
+  keeps subnormal numbers at no cost, and Rust's compiler takes the flags this sets as never
+  set (the research log's "Subnormal numbers ahead of the first arrivals"). It is refused
+  with `--gpu`, with `--remote` (start the server with it instead: its runs then flush) and
+  with workers, whose shots must come out the same bits wherever each runs.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 
@@ -691,8 +810,9 @@ CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the
 Its gradients, inversions, Born run and Hessian go through the kernels too (below), with
 what the adjoint run's relaxations keep on the device beside the fields, and they are the
 CPU's bit for bit as well: both cards pass the library's tests of them by either route, and
-the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, in
-1.7–1.8 times the elastic gradient's time on the card and 1.45 times on the CPU.
+the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, its
+gradient for $1/Q_p$ and $1/Q_s$ among them, in 1.7–1.9 times the elastic gradient's time
+on the card and 1.45–1.46 times on the CPU (two evenings' runs).
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
@@ -864,7 +984,8 @@ server has interrupted it (it is then forgotten), which then runs it. Run does t
 another page's run that a restart interrupted before it started, attached from the list,
 leaving that run to its page. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
-server answers. The memory line shows what the run needs there, planned on the
+server answers; a request the server hasn't begun to answer in 20 s counts as a dropped
+connection. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
@@ -952,7 +1073,9 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+configuration, upload its model files (each with its length, `Content-Length`: one sent in
+chunks is refused, since a part cut short would read as the whole), start, pause, resume,
+forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its
 status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
 or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
@@ -1170,8 +1293,27 @@ continuous form). The gradient is that of the model's speeds at the reference fr
 through the unrelaxed moduli and through $Q_\kappa$, which follows $v_p$ and $v_s$ where
 $Q_p$ is held. A step with memory can't be taken back (Komatitsch et al. 2016), so these
 runs replay checkpoints, which hold the memory, and `--reconstruct` and `--surface` refuse
-such a model. $Q$ itself is not an unknown yet, though the gradient already makes the sums
-its kernel needs.
+such a model.
+
+The quality factors can be unknowns too (`parameters = ["qp", "qs"]`, beside the speeds or
+alone; the log's "The quality factors as unknowns"). The gradient run's sums for $1/Q$ are
+taken to a node's $1/Q_p$ and $1/Q_s$ with the speeds at the reference frequency held:
+more loss then also means stiffer unrelaxed moduli, and the two effects nearly cancel, so
+every term of that chain rule counts. The unknown is the change of $1/Q$ itself, which the
+data are nearly linear in and which lets a node that loses nothing come to lose. Its bounds
+are given as quality factors (`qp_range`, `qs_range`), and a third keeps the bulk
+modulus's own $1/Q$ at or above zero, $v_p^2/Q_p \ge \frac43 v_s^2/Q_s$, below which the
+scheme would hold it lossless. In the full space the gradient for $1/Q_p$ and $1/Q_s$ is
+Born's sensitivity to 0.03% and 0.01%. There, a unit of $1/Q_s$ moves the data half as far as a unit
+relative change of $v_s$ and nearly a quarter of a period apart, so the data tell the two
+apart and find $1/Q_s$ as they find $v_s$. A unit of $1/Q_p$ moves them 0.003 to 0.06 as
+far as $v_s$'s does, since forces radiate little P, and an inversion leaves $Q_p$ at its
+start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run and the
+Hessian's products take a change of $1/Q_p$ and $1/Q_s$ as well, exact against differences
+of the traces and of the gradient, and in the full space the products are $J^T J$'s as
+closely as the speeds' are wherever $1/Q_s$ changes. Probes and Newton's steps therefore
+take the quality factors too, and the Hessian's block between nodes has rows and columns
+for them, the products' to a few parts in $10^7$.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1359,6 +1501,8 @@ removed) unless stated:
 | With attenuation ($Q_p = 50$, $Q_s = 25$): the explosion and the point force against the same solutions with the stepped mechanisms' complex speeds, summed over frequency | 0.004–0.007% and 0.002–0.008% (the elastic solutions are 5–19% off) |
 | Plane P and S waves through $Q_p = 60$, $Q_s = 30$: $Q$ and phase speed at 5, 10 and 20 Hz from two planes' spectra | $Q$ within 0.1% of the mechanisms' and 4.3% of the model's, the speeds within $4 \times 10^{-5}$ |
 | With attenuation (every layer and a sphere with a $Q_p$ and a $Q_s$ of their own, $Q_s$ 15–80): the dot-product test, gradients against finite differences, the Born run against differences of the traces and the Hessian's product against differences of the gradient, as without | $\le 7.7 \times 10^{-8}$; $\le 6.9 \times 10^{-5}$ ($v_p$ and $\rho$: $\le 1.6 \times 10^{-5}$); $\le 1.1 \times 10^{-4}$; $\le 3.1 \times 10^{-5}$ |
+| The gradient for the quality factors, $1/Q_p$ and $1/Q_s$ at every node, against finite differences in the same four models, and the inversion's for them, alone and beside the speeds | $\le 3.9 \times 10^{-5}$ ($1/Q_s$: $\le 1.1 \times 10^{-5}$); $3.0 \times 10^{-5}$ and $1.9 \times 10^{-5}$ |
+| The Born run and the Hessian's products for a change of $1/Q_p$ or $1/Q_s$ alone, in three of those models, against differences of the traces and of the gradient (the better of plain and extrapolated, as round-off sets them), and the gradient as the Born run's transpose | $\le 2.4 \times 10^{-4}$; $\le 9.0 \times 10^{-5}$; $\le 1.8 \times 10^{-7}$ |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
 | The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix ($\le 1.0 \times 10^{-7}$ with attenuation) |
@@ -1462,10 +1606,11 @@ Planned next, following Fichtner (2011), ch. 7–11:
 7. **Born modelling and the Hessian** (done: `src/born.rs`, `src/hessian.rs`; the research
    log's "The Hessian"). Hessian-vector products with their second-order terms, for
    truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
-8. **Attenuation** (done with $Q$ held: "Attenuation" under "Numerics"). Gradients, the
-   Born run, the Hessian and inversions in a visco-elastic medium, on the CPU and on a GPU's
-   kernels.
-9. Later: source estimation, $Q_p$ and $Q_s$ as unknowns.
+8. **Attenuation** (done: "Attenuation" under "Numerics"). Gradients, the Born run, the
+   Hessian and inversions in a visco-elastic medium with $Q$ held, on the CPU and on a
+   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run,
+   the Hessian's products and its block between nodes for a change of them.
+9. Later: source estimation.
 
 ## Licence
 

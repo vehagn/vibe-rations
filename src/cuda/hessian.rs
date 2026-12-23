@@ -565,7 +565,7 @@ pub fn hessian_block<D: Device>(
     arrays.device.upload(forward_at, bytes(&forward_kept))?;
     let held = 4 * 9 * (forward_kept.len() + adjoint_kept.len())
         + lossy.as_ref().map_or(0, |(l, _)| {
-            4 * 4 * (l.kept[0].len() + l.kept[1].len()) + 32 * l.curved.len()
+            4 * 6 * (l.kept[0].len() + l.kept[1].len()) + 40 * l.curved.len()
         });
     drop((forward_kept, adjoint_kept));
     let change_at = arrays.zeros(4 * 8 * np)?;
@@ -589,12 +589,12 @@ pub fn hessian_block<D: Device>(
         ..born.args
     };
     // In a medium that attenuates the stresses' scattering and the correlations read the
-    // material itself, the change with that of 1/Q (twelve a position), both runs' rows of
-    // four, and the sums for 1/Q (five a position).
+    // material itself, the change with that of 1/Q (thirteen a position), both runs' rows
+    // of six, and the sums for 1/Q (five a position).
     let relaxed = match &lossy {
         Some((_, [forward_lost, adjoint_lost])) => Some(Args {
             m: born.args.m,
-            moved: arrays.zeros(4 * 12 * np)?,
+            moved: arrays.zeros(4 * 13 * np)?,
             stepped: *forward_lost,
             kept: *adjoint_lost,
             lost: arrays.zeros(40 * np)?,
@@ -605,7 +605,7 @@ pub fn hessian_block<D: Device>(
 
     let forward = &sim.solver;
     let blank = forward.blank_state();
-    let side = 3 * nodes.len();
+    let side = if lossy.is_some() { 5 } else { 3 } * nodes.len();
     let mut columns = Vec::with_capacity(side);
     for column in 0..side {
         let (scale, change) = column_change(forward, nodes, column);

@@ -94,6 +94,19 @@ header {
   margin: 0;
   font-size: 20px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Inline, so that the name's baseline is still the line's beside what it is. */
+.brand .mark {
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  vertical-align: -5px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linejoin: round;
 }
 
 .brand p {
@@ -258,12 +271,24 @@ input:not([type]) {
   border-radius: 6px;
 }
 
+/* Fields, selects and buttons one height with a mouse, 32 px, as the switches are
+   (.segmented), where they were 28 to 34; under a finger as below. */
 input[type="number"],
 input:not([type]) {
   width: 100%;
   min-width: 0;
+  min-height: 32px;
   padding: 4px 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A placeholder says what an empty field runs at ("as recorded", "∞", a default), so it is
+   text to read: --muted keeps 5.9:1 on the light panel and 6.5:1 on the dark, where the
+   browser's grey was 3.55:1 (WCAG 1.4.3), and stays apart from --ink, what is written.
+   Firefox dims placeholders by opacity besides. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 input:disabled,
@@ -272,11 +297,12 @@ select:disabled {
 }
 
 select {
+  min-height: 32px;
   padding: 5px 8px;
 }
 
 button {
-  padding: 6px 12px;
+  padding: 5px 12px;
   cursor: pointer;
 }
 
@@ -301,6 +327,14 @@ details summary {
   margin-top: 8px;
   cursor: pointer;
   color: var(--muted);
+}
+
+/* A fold of the Settings or FWI tab is 24 px tall with a mouse too (WCAG 2.5.8): at 20 px
+   it leant on room round it, and at 320 px (400% zoom) a check box's label wrapped right
+   under "Weights and illumination". */
+#panel-settings details summary,
+#panel-fwi details summary {
+  padding: 2px 0;
 }
 
 textarea {
@@ -336,13 +370,31 @@ textarea {
   margin: 0;
 }
 
-/* Under the section on a phone, the first of what to look for. */
+/* What to look for, under the section it is in. Where the gather is beside the section
+   (from 1200 px across) the whole, and the sidebar's copy steps aside, so that the tabs and
+   their first fields come up the sidebar: on a 1280 × 800 laptop the Settings tab opened
+   below the fold. On a phone its first clause alone, under the picture on the first screen,
+   the whole further down in the sidebar. Between the two the gather is under the section,
+   which this would push off the first screen (7% of it at 1100 × 800): the sidebar has it,
+   as before. */
 .look.brief {
   margin-top: 10px;
 }
 
-@media (min-width: 861px) {
+@media (max-width: 1199px) {
+  .look-rest {
+    display: none;
+  }
+}
+
+@media (min-width: 861px) and (max-width: 1199px) {
   .look.brief {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  #example-look {
     display: none;
   }
 }
@@ -402,7 +454,7 @@ textarea {
 
 .drop-zone button,
 .opened button {
-  padding: 3px 10px;
+  padding: 5px 10px;
 }
 
 /* The visitor's model files, said in a line (the whole list in its title). */
@@ -565,12 +617,13 @@ dd {
   pointer-events: none;
 }
 
+/* In the page's own font, symbols (vx, xz) as words (Wavefield, Slices + |v|): monospace,
+   they read as code, and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. */
 .segmented span {
   display: block;
-  padding: 4px 0;
+  padding: 5px 0;
   text-align: center;
   cursor: pointer;
-  font-family: var(--mono);
 }
 
 .segmented label + label span {
@@ -673,7 +726,7 @@ canvas.trace {
 }
 
 .gather-tools .segmented span {
-  padding: 4px 10px;
+  padding: 5px 10px;
 }
 
 .trace-panel {
@@ -943,7 +996,7 @@ button.loop {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 8px;
+  padding: 6px 10px 6px 8px;
   font-size: 13px;
 }
 
@@ -1170,25 +1223,32 @@ a {
   color: var(--warn);
 }
 
-/* The settings form. */
+/* The settings form: its groups (Grid, Time, …) headed and ruled off, not boxes inside the
+   tab's box, which took 22 px of each field's width in a 320 px sidebar. The legend floats,
+   so the rule runs whole above it rather than broken round it; whatever follows clears it. */
 fieldset {
-  margin: 0 0 10px;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 legend {
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 12px;
+  float: left;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+}
+
+legend + * {
+  clear: both;
 }
 
 .trio,
-.pair,
 .grid2 {
   display: grid;
   gap: 6px 8px;
@@ -1199,13 +1259,31 @@ legend {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.pair,
 .grid2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* The moment tensor's six values in two columns, the diagonal down the first and the rest
+   down the second: a fault's tensor has values like -8.660254e13, which three columns cut. */
+.trio.tensor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+}
+
+/* A size too long for its field shows that it is cut, not a shorter number. */
+input[data-big] {
+  text-overflow: ellipsis;
+}
+
+/* A table's cells show numbers as sizes do (1e9), but are cut as before: their values
+   overflow by a pixel at most (loh3's qp of 155.9 at 320 px), which "…" would make a
+   figure or two. */
+td input[data-big] {
+  text-overflow: clip;
+}
+
 .trio label,
-.pair label,
 .grid2 label {
   display: flex;
   flex-direction: column;
@@ -1214,16 +1292,170 @@ legend {
   font-size: 12px;
 }
 
-label.inline {
+/* A field and its help (help.js): its name and the ⓘ after it on one line (.name-line), its
+   controls, and the help under them all. A .line has its control beside the name, a .group
+   its controls under it, a .check is a check box's line. */
+.name-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* A name that wraps keeps its ⓘ after its last word, not at the column's end. */
+.line .name-line,
+.group .name-line {
+  display: block;
+}
+
+.line .name-line .help-button,
+.group .name-line .help-button {
+  margin-left: 2px;
+  vertical-align: middle;
+}
+
+.line {
   display: grid;
-  grid-template-columns: 1fr 110px;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 2px 8px;
   align-items: center;
   margin-bottom: 6px;
 }
 
-label.inline select {
+.line select {
   width: 100%;
+}
+
+/* A select whose words need more than 110 px: "Moment tensor" is 106 px in DejaVu Sans, and a
+   closed select shows its width less 36. */
+.line.wide {
+  grid-template-columns: minmax(0, 1fr) 150px;
+}
+
+/* A select's column grows to its widest option where that needs more: with the spacing a
+   reader may set (WCAG 1.4.12: letters 0.12 em apart, words 0.16 em) "Moment tensor" takes
+   130 px and "optimised" 84, past the 114 and 74 shown, and the closed select read "Moment
+   tens". At the page's own spacing every option fits, so the columns are as above. */
+.line:has(> select) {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, max-content);
+}
+
+.line.wide:has(> select) {
+  grid-template-columns: minmax(0, 1fr) minmax(150px, max-content);
+}
+
+.line > .hint,
+.line > .help {
+  grid-column: 1 / -1;
+}
+
+.line > .hint {
+  margin: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.group .trio,
+.group .row,
+.group table.rows {
+  margin: 0;
+}
+
+.group > button {
+  align-self: flex-start;
+}
+
+.check .check-line {
+  margin: 0;
+}
+
+/* The ⓘ: a ring round an "i", drawn rather than the character, which CI's DejaVu Sans
+   hasn't got; a button of 24 px, WCAG 2.5.8's least, and 44 under a finger (2.5.5, below).
+   Filled while its help shows. */
+.help-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+
+.help-button:hover {
+  color: var(--ink);
+}
+
+.help-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: italic 700 11px/1 Georgia, "DejaVu Serif", serif;
+}
+
+.hint .help-mark {
+  vertical-align: -3px;
+  color: var(--muted);
+}
+
+.help-button[aria-expanded="true"] .help-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+}
+
+/* A field's help, open: in the muted ink (4.5:1 and more on the panel, light and dark),
+   set off by a rule. */
+.help {
+  margin: 2px 0 6px;
+  padding: 2px 0 2px 8px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* How well the grid samples the waves (form.js's showAccuracy): the badge's word says it;
+   its dot and edges only repeat it in colour (WCAG 1.4.1). */
+.accuracy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin: 8px 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.accuracy:has(.badge[data-level="short"]) {
+  border-color: var(--accent);
+}
+
+.accuracy-name {
+  font-weight: 600;
+}
+
+.accuracy-said {
+  flex-basis: 100%;
+}
+
+/* The plan of the text before, while the new one's model files arrive: dimmed, but read
+   at 4.5:1 still (WCAG 1.4.3; a status, not a control that is off), 5.9:1 light and 7.2:1
+   dark, where 0.45 gave 2.8 and 3.8. */
+.accuracy[data-pending="true"] {
+  opacity: 0.7;
 }
 
 .check-line {
@@ -1244,7 +1476,6 @@ label.inline select {
   display: flex;
   gap: 4px;
   align-items: center;
-  font-family: var(--mono);
 }
 
 fieldset .field {
@@ -1292,18 +1523,27 @@ table.rows button {
   padding: 2px 0;
 }
 
-/* Too narrow for a sphere's seven numbers in a row (the sidebar, a phone): each sphere is a
-   card of two rows, each number under its name, the header kept for screen readers alone. */
+/* Too narrow for a sphere's nine numbers in a row (the sidebar, a phone, a window up to
+   about 660 px, where a row gave each under 64 px): each sphere is a card of three rows,
+   each number under its name, its quality factors and remove button the last, the header
+   kept for screen readers alone. A layer's six too, whose numbers a row of four beside the
+   button cut short at 320 px ("300" of 3000): its speeds and density in a row, its quality
+   factors and the button under them. Each name shown is in the input's own (form.js's
+   LAYER_COLUMNS, SPHERE_COLUMNS: "x (m)" in "Sphere 1, centre x (m)"), so a voice user can
+   say what they see (WCAG 2.5.3). */
 #model-fields {
   container-type: inline-size;
 }
 
-@container (max-width: 440px) {
+@container (max-width: 600px) {
+  #layers,
+  #layers tbody,
   #spheres,
   #spheres tbody {
     display: block;
   }
 
+  #layers thead,
   #spheres thead {
     position: absolute;
     width: 1px;
@@ -1313,6 +1553,7 @@ table.rows button {
     white-space: nowrap;
   }
 
+  #layers tr,
   #spheres tr {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1320,10 +1561,13 @@ table.rows button {
     padding: 4px 0 6px;
   }
 
+  #layers tr + tr,
   #spheres tr + tr {
     border-top: 1px solid var(--line);
   }
 
+  #layers td,
+  #layers td:last-child,
   #spheres td,
   #spheres td:last-child {
     display: flex;
@@ -1334,9 +1578,39 @@ table.rows button {
     padding: 0;
   }
 
+  #layers td::before,
   #spheres td::before {
     color: var(--muted);
     font-size: 11px;
+  }
+
+  #layers td:nth-child(1)::before {
+    content: "top (m)";
+  }
+
+  #layers td:nth-child(2)::before {
+    content: "vp (m/s)";
+  }
+
+  #layers td:nth-child(3)::before {
+    content: "vs (m/s)";
+  }
+
+  #layers td:nth-child(4)::before {
+    content: "ρ (kg/m³)";
+  }
+
+  #layers td:nth-child(5)::before {
+    content: "qp";
+  }
+
+  #layers td:nth-child(6)::before {
+    content: "qs";
+  }
+
+  #layers td:last-child {
+    grid-column: 4;
+    align-items: flex-end;
   }
 
   #spheres td:nth-child(1)::before {
@@ -1367,8 +1641,236 @@ table.rows button {
     content: "ρ (kg/m³)";
   }
 
+  #spheres td:nth-child(8) {
+    grid-column: 1;
+  }
+
+  #spheres td:nth-child(8)::before {
+    content: "qp";
+  }
+
+  #spheres td:nth-child(9)::before {
+    content: "qs";
+  }
+
   #spheres td:last-child {
+    grid-column: 4;
     align-items: flex-end;
+  }
+}
+
+/* A snapshot is a card: its name and remove button on a line, its fields two by two (each
+   name over its field, as .grid2 has them), its formats under them. An inversion's stage is
+   one too, its misfit across the card under its corner and iterations. */
+.snapshot,
+.stage {
+  padding: 4px 0 6px;
+}
+
+.snapshot + .snapshot,
+.stage + .stage {
+  border-top: 1px solid var(--line);
+}
+
+.snapshot-head,
+.stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.snapshot-head button,
+.stage-head button {
+  width: 24px;
+  padding: 2px 0;
+}
+
+.snapshot .grid2,
+.stage .grid2 {
+  margin-bottom: 4px;
+}
+
+.stage .across {
+  grid-column: 1 / -1;
+}
+
+.stage > .hint {
+  margin: 0;
+}
+
+/* The receivers' lines and points as cards too, in the sidebar and on a phone: a line's
+   ends a row each and its count under them, its remove button beside the count; a point's
+   three numbers and its button in a row, as a layer's. The names as for the model's. */
+#receiver-fields {
+  container-type: inline-size;
+}
+
+@container (max-width: 440px) {
+  #receiver-lines,
+  #receiver-lines tbody,
+  #receiver-points,
+  #receiver-points tbody {
+    display: block;
+  }
+
+  #receiver-lines thead,
+  #receiver-points thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  #receiver-lines tr,
+  #receiver-points tr {
+    display: grid;
+    gap: 2px 4px;
+    padding: 4px 0 6px;
+  }
+
+  #receiver-lines tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #receiver-points tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  #receiver-lines tr + tr,
+  #receiver-points tr + tr {
+    border-top: 1px solid var(--line);
+  }
+
+  #receiver-lines td,
+  #receiver-lines td:last-child,
+  #receiver-points td,
+  #receiver-points td:last-child {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 1px;
+    width: auto;
+    padding: 0;
+  }
+
+  #receiver-lines td::before,
+  #receiver-points td::before {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  #receiver-lines td:nth-child(1)::before {
+    content: "from x (m)";
+  }
+
+  #receiver-lines td:nth-child(2)::before {
+    content: "from y (m)";
+  }
+
+  #receiver-lines td:nth-child(3)::before {
+    content: "from z (m)";
+  }
+
+  #receiver-lines td:nth-child(4)::before {
+    content: "to x (m)";
+  }
+
+  #receiver-lines td:nth-child(5)::before {
+    content: "to y (m)";
+  }
+
+  #receiver-lines td:nth-child(6)::before {
+    content: "to z (m)";
+  }
+
+  #receiver-lines td:nth-child(7)::before {
+    content: "count";
+  }
+
+  #receiver-lines td:last-child {
+    grid-column: 3;
+    align-items: flex-end;
+  }
+
+  #receiver-points td:nth-child(1)::before {
+    content: "x (m)";
+  }
+
+  #receiver-points td:nth-child(2)::before {
+    content: "y (m)";
+  }
+
+  #receiver-points td:nth-child(3)::before {
+    content: "z (m)";
+  }
+
+  #receiver-points td:last-child {
+    grid-column: 4;
+    align-items: flex-end;
+  }
+}
+
+/* Under a finger, the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5, Target
+   Size (Enhanced); 2.5.8's 24 is the floor): buttons, selects and fields, the ⓘ, the summaries
+   and the labels of check boxes and radio buttons, which take a tap for them. */
+@media (pointer: coarse) {
+  #panel-settings button,
+  #panel-fwi button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #panel-settings select,
+  #panel-fwi select,
+  #panel-settings input[type="number"],
+  #panel-fwi input[type="number"],
+  #panel-settings input:not([type]) {
+    min-height: 44px;
+  }
+
+  .help-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  #panel-settings .check-line,
+  #panel-fwi .check-line,
+  #panel-settings .checks label,
+  #panel-fwi .checks label {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #panel-settings .segmented span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  #panel-settings details summary,
+  #panel-fwi details summary {
+    padding: 12px 0;
+  }
+
+  #panel-settings a {
+    display: inline-block;
+    min-height: 44px;
+    padding: 12px 0;
+  }
+
+  table.rows th:last-child,
+  table.rows td:last-child {
+    width: 46px;
+  }
+
+  table.rows button {
+    width: 44px;
   }
 }
 
@@ -1379,6 +1881,45 @@ textarea.short {
 /* The steps as a script, where the clipboard couldn't take them. */
 textarea.script-text {
   height: auto;
+}
+
+/* Under the configuration's editor, why it doesn't read and Show, in a row; no room taken
+   while it reads, the status line kept (empty) so that it is heard when it fills. */
+.editor-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+
+.editor-error:has(#editor-error:empty) {
+  margin: 0;
+}
+
+#editor-error {
+  margin: 0;
+  color: var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Under the configuration's editor: Copy link, and the annotated examples across from it. */
+.share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.share .hint {
+  margin: 0;
+}
+
+/* The link, where the clipboard couldn't take it: wrapped anywhere, it has no spaces. */
+#share-text {
+  word-break: break-all;
 }
 
 /* The inversion. */
@@ -1417,6 +1958,13 @@ table.history td {
   min-width: 120px;
 }
 
+/* The inversion's parameters, five where the model attenuates (1/Qp, 1/Qs): a share of the
+   least width each would leave its name touching the next. Only the sides: the height stays
+   the other switches'. */
+#inversion-panel .segmented span {
+  padding-inline: 6px;
+}
+
 .toolbar input[type="range"] {
   flex: 1;
   min-width: 120px;
@@ -1427,14 +1975,68 @@ canvas.misfit {
   margin-top: 12px;
 }
 
+/* Where the inversion spans the pictures' width (below), its misfit by iteration goes
+   beside its model rather than across the whole width under it, a chart of a few points
+   200 px tall: the title and the toolbar across both, the model, its scale and its note down
+   the first column. */
+@media (min-width: 1200px) {
+  #inversion-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 20px;
+    align-content: start;
+  }
+
+  #inversion-panel > * {
+    grid-column: 1;
+  }
+
+  #inversion-panel > figcaption,
+  #inversion-panel > .toolbar {
+    grid-column: 1 / -1;
+  }
+
+  #inversion-panel > canvas.misfit {
+    grid-column: 2;
+    grid-row: 3 / span 3;
+    align-self: start;
+    height: 240px;
+    margin-top: 0;
+  }
+}
+
+/* On the FWI tab, the inversion's pictures come first, once there are any, and the run's
+   section and gather under them: the inversion is what that tab's controls change, and on a
+   laptop its picture was below the fold under a section of the starting model.
+   The open tab is read from main's data-tab (app.js's showTab), not from the tabs through
+   main:has(#tab-fwi[aria-selected="true"]): with that, Chromium took 4.5 times as long over
+   every style recalculation while a run drew (1.44 s against 0.32 s over the first example's
+   run), and on a slow runner the page's tests clicked Pause after the run had ended. */
+main[data-tab="fwi"] #inversion-panel {
+  order: -1;
+}
+
+@media (min-width: 1200px) {
+  main[data-tab="fwi"] #inversion-panel {
+    grid-row: 1;
+  }
+
+  main[data-tab="fwi"] .views > :first-child,
+  main[data-tab="fwi"] #gather-panel {
+    grid-row: 2;
+  }
+}
+
 .legend .bar[data-scale="sequential"] {
   background: linear-gradient(to right, #440154, #3a528b, #20908d, #5ec962, #fde725);
 }
 
-/* The Plan tab: wider beside the pictures where the screen has room, since its commands are
-   long and its facts read best a line each. */
+/* The tabs that edit and plan, wider beside the pictures where the screen has room: the
+   Plan tab's commands are long and its facts read best a line each, and the Settings and FWI
+   tabs' forms and editors are long columns of fields that were each squeezed into 320 px
+   beside a window of nothing under the pictures. The Run tab keeps the pictures large. */
 @media (min-width: 1100px) {
-  main:has(.tab-panel[data-panel="plan"]:not([hidden])) {
+  main:is([data-tab="settings"], [data-tab="fwi"], [data-tab="plan"]) {
     grid-template-columns: 440px minmax(0, 1fr);
   }
 }
