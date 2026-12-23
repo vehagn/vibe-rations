@@ -1313,6 +1313,8 @@ function showTab(name) {
     tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
   }
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
+  // The layout by tab (style.css) reads this, not the tabs through `:has()`: see there.
+  $("main").dataset.tab = name;
   if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
   try {

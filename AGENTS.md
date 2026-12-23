@@ -410,21 +410,30 @@ doesn't show.
   px across**, as the Plan tab already did, beside a window of nothing under the pictures: a
   grid field 131 px wide where it was 84, the editor 410 where it was 290; the Run tab keeps
   320 (400 from 1600), so the pictures stay large while watching. (3) **On the FWI tab the
-  inversion's pictures come first** (CSS `order` and grid rows under
-  `:has(#tab-fwi[aria-selected="true"])`), above a section of the starting model, and from
-  1200 px its misfit chart sits beside its model, 240 px tall, rather than 200 px across the
-  whole width under it. (4) **The switches are in the page's font**: monospace was kept for
-  symbols (vx, xz) and `.words` for words, but the Picture, Show and gather switches were
-  words in monospace, and "Slices + |v|" wrapped onto two lines in a laptop's sidebar.
-  Checks' labels likewise. (5) **Fields, selects, buttons and switches are 32 px tall** with
-  a mouse (they were 28–34), and under a finger what the coarse pointer's rules give, as
-  before. (6) **The Settings tab's groups are headed and ruled off**, not boxes inside the
-  tab's box: the legend floats, so the rule runs whole above it, and the fields gain the 22
-  px the fieldset's border and padding took. (7) The favicon's wave beside the name. (8) **A
-  narrow axis keeps two ticks at least** (plot.js's `ticks`): the gather at 290 px had "0"
-  alone under its offsets, the step of 500 m for −420 to 420 leaving one; it takes the next
-  shorter step. 342 of 343 page tests passed before and after (one skipped), in Inter and in
-  CI's DejaVu Sans; four changed on purpose (the "Look for" place, the sidebar's 440 px, the
+  inversion's pictures come first** (CSS `order` and grid rows under `main[data-tab="fwi"]`,
+  which `showTab` sets), above a section of the starting model, and from 1200 px its misfit
+  chart sits beside its model, 240 px tall, rather than 200 px across the whole width under
+  it. (4) **The switches are in the page's font**: monospace was kept for symbols (vx, xz)
+  and `.words` for words, but the Picture, Show and gather switches were words in monospace,
+  and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. Checks' labels likewise.
+  (5) **Fields, selects, buttons and switches are 32 px tall** with a mouse (they were
+  28–34), and under a finger what the coarse pointer's rules give, as before. (6) **The
+  Settings tab's groups are headed and ruled off**, not boxes inside the tab's box: the
+  legend floats, so the rule runs whole above it, and the fields gain the 22 px the
+  fieldset's border and padding took. (7) The favicon's wave beside the name. (8) **A narrow
+  axis keeps two ticks at least** (plot.js's `ticks`): the gather at 290 px had "0" alone
+  under its offsets, the step of 500 m for −420 to 420 leaving one; it takes the next
+  shorter step. (9) **The layout by tab reads `main`'s `data-tab`, never the tabs through
+  `:has()`**: keyed first on `main:has(#tab-fwi[aria-selected="true"])`, every style
+  recalculation took 4.5 times as long in Chromium while a run drew (1.44 s against 0.32 s
+  over the first example's run, as many of them), the page looking and behaving the same;
+  and CI's runners, the suite taking 418 and 473 s where main's took 331, clicked Pause
+  after the first example's paced run had ended, in up to four tests at once. The Plan tab's
+  440 px, under `:has(.tab-panel[data-panel="plan"]:not([hidden]))`, cost little; read from
+  `data-tab` the whole run's recalculations take 0.13–0.15 s. Measure a selector's cost over
+  a run with the DevTools protocol's `Performance.getMetrics` (`RecalcStyleDuration`), not
+  by eye. 342 of 343 page tests passed before and after (one skipped), in Inter and in CI's
+  DejaVu Sans; four changed on purpose (the "Look for" place, the sidebar's 440 px, the
   misfit chart moving from beside the model to under it as the window narrows, which made it
   wider, not narrower).
 

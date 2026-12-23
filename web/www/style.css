@@ -2007,18 +2007,22 @@ canvas.misfit {
 
 /* On the FWI tab, the inversion's pictures come first, once there are any, and the run's
    section and gather under them: the inversion is what that tab's controls change, and on a
-   laptop its picture was below the fold under a section of the starting model. */
-main:has(#tab-fwi[aria-selected="true"]) #inversion-panel {
+   laptop its picture was below the fold under a section of the starting model.
+   The open tab is read from main's data-tab (app.js's showTab), not from the tabs through
+   main:has(#tab-fwi[aria-selected="true"]): with that, Chromium took 4.5 times as long over
+   every style recalculation while a run drew (1.44 s against 0.32 s over the first example's
+   run), and on a slow runner the page's tests clicked Pause after the run had ended. */
+main[data-tab="fwi"] #inversion-panel {
   order: -1;
 }
 
 @media (min-width: 1200px) {
-  main:has(#tab-fwi[aria-selected="true"]) #inversion-panel {
+  main[data-tab="fwi"] #inversion-panel {
     grid-row: 1;
   }
 
-  main:has(#tab-fwi[aria-selected="true"]) .views > :first-child,
-  main:has(#tab-fwi[aria-selected="true"]) #gather-panel {
+  main[data-tab="fwi"] .views > :first-child,
+  main[data-tab="fwi"] #gather-panel {
     grid-row: 2;
   }
 }
@@ -2032,7 +2036,7 @@ main:has(#tab-fwi[aria-selected="true"]) #inversion-panel {
    tabs' forms and editors are long columns of fields that were each squeezed into 320 px
    beside a window of nothing under the pictures. The Run tab keeps the pictures large. */
 @media (min-width: 1100px) {
-  main:has(.tab-panel:is([data-panel="settings"], [data-panel="fwi"], [data-panel="plan"]):not([hidden])) {
+  main:is([data-tab="settings"], [data-tab="fwi"], [data-tab="plan"]) {
     grid-template-columns: 440px minmax(0, 1fr);
   }
 }

@@ -1269,7 +1269,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
 - **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
-  Settings, FWI or Plan tab open from 1100) is a column three times a laptop's window, so from 861 px across
+  Settings, FWI or Plan tab open from 1100, read from `main`'s `data-tab`, which `showTab`
+  sets: keyed on a `:has()` over `main`, every style recalculation while a run drew took 4.5
+  times as long, AGENTS.md's "The page's look, refreshed") is a column three times a laptop's window, so from 861 px across
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
