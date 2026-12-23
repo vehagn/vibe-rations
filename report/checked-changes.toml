@@ -421,6 +421,25 @@ usage/explosion/memory.txt that gives the machine's free memory."""
 [[change]]
 path = "src"
 before = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
+after = "b739da86112fa0340535de5e778b1b9e9c8082c2"
+commit = "258b712ea685edc6431294025c13f1055122927b"
+what = """B3: a run server's page sets nothing up before Run, and its Run makes the run. In src \
+only the server's answer to a run made with a client's key (`POST /api/runs?key=`, \
+src/server.rs's create_keyed): the run that key made, while it is kept, so a request tried \
+again after its answer was lost makes one run. Nothing that a run, a gradient, a Hessian \
+product or an inversion computes changed."""
+checked = """On 23 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+4d32e5f, the branch on main's 4aa8056: every file was the committed one byte for byte apart \
+from provenance.json and the line of usage/explosion/memory.txt that gives the machine's \
+free memory."""
+
+[[change]]
+path = "src"
+before = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
 after = "e3674e2436f5024aeb94baa6cd40d55f660321cb"
 commit = "6b5903dbd793c93657b93567c99424bbb68940f2"
 what = """Paper 2's parametrisations and noise, joined to main (the merge of main, at PR 52, into \

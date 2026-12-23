@@ -4,7 +4,7 @@
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
 // and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
-import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, serverInfo } from "./remote.js";
+import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, sendingWords, serverInfo } from "./remote.js";
 import {
   ready as configReady,
   browserMemory,
@@ -17,6 +17,7 @@ import {
   modelFiles,
   modelOf,
   plan,
+  planned,
   withPrefix,
   readSettings,
   sizeOf,
@@ -127,6 +128,10 @@ function chosenTheme() {
 
 const state = {
   info: null,
+  // What the info list says of how the configuration is shown before Run (remote.js's `note`:
+  // set up on the server to show it, a plane's model drawn once Run sets the run up), until
+  // the run runs, when it is no longer so.
+  infoNote: null,
   running: false,
   // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
   // the page colours them (gain, map), which the solver never hears of.
@@ -187,8 +192,10 @@ const state = {
   // the page was opened with wasn't, under the example set up in its place.
   notice: null,
   // A link's configuration put in the editor on a run server's page and not set up there
-  // until applied (`openShared`), which the Apply bar says while it is the text.
+  // until applied, as the page can't plan it (`openShared`), which the Apply bar says while it
+  // is the text; and one being planned to find out, the Apply bar hidden meanwhile.
   linkWaits: null,
+  linkPlanning: null,
   // The run on the server, and the inversion there, for the commands; and the one of them the
   // list of the server's runs shows, the one set up or attached last.
   runId: null,
@@ -262,7 +269,11 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   worker?.terminate();
   const url = new URL("./worker.js", import.meta.url);
   url.searchParams.set("threads", threads);
-  const solver = kind === "server" ? new RemoteSolver() : new Worker(url, { type: "module" });
+  // The server's solver shows a configuration as planned here, with its model files, until Run.
+  const solver =
+    kind === "server"
+      ? new RemoteSolver({ planned: async (text, options) => planned(text, await files.all(modelFiles(text)), options) })
+      : new Worker(url, { type: "module" });
   worker = solver;
   counted(solver);
   // The browser's inversion was this solver's configuration's; the server keeps its own.
@@ -442,7 +453,7 @@ const on = {
     } else state.restarting = null;
     state.switched = true;
   },
-  loaded({ info, toml, name, id }) {
+  loaded({ info, toml, name, id, note }) {
     if (toml !== undefined) {
       // An attached run: show its configuration, and its example if it is one, where it looks.
       state.fresh = true;
@@ -469,7 +480,8 @@ const on = {
     const fresh = state.fresh;
     setupView(info, { fresh });
     state.fresh = false;
-    showInfo(info);
+    state.infoNote = note ?? null;
+    showInfo(info, note);
     state.step = 0;
     state.totalSteps = info.steps;
     state.done = false;
@@ -491,6 +503,28 @@ const on = {
       if (document.hidden) state.autoplay = state.setups;
       else ask("run");
     }
+  },
+  /// The first Run of a configuration on the server has made its run and started it: the run
+  /// the page is on from now on, with the server's info, which may count other steps than the
+  /// plan where spheres hide a layer (AGENTS.md, "The model before Run is planned on the page").
+  started({ id, info }) {
+    state.runId = state.listed = id;
+    setInfo(info);
+    state.infoNote = null;
+    showInfo(info);
+    state.totalSteps = info.steps;
+    state.done = false;
+    updateProgress({ step: state.step, totalSteps: info.steps, time: state.progress?.time ?? 0, speed: 0 });
+    refreshRuns();
+    refreshPlan();
+  },
+  /// Run's model files on their way to the server, once they have taken a second: which one,
+  /// its name cut to the status line's room (`statusRoom`), or counted, or, where not even
+  /// that fits (a phone's header in a wide font), the set-up's word alone; then the set-up.
+  sending({ file, index, count }) {
+    if (!state.running) return;
+    const { room, width } = statusRoom();
+    setStatus("busy", (file && sendingWords({ file, index, count }, room, width)) || "Setting up");
   },
   state({ running, done, id, forgotten }) {
     // Asked to run a run the solver has let go, never started and gone from the server or
@@ -517,6 +551,12 @@ const on = {
       askServerInfo().then(refreshPlan);
     }
     state.running = running;
+    // Running, the run is no longer only set up to show the configuration, as the info list's
+    // note said: a run set up so is resumed, with no new info to show in its place.
+    if (running && state.infoNote) {
+      state.infoNote = null;
+      showInfo(state.info);
+    }
     // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
     // under way, or one that failed), there is no run to run again or resume.
     state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
@@ -649,6 +689,7 @@ const on = {
       view: "The picture failed",
       download: "The download failed",
       delete: "The run wasn't deleted",
+      start: "The run didn't start",
     }[during];
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
@@ -666,6 +707,8 @@ const on = {
       if (state.compute === "server") refreshRuns();
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
+    // Refused by the server at Run: nothing is left there, and Run can be pressed again.
+    if (during === "start") setStatus("error", "Not started");
     if (during === "run" && /blew up/.test(message)) {
       state.energy.blewUp = true;
       drawSpark();
@@ -957,12 +1000,42 @@ function refuseLink(why) {
 
 /// A configuration from a link, set up as an opened file is (`openConfiguration`): listed
 /// under "Yours" and chosen, edited from scratch, and set up where it looks. On a run
-/// server's page it waits for Apply, as an edit does: whoever sent the link chose its size,
-/// not whoever opens it, and a run set up there takes the server's memory, which other
-/// people's runs share (short of it, the server lets their finished runs' wavefields go
-/// first), so nothing is asked of the server until the visitor asks. It stays in the
-/// address, so a reload opens it again.
-const openShared = (text) => openConfiguration(SHARED, text, [], { setUp: state.compute !== "server" });
+/// server's page too, as set up there is planned on the page and asks nothing of the server
+/// until Run (remote.js's `load`), unless the page can't plan it (`serverDecides`): that one
+/// the server would set up, paused, to show it, so it waits for Apply, as an edit does.
+/// Whoever sent the link chose its size, not whoever opens it, and a run set up there takes
+/// the server's memory, which other people's runs share (short of it, the server lets their
+/// finished runs' wavefields go first), so nothing is asked of the server until the visitor
+/// asks. It stays in the address, so a reload opens it again.
+async function openShared(text) {
+  if (state.compute !== "server") return openConfiguration(SHARED, text, []);
+  // Shown first, with the model files the visitor opened for it, which its plan takes.
+  openConfiguration(SHARED, text, [], { setUp: false });
+  const ticket = exampleLoads;
+  state.linkPlanning = text;
+  markEdited();
+  // Anything put in its place since (an example, a file, Apply, another link) or an edit
+  // has the last word.
+  const current = () => ticket === exampleLoads && editor().value === text;
+  const waits = await serverDecides(text, () => !current());
+  if (state.linkPlanning === text) state.linkPlanning = null;
+  if (waits || !current()) return markEdited();
+  load(text, { fresh: true });
+}
+
+/// Whether the page can't plan `text` though it may run (config.js's `planned`, its error's
+/// `fallback`): model files too large for its WebAssembly, or layers that are unphysical under
+/// spheres that may hide them. A run server's page would set such a configuration up on the
+/// server to show it (remote.js's `setUpToShow`). Any other refusal is said by the set-up, as
+/// in the browser. The plan and the survey it makes are planned()'s next, not made again.
+async function serverDecides(text, abandoned) {
+  try {
+    (await planned(text, await files.all(modelFiles(text)), { abandoned })).free();
+    return false;
+  } catch (e) {
+    return Boolean(e?.fallback);
+  }
+}
 
 // A link pasted over the page's own address changes only its hash: no reload, so it is opened
 // here. The page's own changes to the hash (Copy link) go through replaceState, which fires
@@ -1078,9 +1151,9 @@ function edited({ wait = 0 } = {}) {
 /// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
 /// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
 /// up there is nothing to revert to. A link's configuration waiting on a run server's page
-/// says why it waits.
+/// says why it waits, and one being planned to find out whether it must shows nothing yet.
 function markEdited() {
-  $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  $("#changes").hidden = state.linkPlanning === editor().value || sameRun(editor().value, state.loading ?? state.loaded ?? "");
   writeText($("#changes-said"), state.linkWaits === editor().value ? "From a link, not set up yet" : "Edited, not applied yet");
   $("#revert").hidden = state.loaded === null;
 }
@@ -1692,7 +1765,13 @@ function ask(type) {
   }
   state.running = type === "run";
   state.asked = (state.requests += 1);
+  // Asked to run, the button pauses (or, on a run server before its start, calls Run off), so
+  // it says so at once, as the run bar's does: a run server makes the run at the first Run,
+  // which takes seconds, and the button read "Run" meanwhile.
+  if (type === "run") $("#run").textContent = "Pause";
   if (type === "run") state.lead = "run";
+  // The first Run of a configuration on the server makes its run there, which takes a moment.
+  if (type === "run" && state.compute === "server" && !state.runId && state.info) setStatus("busy", "Setting up");
   // The browser's inversion has a worker of its own: it stops after the unit under way.
   if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
   const until = type === "run" ? debug?.stop ?? undefined : undefined;
@@ -2833,8 +2912,10 @@ function setInfo(info) {
   syncMoveSource();
 }
 
-/// The run's grid, model and accuracy; none (null) when nothing is set up.
-function showInfo(info) {
+/// The run's grid, model and accuracy; none (null) when nothing is set up. `note`: what the
+/// server's solver says of how it is shown (remote.js: set up on the server to show it, or a
+/// plane too large for the page to draw the model under before Run).
+function showInfo(info, note = null) {
   if (!info) {
     $("#info").replaceChildren();
     $("#warnings").replaceChildren();
@@ -2865,6 +2946,7 @@ function showInfo(info) {
     ["Memory", formatBytes(info.memory_bytes)],
     // What steps it: the compiled update loops (plain, or AVX2 on the server's CPU), or a GPU.
     ["Kernels", info.device ?? `${info.kernels} loops`],
+    ...(note ? [["Note", note]] : []),
   ];
   $("#info").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));
@@ -2903,6 +2985,22 @@ function updateProgress(progress) {
 
 /// The status line, a live region: the same text again isn't written, or a screen reader may
 /// announce it again (server mode reports "Running" on every poll).
+/// The room the status line has for words, in its font (`width`): no more than the widest it
+/// says otherwise ("Starting the solver again"), and on a phone, where it shares a line with
+/// the page's name, no more than leaves the name its letters and the column's gap after them
+/// (the status's right edge stays put, its dot before the words).
+function statusRoom() {
+  const status = $("#status");
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = getComputedStyle(status).font;
+  const width = (text) => ctx.measureText(text).width;
+  const name = document.createRange();
+  name.selectNodeContents($(".brand h1"));
+  const dot = parseFloat(getComputedStyle(status, "::before").width) + parseFloat(getComputedStyle(status).columnGap);
+  const beside = status.getBoundingClientRect().right - name.getBoundingClientRect().right - parseFloat(getComputedStyle($("header")).columnGap) - dot;
+  return { room: Math.min(width("Starting the solver again"), beside), width };
+}
+
 function setStatus(kind, text) {
   const status = $("#status");
   status.dataset.kind = kind;

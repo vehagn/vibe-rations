@@ -18,6 +18,7 @@ use vibe_rations::simulation::Simulation;
 use vibe_rations::view::{self, InversionView, View};
 use wasm_bindgen::prelude::*;
 
+pub mod planned;
 pub mod settings;
 
 #[wasm_bindgen]
@@ -245,10 +246,23 @@ impl Traces {
 }
 
 /// The model files a configuration names (`Simulator.modelFiles`), by those names, as the
-/// page fetched them.
+/// page fetched them, and which files they are: a number no other `ModelFiles` has had, new
+/// with each file added, by which a [`Planned`] knows the files it was planned from.
 #[wasm_bindgen]
-#[derive(Default)]
-pub struct ModelFiles(Vec<(String, Vec<u8>)>);
+pub struct ModelFiles(Vec<(String, Vec<u8>)>, u64);
+
+/// The number the next `ModelFiles`, or the next file added to one, takes.
+static FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_files() -> u64 {
+    FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for ModelFiles {
+    fn default() -> Self {
+        ModelFiles(Vec::new(), next_files())
+    }
+}
 
 #[wasm_bindgen]
 impl ModelFiles {
@@ -260,6 +274,7 @@ impl ModelFiles {
     /// Adds the `.npy` file the configuration calls `name`.
     pub fn add(&mut self, name: String, bytes: Vec<u8>) {
         self.0.push((name, bytes));
+        self.1 = next_files();
     }
 }
 
@@ -607,6 +622,116 @@ pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
     let cfg = Config::from_toml(config)?;
     let preview = memory::preview(&cfg, Files::Memory(files))?;
     Ok(serde_json::to_string(&preview)?)
+}
+
+/// A run planned before anything is set up ([`planned::Planned`]): the info, the model under
+/// a plane and the traces a set-up would show before its first step, for a page that leaves
+/// setting it up to a run server until Run.
+#[wasm_bindgen]
+pub struct Planned(planned::Planned);
+
+/// What a refusal [`Planned::new`] leaves to the set-up ([`planned::ServerDecides`]) begins
+/// with; config.js's `planned` knows it.
+const SERVER_DECIDES: &str = "the server decides: ";
+
+/// A planner's refusal in words, one left to the set-up marked ([`SERVER_DECIDES`]).
+fn refused(e: anyhow::Error) -> JsError {
+    match e.is::<planned::ServerDecides>() {
+        true => JsError::new(&format!("{SERVER_DECIDES}{e:#}")),
+        false => js(e),
+    }
+}
+
+/// A run being planned a part at a time ([`planned::Planning`]): what [`Planned::new`] does,
+/// with the survey of the model, which reads every node of a whole grid's files, made a few
+/// depths at a time, so that the page can answer between them (config.js's `planned`).
+#[wasm_bindgen]
+pub struct Planning(planned::Planning);
+
+#[wasm_bindgen]
+impl Planning {
+    /// The run `config` describes, its model files from `files`, checked as [`Planned::new`]
+    /// checks it before the survey, in its words. `plan` is [`plan`]'s JSON of the same text
+    /// and files, if made; `ranges`, what [`Planning::ranges`] gave for them, if surveyed:
+    /// then there is nothing to survey.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        config: &str,
+        files: &ModelFiles,
+        plan: Option<String>,
+        ranges: Option<Vec<f64>>,
+    ) -> Result<Planning, JsError> {
+        let ranges = match ranges {
+            None => None,
+            Some(r) if r.len() == 6 => Some(std::array::from_fn(|p| [r[2 * p], r[2 * p + 1]])),
+            Some(r) => return Err(JsError::new(&format!("{} ranges, not 6", r.len()))),
+        };
+        planned::Planning::new(config, files, plan.as_deref(), ranges)
+            .map(Planning)
+            .map_err(refused)
+    }
+
+    /// Surveys up to `depths` depths more, refusing an unphysical node in a set-up's words.
+    /// Whether every depth is surveyed.
+    pub fn survey(&mut self, files: &ModelFiles, depths: usize) -> Result<bool, JsError> {
+        self.0.survey(files, depths).map_err(js)
+    }
+
+    /// vp, vs and ρ's least and largest, six numbers, once surveyed.
+    pub fn ranges(&self) -> Option<Vec<f64>> {
+        self.0.ranges().map(|r| r.concat())
+    }
+
+    /// The run planned, once surveyed, with the plan made if none was given; this planning
+    /// is used up.
+    pub fn finish(self, files: &ModelFiles) -> Result<Planned, JsError> {
+        self.0.finish(files).map(Planned).map_err(js)
+    }
+}
+
+#[wasm_bindgen]
+impl Planned {
+    /// The run `config` describes, its model files from `files`, or what setting it up would
+    /// refuse in its words; one only a set-up can judge is refused in words that begin "the
+    /// server decides: ". `plan` is [`plan`]'s JSON of the same text and files, if made.
+    #[wasm_bindgen(constructor)]
+    pub fn new(config: &str, files: &ModelFiles, plan: Option<String>) -> Result<Planned, JsError> {
+        planned::Planned::new(config, files, plan.as_deref())
+            .map(Planned)
+            .map_err(refused)
+    }
+
+    /// The info a set-up would give (`Simulator.info`'s fields, but those only a set-up
+    /// fills), as JSON.
+    pub fn info(&self) -> String {
+        self.0.info().to_string()
+    }
+
+    /// The plan it was made with, as JSON ([`plan`]'s).
+    pub fn plan(&self) -> String {
+        self.0.plan().to_string()
+    }
+
+    /// The model under `plane` (xy, xz or yz) through node `index`: its shade, then vp, vs
+    /// and ρ, each the plane's nodes row by row from the top, as a run server's `/underlay`
+    /// sends them; none for a plane of more than 4096 × 4096 nodes. `files` must be those it
+    /// was planned from.
+    pub fn underlay(
+        &self,
+        files: &ModelFiles,
+        plane: &str,
+        index: usize,
+    ) -> Result<Option<Vec<f32>>, JsError> {
+        let underlay = self.0.underlay(files, plane, index).map_err(js)?;
+        Ok(underlay.map(|u| [u.shade, u.vp, u.vs, u.rho].concat()))
+    }
+
+    /// The traces of any component as an `.npy` file before the first step: zeros, as
+    /// `Simulator.tracesNpy` gives them.
+    #[wasm_bindgen(js_name = tracesNpy)]
+    pub fn traces_npy(&self) -> Result<Vec<u8>, JsError> {
+        self.0.traces_npy().map_err(js)
+    }
 }
 
 /// What the run a plan describes would hold in the browser, as JSON like

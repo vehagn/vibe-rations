@@ -160,8 +160,10 @@ in the page's address (after `#config=`, compressed as raw DEFLATE by the browse
 `CompressionStream` and written in base64url; a hash isn't sent when the page is fetched)
 and copies that link. Opened, it puts the same text in the editor and sets it up as an
 opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations serve`
-serves, it waits for **Apply** to set the run up on that server ("From a link, not set up
-yet"), since whoever sent the link chose its size and the server's memory is shared. A link
+serves too, planned on the page, and **Run** sets its run up on that server. One the page
+can't plan, which the server would set up to show it, waits for **Apply** ("From a link,
+not set up yet"), since whoever sent the link chose its size and the server's memory is
+shared. A link
 can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
 names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
 refused in words, and the page's example is set up instead. A configuration that doesn't
@@ -987,9 +989,19 @@ and its output files to download (the traces too); **Delete this run…** delete
 server, results and all, once you confirm. With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
-A run started from the page, named after the Plan tab's file, keeps going when the page is
-closed, and so does one started and then paused; the run the page sets up to show a
-configuration, never started, goes with the page: closing it, or setting another
+Choosing a configuration (an example, Apply, an opened file) sets nothing up on the server:
+the page plans it with its own WebAssembly and shows it as the server would before the first
+step (the model under the section, the run's numbers, its empty traces), and the first
+**Run** makes the run there, named after the Plan tab's file ("Setting up", and, once
+sending its model files has taken a second, which one is on its way). A run the server
+can't start now, short of memory or refused as it is set up, is said
+in words ("The run didn't start: …"), leaves nothing there, and Run can be pressed again;
+Pause pressed before the start is sent calls Run off. Only a configuration the page can't
+plan though it may run (model files too large for its WebAssembly, or layers no rock could
+be under spheres that may cover them, which only setting it up can judge) is set up on the
+server, paused, to show it, the info list saying why. A run started from the page keeps
+going when the page is closed, and so does one started and then paused; a run set up to
+show a configuration, never started, goes with the page: closing it, or setting another
 configuration up, has the server forget that run (and only if nobody has started it); a page
 the browser brings back (its back-forward cache) sets it up again, and so does Run once the
 server has forgotten it after an hour without a word about it, or once a restart of the
@@ -998,7 +1010,8 @@ another page's run that a restart interrupted before it started, attached from t
 leaving that run to its page. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
 server answers; a request the server hasn't begun to answer in 20 s counts as a dropped
-connection. The memory line shows what the run needs there, planned on the
+connection (Run's start too, which the server answers once it has set the run up: a longer
+set-up reads "Reconnecting…" until it is done). The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
@@ -1023,7 +1036,8 @@ times a second: about 12% less time, and next to nothing over the network.
 **Runs nobody asks about** are forgotten, which is deleting them, counted from the last
 request about each (its status, pictures, files, a pause…; the list of runs doesn't count):
 a run never started (created, or set up paused and never resumed, as the page sets one up
-to show it) after an hour, and a run started and then paused after a day. A running run is
+to show a configuration it can't plan) after an hour, and a run started and then paused
+after a day. A running run is
 never forgotten, and a finished one (done or failed) is kept until deleted, so a long run
 outlasts the page or the command line that started it. `vibe-rations serve
 --forget-unstarted SECONDS --forget-paused SECONDS` sets the two times. They are counted on
@@ -1035,7 +1049,8 @@ if it was. Each run's status says whether it `started` and when it was last aske
 (`seen`, in seconds since 1970). A client that set a run up and leaves without starting it
 can forget it at once: `POST /api/runs/ID/forget` deletes a run never started, as `DELETE`
 does, and answers 409 for a started one, which it keeps. The page sends it as it goes
-(`pagehide`, with fetch's `keepalive`) for the run it set up and never started.
+(`pagehide`, with fetch's `keepalive`) for a run it made and never started: one its Run made
+whose start isn't sent yet, or one set up to show a configuration.
 
 **The machine.** `GET /api/info` describes the server's machine, for planning runs for it:
 besides the version, the solver's threads and the memory available to a run, `machine` has
@@ -1086,7 +1101,8 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files (each with its length, `Content-Length`: one sent in
+configuration (with a key of the client's, `?key=`, a request sent again after its answer
+was lost is answered the run it made rather than making another), upload its model files (each with its length, `Content-Length`: one sent in
 chunks is refused, since a part cut short would read as the whole), start, pause, resume,
 forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its

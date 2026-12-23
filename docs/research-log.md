@@ -10305,6 +10305,156 @@ draw), then `top_10`, `top_3`, `top_10_fine`, `top_3_fine` and `top_30_fine`;
 `just posterior-calibration start_against_mean` after it, and `grids_apart`. Each case writes
 `draw-<k>.json`, `t-<k>.csv` and `summary.json` into `out/posterior-calibration/<case>/`.
 
+## 2026-12-23 — Nothing on a run server before Run: the run planned on the page
+
+**Question.** A page `vibe-rations serve` serves set a run up on the server, paused, for
+every configuration it showed (an example, an Apply, an opened file), only to show its
+model, its numbers and its empty traces; the server held that run's wavefield until the page
+let it go (another configuration, or the page going) or, failing that, for an hour (D7).
+Headless Chromium against a server found 8 MiB of the server's memory in use after the page
+opened on explosion-2d, then, after each example, 40–41 MiB (explosion), 72 (layered),
+307–308 (loh1), 679 (loh3) and 930 MiB after a link's 301 × 301 × 201 grid was applied, with
+a set-up of up to 1.5 s before the picture. Can the page show what a set-up would show
+before the first step without asking the server for anything, and make the run there at the
+first Run? What does it then show that is the plan's and not a set-up's, and where can it
+not?
+
+**Method.** (1) **A planner on the page** (`web/src/planned.rs`, lib.rs's `Planned` and
+`Planning`, config.js's `planned()`): a run's info, the model under a plane and its traces
+before the first step, from the configuration, its plan (`memory::preview`, which the page
+already made for the memory line) and the model files the page holds, without building the
+model or a solver. It repeats what the set-up does: how `Model::from_files` reads and checks
+a model and in what order, `Model::fill_sphere` for each node a sphere may hold, the shade
+`snapshot` gives the nodes of the absorbing layers, the CPML of [@roden2000;
+@komatitsch2007] whose widths `cpml::layer_widths` gives, and `RunInfo` as a struct literal.
+A layered model's values come from a column of 1 × 1 × nz nodes set up with the spheres
+taken out. (2) **Held to a set-up bit for bit** by native tests (`planned::tests`, in `just
+unit`): the model under every plane through each node along an axis (up to 64, else a spread
+with the layers' edges) against `View::underlay`, the info against `View::info`, the traces
+against `View::traces_npy`, each refusal's words against `Simulation::with_files`, over
+every example and fixture of the page's tests, Marmousi2's seven distinct grids, boundaries
+and models from its files, twelve cases made to trip it, 25 refusals, and seeded fuzzes of
+60 layered models and 60 from files, with spheres. `planned.rs` was also fuzzed against
+`Simulation::with_files` with 1,200 layered configurations (three seeds of 400), an
+unphysical layer one time in eight, under the harness of the design's prototype, which is
+not in the repository. (3) **The run made at the first Run** (remote.js's
+`create`: `POST /api/runs`, a PUT per model file, a start not paused), with a generation
+that every replacing action renews; the race harness of the design's engineering review (a
+run attached while Run's start was on its way; the page going while a model file was; a view
+changed meanwhile) as unit tests, and so an inversion started or attached and Run's run
+deleted while a file is on its way. (4) **End to end against a server of its own**
+(`web/e2e/before-run.test.mjs`): every example, an Apply, an opened `.toml` with model
+files, the 3D box, the Plan and FWI tabs, the page hidden and shown from the back-forward
+cache, every request under `/api/` recorded and the server's resident memory read from
+`/proc` before Run; then Run. The picture before Run against an API-made paused run of the
+same text attached in a second page, its section's pixels hashed, at 1280 × 900 and as a
+phone (412 × 915, a pixel ratio of 2.625). A grid of 1201 × 1201 × 801 nodes and an
+unphysical layer. G1's and G2's pins and the new unit tests each shown to fail with what
+they pin taken out. (5) **Costs** on the
+page's thread: the planner's in WebAssembly under Node, medians of five; in Chromium with
+the built page, medians of five, the CPU slowed four times by the DevTools protocol's
+`Emulation.setCPUThrottlingRate` and not, the longest the page waited for a turn being the
+largest gap between messages a `MessageChannel` sent itself meanwhile. (6) The new words
+measured in 14 px DejaVu Sans (CI's font), forced on the page, at 320, 360, 412 and 1280 px.
+
+**Results.**
+
+| what is held | count | differ |
+|---|---|---|
+| examples and fixtures, info whole | every one | 0 |
+| Marmousi2 from its files | 7 grids, boundaries and models | 0 |
+| cases made to trip it | 12 | 2, in the plan's fields alone (below) |
+| refusals, in the set-up's words | 25 | 0 |
+| seeded fuzz, layered / from files | 60 / 60 | 0 |
+| fuzz under the prototype's harness | 1,200 | 0 refused by the page alone, 0 in other words |
+
+Of those 1,200, both took 643, both refused 292 in the same words, and 265 were
+left to the set-up, the page saying so (it refused 263, took 2): a layered model with
+spheres whose layers alone are unphysical, where only the model built whole can say whether
+the spheres hide every such node and which node a set-up names first.
+
+| before Run | before B3 | now |
+|---|---|---|
+| the server's memory | 8 MiB, then 9–679 MiB an example (930 for a link's 301 × 301 × 201) | 7.2 MiB after all of G1's walk (pinned under 32) |
+| asked of the server | a run made, set up paused, its pictures; the last forgotten | `GET /api/info`, `GET /api/runs`, `POST /api/estimate` (the FWI tab) |
+| runs on the server | one for each page open | none |
+| the picture | the paused run's | the same pixels, info text and Traces bytes |
+
+The pixels matched for explosion-2d's Model and Both, explosion's 3D box, and on the phone
+explosion-2d's Both and loh1's Model. Run sends one `POST /api/runs`, the PUTs and one
+start, and the run reaches Done. The 1201 × 1201 × 801 grid's memory line says 90 GiB, more
+than the server has available, before Run, and Run says "The run didn't start: the server
+hasn't the memory for it now (the run needs 90 GiB and only 14 GiB is available); finished
+runs it holds can be deleted from the list of runs", leaving no run; the layer is refused at
+load in the set-up's words, Run disabled. A set-up of 401 × 401 × 301 nodes (4.3 GB) took
+3.7 s, which the start's answer waits for.
+
+| on the page's thread | loh3 | Marmousi2 whole, a sphere | 301³ from whole-grid files |
+|---|---|---|---|
+| the plan, made before B3 too (Chromium) | 0.8 ms | 1.8 ms | 182 ms |
+| the survey and info, one task (Chromium) | 0.6 ms | 9.8 ms | 526 ms |
+| slowed four times | 0.7 ms | 47.6 ms | 2,593 ms |
+| in pieces: the longest wait for a turn | 1.1 ms | 14.8 ms | 33 ms (30 pieces) |
+| slowed four times | 5.8 ms | 36.5 ms (3 pieces) | 48 ms (112 pieces) |
+| the same text and files again | 0.5 ms | 1.0 ms | 0.2 ms |
+
+The pieces were timed later than the one task, on a machine then slower: in the same runs
+the 301³ survey took 794 ms in one task and 825 ms in all in pieces (4,331 and 4,472 ms
+slowed), 4% more. Under Node: 0.6 ms for loh3 and the explosion, 11 ms for Marmousi2 with
+its sphere, 125 ms for 1001 × 1001 × 501 nodes with two spheres; a plane 0.2–2.5 ms, 11–24
+ms for that grid, the heap growing by a plane's four arrays (31 MiB). The status words,
+in 14 px DejaVu Sans forced on the page, the name's too: on a phone the status shares a line
+with the page's name, whose letters end at 181 px, and keeps its right edge, so the room
+for its words, after its dot and the 12 px gap, is 18 px at 320, 58 at 360, 73 at 375, 88
+at 390 and 110 at 412. The first measure of B3's words, "Setting up on the server" (170.4
+px) and "Sending vp.npy, 2 of 3" (158.1) against "Starting the solver again" (173.4), the
+widest the status line said before, found 10 px before the theme's select at 320, 360 and
+412 px and missed the name: those words ran 48 px into its letters at 412 and 100 at 360.
+So Run's set-up says "Setting up", the page's word for any set-up (72.3 px), and a file on
+its way is named, its name cut from its start to no fewer than eight characters, else
+counted ("Sending 1 of 3", 101.6), else not said, in the room beside the name and no more
+than 173.4 px: at 412 "Sending 1 of 3" with 8 px to spare, at 1280 "Sending vp.npy, 1 of 3"
+whole. At 320 and 360 px no status fits beside the name in this font, the page's before B3
+neither ("Ready to run", 89.9, runs 20 px into the letters at 360, "Setting up" 2): that is
+the header's layout, left as it was. A visitor's file name is cut from its start ("Sending
+25m-smooth1000-vp.npy, 1 of 3", 287.4 px, widened a 320 px page to 408). "Not started" is
+79.1 px.
+
+**What is the plan's, and where.** `memory_bytes` and `memory` are the plan's run's always
+(in 64 bits: the page's WebAssembly is 32-bit). Where spheres hide a layer or another
+sphere, or an elastic sphere's speeds aren't single-precision numbers, so are `dt`,
+`dt_stable`, `steps`, `duration`, `samples`, `sample_interval`, `first_sample_time`,
+`slowest_wave`, `points_per_wavelength`, `band` and `warnings` (`THE_PLANS` in planned.rs's
+tests, which name them as the only fields that may differ): the plan counts every layer and
+sphere, the hidden too, and `Model::extremes_in` takes an elastic sphere's speeds as
+written. `kernels` is the server's, from `GET /api/info`; absent until Run, not guessed:
+`setup_seconds`, `subnormals`, `device`, the speed and `slabs`. At Run the server's info
+replaces the plan's, and its step total the page's (case b: 65 steps planned, 34 run). **The
+one exception** to nothing on the server before Run: a configuration the page can't plan
+though it may run, model files too large for its WebAssembly or layers no rock could be
+under spheres that may cover them (the 265 above), is set up there paused to show it, as
+before, the info list saying why.
+
+**Decision.** The page plans; the server is asked for nothing about a configuration until
+Run, which makes the run. The planner repeats the set-up rather than sharing it, since
+nothing under `src/` changed: the native tests are what bind it, and a change to how a model
+is read, checked or shaded, or a field added to `RunInfo`, fails `just unit`. The survey
+goes a depth at a time for 30 ms between the page's turns and is kept for the same text and
+files. AGENTS.md's notes "The model before Run is planned on the page" and "The page's runs
+on the server" say the rest. Not done: the plan of whole-grid files is still one task (182
+ms, 965 slowed); a set-up longer than the start's patience (20 s) reads "Reconnecting…"
+until the start sent again finds it started. Whether a link may now open at once, rather
+than wait for Apply, was the owner's decision: at once (2026-12-23), but for a link the
+page can't plan, which the server would set up to show it and which still waits.
+
+**Reproduce.** `cargo test --release -p vibe-rations-web planned` (Marmousi2's after `just
+marmousi2`); `node --test web/e2e/before-run.test.mjs` after `cargo build --release` and
+`just web` (its diagnostic gives the server's memory); `node --test web/test/remote.test.mjs
+web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in Chromium,
+`planned()` and `new Planned` on loh3, `examples/marmousi2/whole.toml` with a sphere of
+1.6 km and 301 × 301 × 301 nodes of float32 files, each timed with a `MessageChannel` pinging itself, with
+`Emulation.setCPUThrottlingRate` at 4 and 1.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
