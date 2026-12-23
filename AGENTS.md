@@ -396,6 +396,47 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The page's tests pause a run at a step, and its requests to a run server give up**
+  (2026-12-23, Vegard's "Fix unreliable tests"; the `web-app` skill, the solver's
+  messages and "remote.js doesn't cry wolf"). Three faults behind CI's `web` job failing on
+  trees that changed nothing of the page. (1) **A pause that came after the run's end.**
+  The tests paused with Run, `waitStep(n)`, then Run again as Pause; a watched run is paced
+  to 8 s, and where the page was slow the run ended between the two clicks, so the second
+  ran it again: CI's statuses read "Running, Done, Setting up, Ready to run, Running,
+  Done" (robust.test's 2D planes, box.test's 3D slices, look.test's replay controls).
+  Slowed six times (CDP's `Emulation.setCPUThrottlingRate`), the old way failed 3 of 3
+  with exactly those statuses on explosion-2d at step 300, and `lib.runTo` paused there 3
+  of 3. Now the browser's solver pauses itself: `run` may carry `until`, the scheduler
+  takes no step past it and says the run paused (`state` without `done`), `?debug`'s
+  `window.__vr.pauseAt(n)` makes the next Run carry it, once, and `lib.runTo(page, n)`
+  presses Run (or what it is given) and waits for "Paused" at step `n`; `openPage` gives
+  every page `?debug`. **Pause with `runTo`.** A test that must press Pause itself
+  (Space, the run bar, a run server's runs, which ignore `until`) does it early in a run
+  long enough to wait: a server doesn't pace runs, and the explosion example's 534 steps
+  are over in seconds, so those tests run `long`. (2) **A request nobody answers.** The
+  two tests that routed the run's requests to fail and then unrouted them while requests
+  flowed stopped four times in CI at "Reconnecting…" for a minute. Not reproduced: both
+  passed 40 runs of 40 beside three busy loops, and a probe that routed and unrouted 1,600
+  times while a page fetched left no request unsettled; by Playwright's code (1.63), a
+  request paused just as `page.unroute` turns interception off is never let go, which
+  would be it, unproven. But the page had the gap it would show: remote.js's fetches had no
+  time limit and its frames go one after the other, so one request neither answered nor
+  refused (a tunnel that died between polls) held it for good: given one such picture
+  request in Chromium, the old page sat at "Running", step 0, past the test's 40 s. Now a
+  request that follows a run waits `PATIENCE_MS` (20 s) for the start of an answer and then
+  counts as a lost connection (`call`'s `patience`): "Reconnecting…", tried again. Only the
+  headers are waited for with a limit, so a large picture over a slow line still comes.
+  The tests route from before the page loads and only turn the cut on and off
+  (`cuttable` in server.test.mjs), and one holds a picture request unanswered and sees
+  the page carry on. (3) **A look taken after the run was over.** At 1100 × 800 the gather
+  is 35% on the first screen while the autoplayed run plays and 18% once it is done or
+  paused, the replay's controls then under the section; look.test measured it a request at
+  a time and found 23% in CI twice. It now measures in one look in the page
+  (`lib.waitUntil` resolves to what its predicate returned): on a page slowed six times
+  the old way read 18%, the new 35%. **Measure a page that moves in one look, or pause it
+  with `runTo` first.** The whole suite passed here six times of six (the last three
+  with every change), five of them beside three busy loops.
+
 - **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
   `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
   and looking at every tab at 1280 × 800, 1440 × 900 and a 412 px phone, light and dark,
@@ -2079,7 +2120,8 @@ doesn't show.
   to 0.52; they now ask it of the picture's lightest hundredth, `lib.lightestLuminance`,
   0.82 at least in the light map and 0.39 at most in the dark one over the whole run).
   Before blaming a runner for such a failure, pause late on purpose: asking for step 300
-  failed all three at once.
+  failed all three at once. Since 2026-12-23 the tests pause with `lib.runTo`, on the step
+  they name (the note "The page's tests pause a run at a step").
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
