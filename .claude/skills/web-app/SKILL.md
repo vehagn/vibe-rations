@@ -68,6 +68,7 @@ web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on worke
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
+                     before-run.test.mjs,
                      views.test.mjs, box.test.mjs, model.test.mjs, energy.test.mjs,
                      export.test.mjs, move.test.mjs, a11y.test.mjs, form.test.mjs and
                      editor.test.mjs (Playwright), speeds.mjs
@@ -582,8 +583,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   missing) forgotten and said; Pause before the start is sent calling Run off (what it made
   forgotten at once, the rest unsent, the plan kept), and after, pausing once started; a
   configuration shown, or a run attached, while Run makes its run (start sent or not:
-  forgotten, or left running, nothing more said of it: the race harness's A); the page
-  going while a file is on its way (B) and a view changed then (C, planned, nothing asked);
+  forgotten, or left running, nothing more said of it: the race harness's A), and so an
+  inversion started or attached, or Run's run deleted, while a file is on its way (Run
+  called off: each renews the generation); the page going while a file is on its way (B)
+  and a view changed then (C, planned, nothing asked);
   Run and Pause pressed for the configuration shown doing nothing to a run attached since;
   the plan freed once whatever replaces it; and, for a configuration the page can't plan
   (`fallback`), the run set up to show it, with the note, and what is forgotten of it: when
@@ -602,6 +605,24 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
   and `delete` letting the page's run go before it is deleted.
+- `web/e2e/before-run.test.mjs` (the binary as above; a `vibe-rations serve` of its own)
+  pins B3's promises, strictly. Nothing on the server before Run: through every example,
+  an Apply, a `.toml` opened with model files of its own (made in the test), the 3D box with
+  |v|, the Plan and FWI tabs and a `pagehide`/`pageshow`, the page asks only `GET
+  /api/info`, `GET /api/runs` and `POST /api/estimate` (no URL names a run), the list of
+  runs stays empty and the server's resident memory (`/proc`, where there is one) stays
+  under 32 MiB (7 MiB measured); Run then sends exactly `POST /api/runs`, a `PUT` per model
+  file and a start not paused, to Done. The picture before Run is a paused run's first:
+  explosion-2d's Model and Both and the explosion's 3D box, at 1280 px and on a phone
+  (412 × 915 at a pixel ratio of 2.625, explosion-2d and loh1), equal pixel for pixel to a
+  run of the same text set up paused through the API and attached in a second page (which
+  opens another example first, and must ask the server for the model under the plane),
+  with the same info list, title, key and steps, and Traces (.npy) the same bytes. And the
+  refusals: a layer no rock could be refused at load in the set-up's own words (`vibe-rations
+  check`'s), Run disabled, nothing asked of the server; the 1201 × 1201 × 801 grid's
+  memory line over the server's (waited for itself, not the status), then Run saying "The
+  run didn't start: the server hasn't the memory for it now …", "Not started", Run
+  enabled, no run left (skipped, saying so, on a server with over 64 GiB free).
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for

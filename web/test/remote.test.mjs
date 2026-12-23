@@ -1167,6 +1167,41 @@ test("a configuration shown while Run's model file is on its way: Run is called 
   }
 });
 
+// What else puts another run in place of the configuration shown calls Run off as a load does:
+// an inversion started or attached, and Run's own run deleted from the list of runs.
+for (const [what, replace] of [
+  ["an inversion started", (solver) => solver.postMessage({ type: "invert", start: "# its start", truth: "# its truth", name: "fwi.toml" })],
+  ["an inversion attached", (solver) => solver.postMessage({ type: "attach", id: "fwi" })],
+  ["Run's run deleted", (solver) => solver.postMessage({ type: "delete", id: "run1" })],
+]) {
+  test(`${what} while Run's model file is on its way: Run is called off, what it made forgotten, nothing more said of it`, async () => {
+    const fake = runsServer();
+    try {
+      fake.runs.set("fwi", { id: "fwi", name: "sphere.toml", kind: "inversion", phase: "done", step: 12, total_steps: 12, live: false, started: true, info: {}, inversion: { stage: "done" } });
+      const { solver, sent, states } = fake.solver();
+      await setUp(solver, sent, "files.toml");
+      const [put, release] = held();
+      fake.holdPut = put;
+      solver.postMessage({ type: "run", id: 1 });
+      await until(() => fake.requests.some((r) => r.method === "PUT"));
+      // Only Run's first file is held.
+      fake.holdPut = null;
+      replace(solver);
+      await until(() => sent.some((m) => ["inversion", "inversionAttached", "deleted"].includes(m.type)));
+      release();
+      await until(() => states().some((m) => m.id === 1));
+      await sleep(20);
+      assert.deepEqual(said(sent).filter((s) => !/^inversion/.test(s)), ["loaded", "state false", ...(what.endsWith("deleted") ? ["deleted run1"] : []), "state 1 false"]);
+      assert.ok(!fake.runs.has("run1"));
+      assert.equal(fake.requests.filter((r) => r.method === "PUT" && r.path.startsWith("/api/runs/run1/")).length, 1);
+      assert.deepEqual(fake.asked("POST", "/api/runs/run1/start"), []);
+      assert.equal(solver.id, null);
+    } finally {
+      fake.close();
+    }
+  });
+}
+
 test("a configuration shown while Run's start is on its way leaves that run, started, to run, and says nothing more of it", async () => {
   const fake = runsServer();
   try {

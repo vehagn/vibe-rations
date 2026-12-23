@@ -1587,7 +1587,10 @@ doesn't show.
   planned info) and the list of runs; the first Run makes the run (remote.js's `create`:
   `POST /api/runs`, a PUT per model file, a start not paused), answered by `started` with
   the server's info, whose step total app.js takes (spheres can hide a layer the plan
-  counts). What the code doesn't show: (1) **one record of Run making its run** (`making`:
+  counts). `web/e2e/before-run.test.mjs` holds the page to it: what it asks before Run,
+  the server's memory then (7 MiB, under 32), the picture a paused run's pixel for pixel,
+  and the refusals at load and at Run.
+  What the code doesn't show: (1) **one record of Run making its run** (`making`:
   the generation it began in, the run's id once made, whether its start is sent) and a
   generation that every load, attach, inversion started or attached, delete of the run
   shown or being made, and the solver's end renews: after each wait, Run whose generation
@@ -2296,10 +2299,11 @@ doesn't show.
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
   container hasn't got: the one exception to building everything there.
-  `web/e2e/server.test.mjs` and `runs.test.mjs` also need `target/release/vibe-rations`
-  (`cargo build --release`) for `serve`, and `views.test.mjs`'s golden test for `run`; each
-  skips without it, and CI's web job builds it. They were written in
-  a cloud container and run in CI (the `web` job) on every change to the page or the solver;
+  `web/e2e/server.test.mjs`, `runs.test.mjs` and `before-run.test.mjs` also need
+  `target/release/vibe-rations` (`cargo build --release`) for `serve`, and
+  `views.test.mjs`'s golden test for `run`; each skips without it, and CI's web job builds
+  it. They were written in a cloud container and run in CI (the `web` job) on every change
+  to the page or the solver;
   on the Mac, let CI run them or install Node and Playwright on the host (the `web-app`
   skill has the commands). Adding them to `.devcontainer/Containerfile` (Node by version and
   checksum, Playwright pinned, and `playwright install --with-deps chromium`, some hundreds
