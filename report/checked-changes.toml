@@ -400,3 +400,35 @@ suite passed on the merged code (598 tests), its device tests comparing the Hess
 between nodes with Q on the kernels with the CPU's, bit for bit, on the host's compiler. \
 Before the merge the branch's change alone was checked the same way on 21 Dec 2026 (the \
 fourteen at 51f1019's src, 97f398d2), with the same result. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
+after = "e3674e2436f5024aeb94baa6cd40d55f660321cb"
+commit = "6b5903dbd793c93657b93567c99424bbb68940f2"
+what = """Paper 2's parametrisations and noise, joined to main (the merge of main, at PR 52, into \
+the branch of PR 56). The inversion takes the impedances (ip, is) or the Lamé parameters \
+(lambda, mu), with rho or without it, as unknowns in place of vp and vs (src/inversion.rs, \
+src/config.rs, src/model.rs): each node's relative change in its own family is mapped to \
+vp, vs and rho through the change of variables and its curvature (src/parametrisation.rs, \
+new). Seeded, band-limited Gaussian noise can be added to synthetic traces (src/noise.rs, \
+new), used by the studies alone. An inversion of vp, vs, rho or the quality factors takes \
+the code it took: its family is the velocities, every branch for the others is taken only \
+when a family's parameter is named, and no run, gradient, Born run or Hessian product \
+changed. The branch recorded the same change from e06cc81f, the clean-up's src, which main's \
+entries also start from: that entry gave way to main's. src/config.rs is the one file both \
+sides changed (PR 54's qp and qs in Parameter::from_name, this branch's family names), in \
+different places."""
+checked = """On 23 Dec 2026 in the cloud container, at the merge (6b5903d, src at e3674e24), the \
+fourteen quick experiments that run the solver (attenuation/full-space, \
+attenuation/plane-waves, benchmarks/loh1-limit, large/memory, numerics/stencils, \
+reproducibility/determinism, theory/contributions, theory/wavefields, usage/explosion, \
+usage/plane, verification/energy, verification/full-space, verification/line-sources, \
+verification/stability) gave every committed file byte for byte apart from provenance.json \
+and the line of usage/explosion/memory.txt that gives the machine's free memory. \
+usage/inversion was rerun at the merge: every file but provenance.json is the committed one \
+(made at 3d0a33c) byte for byte, the memory its inversion held among them. The whole test \
+suite passed at the merge (609 tests, the physics tests 56 and the run server's 37 among \
+them). Before, the branch's change alone was checked the same way on 22 Dec 2026 at its \
+merge with the clean-up (614acd2, src at ffeec961), with the same result. No card has run \
+this code."""
