@@ -29,6 +29,7 @@ opens a shell there instead.
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
+| `just posterior-calibration <name>` | Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded noise, the posterior's mean, its errors against the bars, into `out/posterior-calibration` | an hour for a survey's first case, minutes a draw after |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
@@ -264,7 +265,8 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  root (`cargo test --release --test <study> <case> -- --ignored`, or a `just`
                  recipe), each a test target in Cargo.toml; `cargo test` builds only those
                  with checks of their own (`test = true`: analytic_inversion,
-                 gradient_accuracy, hessian_posterior, marmousi2_study, staircase)
+                 gradient_accuracy, hessian_posterior, marmousi2_study,
+                 posterior_calibration, staircase)
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids, the free surface's
                  excess by frequency and depth, and the Born run and the Hessian against
                  Lamb's problem (ignored; `just accuracy`; the last is the report's
@@ -298,7 +300,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
                  iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
                  work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
-                 the report's disk experiments stay current
+                 the report's disk experiments stay current; and `hessian_study/loh1_shots.rs`,
+                 `loh1_posterior`'s error bars with a denser line of shots (`LOH1_SHOTS`;
+                 ignored), kept out of `loh1_posterior.rs` for the same reason
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
@@ -324,6 +328,12 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
                  section-posterior <case>`)
   posterior/     what those share: the prior, the Nyström approximation, the solves
+  posterior_calibration.rs  whether those error bars cover the errors they claim to: truths
+                 drawn from the prior, seeded noise, the posterior's mean by L-BFGS, its
+                 errors along the start's eigenvectors and at the nodes, by noise level, with
+                 data from the inversion's grid or one of half its spacing, and against the
+                 posterior linearised at each draw's mean (ignored; `just
+                 posterior-calibration <case>`)
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored;
                  `analytic_inversion/attenuating.rs`, a module of it, is the same survey in
@@ -360,7 +370,10 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
                  a second reference, from `examples/loh1/axitra.sh`; loh3 is LOH.1 with
                  attenuation, its reference from `examples/loh3/fetch.sh`, a second one
-                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both
+                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both;
+                 marmousi-l2 and overthrust-l2 are the plain L2 baselines of Alfarhan et al.
+                 (2026), acoustic, whose model files their own scripts make (overthrust-l2's
+                 `fetch.sh` downloads the model, 531 MB)
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread read out a few KiB at a time, one sent in chunks too, taken in
                  crates.io's place
@@ -398,6 +411,68 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
+  "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded
+  noise, the posterior's mean, its errors against the bars. What the code doesn't show:
+  (1) **the noise must not depend on the truth.** The balanced misfit's noise, η times each
+  component's rms in each shot of the observed traces, is another noise for every truth (a
+  vertical force's $v_x$ along its own line is nearly all the target's scattering), so no
+  posterior made once holds it: calibrate with one level fixed before the data and the plain
+  L2 misfit (`balance = false`). (2) **Linearise at the posterior's mean where the data hold
+  many degrees of freedom.** On the disk's top survey the start's bars hold at 30% and 10%
+  noise (23 and 55 degrees of freedom); at 3% (105) the errors along the directions the data
+  hold nine tenths of are 1.17 times the claimed standard deviation, and at each draw's own
+  mean they are right again. Not because the curvature changes (0.88–1.38 of the start's) but
+  because those directions turn a few degrees (`start_against_mean`): where the claimed
+  variance is a hundredth of the prior's, a component of a few per cent along a direction the
+  data barely hold doubles it. (3) **Judge along the eigenvectors, pooled by the data's
+  share**, not node by node: the error fields are smooth, a draw's free region holds about 25
+  independent values, and seven draws' coverage scatters by ±0.1, which hid that excess.
+  (4) A 5 m grid's data differ from the 10 m grid's only within 35 m of the sources, the
+  force's near field, which the model can't reach: a test of model error needs an error that
+  reaches the model.
+
+- **The page's tests pause a run at a step, and its requests to a run server give up**
+  (2026-12-23, Vegard's "Fix unreliable tests"; the `web-app` skill, the solver's
+  messages and "remote.js doesn't cry wolf"). Three faults behind CI's `web` job failing on
+  trees that changed nothing of the page. (1) **A pause that came after the run's end.**
+  The tests paused with Run, `waitStep(n)`, then Run again as Pause; a watched run is paced
+  to 8 s, and where the page was slow the run ended between the two clicks, so the second
+  ran it again: CI's statuses read "Running, Done, Setting up, Ready to run, Running,
+  Done" (robust.test's 2D planes, box.test's 3D slices, look.test's replay controls).
+  Slowed six times (CDP's `Emulation.setCPUThrottlingRate`), the old way failed 3 of 3
+  with exactly those statuses on explosion-2d at step 300, and `lib.runTo` paused there 3
+  of 3. Now the browser's solver pauses itself: `run` may carry `until`, the scheduler
+  takes no step past it and says the run paused (`state` without `done`), `?debug`'s
+  `window.__vr.pauseAt(n)` makes the next Run carry it, once, and `lib.runTo(page, n)`
+  presses Run (or what it is given) and waits for "Paused" at step `n`; `openPage` gives
+  every page `?debug`. **Pause with `runTo`.** A test that must press Pause itself
+  (Space, the run bar, a run server's runs, which ignore `until`) does it early in a run
+  long enough to wait: a server doesn't pace runs, and the explosion example's 534 steps
+  are over in seconds, so those tests run `long`. (2) **A request nobody answers.** The
+  two tests that routed the run's requests to fail and then unrouted them while requests
+  flowed stopped four times in CI at "Reconnecting…" for a minute. Not reproduced: both
+  passed 40 runs of 40 beside three busy loops, and a probe that routed and unrouted 1,600
+  times while a page fetched left no request unsettled; by Playwright's code (1.63), a
+  request paused just as `page.unroute` turns interception off is never let go, which
+  would be it, unproven. But the page had the gap it would show: remote.js's fetches had no
+  time limit and its frames go one after the other, so one request neither answered nor
+  refused (a tunnel that died between polls) held it for good: given one such picture
+  request in Chromium, the old page sat at "Running", step 0, past the test's 40 s. Now a
+  request that follows a run waits `PATIENCE_MS` (20 s) for the start of an answer and then
+  counts as a lost connection (`call`'s `patience`): "Reconnecting…", tried again. Only the
+  headers are waited for with a limit, so a large picture over a slow line still comes.
+  The tests route from before the page loads and only turn the cut on and off
+  (`cuttable` in server.test.mjs), and one holds a picture request unanswered and sees
+  the page carry on. (3) **A look taken after the run was over.** At 1100 × 800 the gather
+  is 35% on the first screen while the autoplayed run plays and 18% once it is done or
+  paused, the replay's controls then under the section; look.test measured it a request at
+  a time and found 23% in CI twice. It now measures in one look in the page
+  (`lib.waitUntil` resolves to what its predicate returned): on a page slowed six times
+  the old way read 18%, the new 35%. **Measure a page that moves in one look, or pause it
+  with `runTo` first.** The whole suite passed here six times of six (the last three
+  with every change), five of them beside three busy loops.
 
 - **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
   `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
@@ -1025,8 +1100,11 @@ doesn't show.
   change of the speeds and density and per unit of $1/Q$ they agree as above.
   Nine faults left in one at a time failed the library's check, eight by 0.65 to 1.2
   where $1/Q$ takes part and the ninth, in what the block and the products share, by
-  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. No card
-  has run a product or a block for $Q$. The host's chain rule runs on one thread and
+  making both 0.52 from symmetric; five in the kernels failed the bit-for-bit test. **On the
+  cards** (gauss's and noether's GTX 1080s, 2026-12-23, at 108861e): the library's fourteen
+  card tests pass on both through CUDA and through OpenCL, the products with a change of
+  every node's $1/Q$ and the block with its five parameters a node among them; no product
+  or column for $Q$ has been timed. The host's chain rule runs on one thread and
   keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
@@ -1204,6 +1282,11 @@ doesn't show.
   wave only within 2–4 km (11.9 s across 16 km under the soft seabed; the log's "How long
   the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P
   alone. Rerun in 2D with 14 s, every verdict held and every run ended a little worse.
+  (8) **A known failure to test them on**: the plain L2 baselines of Alfarhan et al. (2026),
+  acoustic, on the original Marmousi and the Overthrust in 2D and 3D (`examples/marmousi-l2`,
+  `examples/overthrust-l2`; the log's 2026-12-22 entry), fit the data and move $v_p$ away
+  from the truth, as the paper's do. On the 2D Overthrust the error ends at the paper's 0.213.
+  At 431 s an iteration on gauss's CPU, that one is the cheapest test of a misfit here.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
@@ -2082,7 +2165,8 @@ doesn't show.
   to 0.52; they now ask it of the picture's lightest hundredth, `lib.lightestLuminance`,
   0.82 at least in the light map and 0.39 at most in the dark one over the whole run).
   Before blaming a runner for such a failure, pause late on purpose: asking for step 300
-  failed all three at once.
+  failed all three at once. Since 2026-12-23 the tests pause with `lib.runTo`, on the step
+  they name (the note "The page's tests pause a run at a step").
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -2477,7 +2561,10 @@ doesn't show.
   and −0.03 against −0.15 and −0.17) but still adds error (1.056 and 1.076); left free, the
   true top is spoilt; and a top right only down to 575 m is worse at 750–1000 m than the
   smooth start (1.228 against 1.095). So the start's error under the seafloor isn't what
-  limits the centre, and a shallow start from the data can't be the remedy by itself. Past the offset where the line meets the 3.5 s record's
+  limits the centre, and a shallow start from the data can't be the remedy by itself. Held
+  fixed instead (`fixed_true_top_l2`, the log's 2026-12-20 entry), the true top stays true,
+  but the update below it still doesn't turn towards the truth: the centre's $v_s$ drifts
+  away less far, and the west's $v_p$ takes up what the free top took. Past the offset where the line meets the 3.5 s record's
   end (about 1.6–1.8 km) the window is empty and the check judges nothing.
   Judge a variant by the error ratio and the cosine with the true update by depth band, not by
   the misfit, and on both parts, within four nodes of the receivers' plane (`ACROSS`: over the

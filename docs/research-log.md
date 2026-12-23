@@ -8976,6 +8976,58 @@ on four cloud cores, `sensitivity_and_one_step` (5 minutes) and
 report's experiment `attenuation/born-quality` is that command, and
 `verification/identities` records the two checks against differences.
 
+## 2026-12-20 — Marmousi2: the true top held fixed
+
+**Question.** The true-top control (2026-11-28) left one run open. Hold the truth under the
+seafloor fixed, so that the inversion can't trade with it: does the update below 750 m then
+turn towards the truth? If it does, a shallow model from the data, then held, is the order
+of work; if it doesn't, the remedy has to act on the misfit below the top.
+
+**Method** (`studies/marmousi2_study.rs`: `fixed_true_top_l2`, `west_fixed_true_top_l2`).
+`true_top_l2`'s start (the truth at 475–700 m, halfway at 725 m, the smooth start from
+750 m) with `fixed_above = 750`, so the top and its halfway node stay as they start and only
+the nodes from 750 m down move. Five L2 iterations, as before. On gauss's CPU with ten
+threads, 5,798 and 5,962 s (915–940 s an iteration).
+
+**Results.** After five iterations, error ratio and cosine with the true update against the
+smooth start, and the misfit left of its own start's and of the smooth start's; the rows
+with the top left free are the 2026-11-28 entry's:
+
+| | L2 left | | 500–750 m | 750–1000 m | 1000–1500 m | 1500–2500 m | 2500–3125 m |
+|---|---|---|---|---|---|---|---|
+| central, top held | 51.1%, 17.3% | $v_p$ | 0.165, +0.99 | 0.954, +0.31 | 0.999, +0.07 | 0.999, +0.04 | 1.003, −0.21 |
+| | | $v_s$ | 0.164, +0.99 | 1.013, +0.12 | 1.041, −0.05 | 0.994, +0.19 | 0.999, +0.23 |
+| central, top free | 31.3%, 10.6% | $v_p$ | 0.235, +0.97 | 0.959, +0.28 | 1.002, +0.08 | 0.999, +0.05 | 1.004, −0.20 |
+| | | $v_s$ | 0.226, +0.97 | 1.056, +0.10 | 1.076, −0.03 | 0.991, +0.19 | 0.998, +0.22 |
+| west, top held | 14.4%, 4.7% | $v_p$ | 0.130, +0.99 | 1.346, +0.15 | 1.176, +0.23 | 0.997, +0.08 | 1.013, −0.34 |
+| | | $v_s$ | 0.149, +0.99 | 0.935, +0.57 | 0.955, +0.36 | 0.999, +0.08 | 0.995, +0.31 |
+| west, top free | 21.9%, 7.1% | $v_p$ | 0.284, +0.96 | 1.156, +0.14 | 1.030, +0.21 | 0.998, +0.07 | 1.007, −0.32 |
+| | | $v_s$ | 0.289, +0.96 | 1.017, +0.43 | 0.938, +0.36 | 0.999, +0.07 | 0.997, +0.30 |
+
+- *Held, the top stays the truth*, where left free it was spoilt. The data are then fitted
+  less in the centre (51.1% of the start's misfit left against 31.3%) and more in the west
+  (14.4% against 21.9%).
+- *In the centre $v_s$ below 750 m still moves away, only less far.* Its error ratios are
+  1.013 and 1.041 at 750–1000 and 1000–1500 m, against 1.056 and 1.076 with the top free
+  and `l2`'s 1.095 and 1.070. From $r^2 = 1 - 2s\cos\theta + s^2$ the update is 0.32 and
+  0.24 times as long as the true one, where the free top's was 0.45 and 0.37. It is
+  shorter, and still at a right angle to the truth (cosines +0.12 and −0.05). $v_p$ gains a
+  little at 750–1000 m (0.954, +0.31).
+- *In the west the trade moves down.* $v_p$ ends at 1.346 and 1.176 at 750–1000 and
+  1000–1500 m, against 1.156 and 1.030 with the top free and `west_l2`'s 0.988 and 0.986.
+  What the free top took now goes into $v_p$ under it. $v_s$ gains at 750–1000 m (0.935,
+  cosine +0.57, against 1.017 free) and holds at 1000–1500 m (0.955 against 0.938).
+- Below 1500 m no band moves by more than 1.3%, as in every run before.
+
+**Decision.** Holding the true top fixed doesn't turn the deeper update towards the truth.
+In the centre $v_s$ still drifts away, only less far, and in the west $v_p$ takes up what the
+top gave. So, by the 2026-11-28 entry's test, a shallow model from the data, then held, is
+not worth building first. The remedy has to act on the misfit below the top: the soft-seabed
+staging of the literature, $v_p$ before $v_s$ and $v_z$ before $v_x$.
+
+**Reproduce:** `just marmousi2-study fixed_true_top_l2` and `west_fixed_true_top_l2`, about
+1 h 40 min each on gauss's CPU, after `just marmousi2`.
+
 ## 2026-12-21 — The Born run and the Hessian for a change of Q
 
 **Question.** The quality factors are unknowns of the inversion with an exact gradient
@@ -9109,7 +9161,7 @@ words are gone. A model or a change that holds $Q$ keeps every bit it had. Check
 change of $1/Q$ take the better of the plain and the extrapolated differences, as the
 data owe so little to $1/Q_p$ that round-off sets the error. Against theory the products
 for $Q$ are as close as the speeds' wherever $1/Q_s$ takes part. Not done: a card's run
-of the new kernels, and what a product for $Q$ costs. Rows and columns for $Q$ in the
+of the new kernels (since done, 2026-12-23), and what a product for $Q$ costs. Rows and columns for $Q$ in the
 Hessian's block between nodes (`hessian_block`, in ρ, λ and μ) came next (the entry
 below).
 
@@ -9222,7 +9274,8 @@ position and step in each direction, against 52 with $Q$ held and 36 without los
 wherever the model attenuates, on the CPU and on a device with the CPU's bits, and an
 elastic block or the speeds' part of one keeps every bit it had. Weigh a lossy block's
 entries in the inversion's units, not by its Gauss–Newton diagonal, wherever a node lies
-on the surface of water. Not done: a card's run of the new kernels, and what a product or
+on the surface of water. Not done: a card's run of the new kernels (since done,
+2026-12-23), and what a product or
 a column for $Q$ costs beside an elastic one.
 
 **Reproduce.** `cargo test --release --lib the_block_in_a_medium_that_attenuates` (the
@@ -9231,6 +9284,82 @@ the_hessian_between_nodes_is_the_products` (both physics tests; `verification/id
 records `hessian_block_with_q` and `hessian_block_for_q`), and `cargo test --release --lib
 cuda::tests::the_hessian_between_nodes` (the kernels on the host; with PoCL,
 `OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian_between_nodes`).
+
+## 2026-12-21 — Error bars with denser lines of shots: LOH.1 and Gullfaks
+
+**Question.** The posteriors on LOH.1 (2026-12-02: 16 shots 500 m apart) and Gullfaks
+(2026-12-04: 5 shots 2 km apart) took the surveys as built. How far do the error bars shrink
+with a denser line over the same span? Data alone would give the square root of the ratio of
+shots. And does the approximation still hold at the same cap?
+
+**Method.** LOH.1: `loh1_shots::loh1_denser_shots` (`studies/hessian_study/loh1_shots.rs`,
+`loh1_posterior`'s true-model case with `LOH1_SHOTS` shots, 31 by default, kept out of
+`loh1_posterior.rs` so that the report's `hessian/posterior-loh1` stays current). 31 shots
+250 m apart over the same 7.5 km; the same 76 receivers, prior, noise levels and cap of 768
+products. On noether's CPU with six threads: 768 products in 27,423 s, 35.7 s each. Gullfaks:
+`section_posterior`'s windows at 750, 1500 and 2250 m with the 1 km halo and 384 products.
+The configuration is the maintainer's, with its five sources replaced by seventeen copies of
+the first, 500 m apart from x = 1000 to 9000 m. The 1500 m window ran on gauss's GTX 1080
+(four streams), 750 m on gauss's CPU (ten threads) and 2250 m on noether's CPU (six threads).
+The comparison is the report's `hessian/posterior-gullfaks`, five shots at 384 products.
+
+**Results.** LOH.1, error bars over the prior's at 30% noise, 31 shots | 16 shots
+($\sqrt{16/31} = 0.72$):
+
+| depth | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|
+| 250 m | 0.045 \| 0.056 | 0.017 \| 0.022 | 0.045 \| 0.061 |
+| 750 m | 0.063 \| 0.080 | 0.028 \| 0.036 | 0.127 \| 0.165 |
+| 1500 m | 0.275 \| 0.312 | 0.125 \| 0.144 | 0.335 \| 0.395 |
+| 2500 m | 0.532 \| 0.589 | 0.424 \| 0.468 | 0.497 \| 0.565 |
+
+- Down to 1 km the error bars shrink to 0.73–0.83 of the 16-shot ones, near the square
+  root. From 1.5 km down, where the prior rules, they shrink only to 0.85–0.94. The median
+  ratio over depth is 0.88, 0.87 and 0.85 for $v_p$, $v_s$ and $\rho$ at 30%, and 0.88,
+  0.85 and 0.89 at 100%.
+- Deep blobs come back further at 100% noise: $\rho$ at 2 km 0.40 against 0.29, $v_p$ at
+  2.5 km 0.47 against 0.38, $v_s$ 0.61 against 0.53. Above 1 km both lines return
+  0.95–1.00, except $\rho$ at 1 km (0.83 against 0.75).
+- The cross-talk stays: $v_p$–$v_s$ +0.65 at 1.25 km, $v_p$–$\rho$ −0.42 to −0.47 from 1.5
+  to 2.5 km at 30%. The 16-shot run had +0.60 and −0.33 to −0.43.
+- The dof rise by 15% at 100% (272 against 238) and 8% at 30% (388 against 358). Both runs
+  stop at the cap, and the left-out bound is twice the 16-shot run's at every level (272
+  against 139 at 100%, 3,021 against 1,543 at 30%).
+
+Gullfaks, the window's mean error bar over the prior's, 17 shots | 5 shots
+($\sqrt{5/17} = 0.54$):
+
+| window | noise | $v_p$ | $v_s$ | $\rho$ | dof | left out |
+|---|---|---|---|---|---|---|
+| 750 m | 100% | 0.080 \| 0.122 | 0.114 \| 0.196 | 0.553 \| 0.695 | 138 \| 105 | 82 \| 19 |
+| | 30% | 0.036 \| 0.057 | 0.054 \| 0.095 | 0.240 \| 0.390 | 184 \| 155 | 911 \| 216 |
+| 1500 m | 100% | 0.110 \| 0.166 | 0.345 \| 0.584 | 0.835 \| 0.922 | 161 \| 121 | 74 \| 17 |
+| | 30% | 0.054 \| 0.082 | 0.196 \| 0.350 | 0.523 \| 0.721 | 219 \| 182 | 827 \| 193 |
+| 2250 m | 100% | 0.255 \| 0.325 | 0.528 \| 0.695 | 0.534 \| 0.716 | 109 \| 80 | 12 \| 3 |
+| | 30% | 0.161 \| 0.216 | 0.296 \| 0.433 | 0.252 \| 0.403 | 156 \| 128 | 130 \| 37 |
+
+- The error bars shrink to 0.55–0.91 of the five-shot ones. $v_s$ comes nearest the square
+  root (0.55–0.76), $v_p$ next (0.64–0.79), and $\rho$ least (0.56–0.91). The 0.91 is
+  $\rho$ at 1500 m and 100%, where it was already 0.92 of the prior's.
+- The dof rise by 8–37%, more at higher noise. But the left-out bound grows 3.6–4.3 times.
+  It passes the dof at every level down to 10% noise, and at 30% too at 750 and 1500 m.
+- Cost: a product of 17 shots took 151.9 s on the card, 91.5 s on gauss's ten threads and
+  200.1 s on noether's six. On this section the card is slower per shot (8.9 s) than gauss's
+  CPU (5.4 s; the five-shot runs 5.7–6.3 s). LOH.1's coarser grid was 15.3 s a product of
+  16 shots on the same card.
+
+**Decision.** A denser line shrinks the error bars near the square-root rule where the data
+rule ($v_s$, shallow) and far less where the prior rules. The cross-talk under LOH.1's
+interface stays. A denser survey needs a larger cap: the left-out bound grows with the
+shots, so at the same cap its dof are looser lower bounds. Read these at 100% noise, as the
+earlier entries say. Nothing changes in the report, whose sections take the surveys as
+built. Gullfaks's 2D sections go on a CPU, not a card.
+
+**Reproduce:** `cargo test --release --test hessian_study loh1_denser_shots -- --ignored
+--nocapture` (7.6 h on noether's six threads). Gullfaks: with the 17-shot configuration,
+`GULLFAKS_CONFIG=<it> SECTION_HALOS=1000
+VIBE_RATIONS_REPORT_RAW=out/section-posterior-dense just section-posterior gullfaks_1500`,
+and likewise `gullfaks_750` and `gullfaks_2250` (10–21 h each on a CPU).
 
 ## 2026-12-22 — The line search's first trial as the gradient run
 
@@ -9773,6 +9902,260 @@ and a `Transfer-Encoding: chunked` header; `curl -T file -H 'Transfer-Encoding: 
 with `-H 'Expect:'` to leave its expectation out; and for the waiting client, a socket
 that sends the test's four requests with `time.sleep(0.3)` before the body and before
 `shutdown(SHUT_WR)`.
+
+## 2026-12-22 — The plain L2 baselines of Alfarhan et al. (2026): Marmousi and the Overthrust
+
+**Question.** Alfarhan et al. (2026) invert the original Marmousi and the SEG/EAGE Overthrust
+with a feature loss from a seismic foundation model, from starts where L2 fails
+[@alfarhan2026]. Does this solver's L2 fail on the same surveys as theirs does? Their L2
+runs are the baselines that any misfit of ours against cycle skipping would have to beat.
+
+**Method.** Acoustic, as theirs: $v_s = 0$ and $\rho = 1000$ everywhere, explosions and
+pressure receivers, no free surface, 16-node absorbing layers on every side, order 8, L-BFGS
+on $v_p$ alone with the water held (`fixed_above`). Errors come from
+`examples/overthrust-l2/vp_error.py`, inside the layers and below the water: the norm
+$\lVert v - v_t \rVert / \lVert v_t \rVert$ and the RMS of $(v - v_t)/v_t$. The paper doesn't
+define its "relative velocity error" further.
+
+- *Marmousi* (`examples/marmousi-l2`): the original model [@versteeg1994] at 15 m
+  (601 × 201). The start is the truth under a Gaussian of 300 m, as the paper says only
+  "highly smoothed". 30 shots, 300 receivers, a 7 Hz Ricker, 4.1 s. Stage 1 is 50 iterations
+  on what arrives before $|x|/3000$ m/s + 0.4 s; stage 2 is 100 on all of it. On noether's
+  GTX 1080, 12.2 h (2026-11-30). Its errors came from that run's own script.
+- *Overthrust 2D* (`examples/overthrust-l2`): SLIM's copy of the model
+  [@aminzadeh1997overthrust; @aminzadeh1996]. The file holds squared slowness, 207 × 801 × 801
+  at 25 m, the model's 187 samples under 20 rows of water; `make_model.py` drops those rows
+  and puts its own 500 m back. The paper's slice is the 456th along y and the first 501
+  samples along x. 30 shots 430 m apart and 501 receivers every 25 m, at the water's surface;
+  a 5 Hz Ricker, 4 s, $\Delta t$ 1.9 ms. The start is 1500 m/s in the water, then linear from
+  2000 m/s at the water's bottom to 6000 m/s at the model's. That is our reading of the
+  paper's Figures 9 and 13, which give no numbers. Stage 1 is 100 iterations on what arrives
+  before $|x|/1500$ m/s + 0.44 s (the water's direct wave, the Ricker's delay and a period),
+  tapered over 0.2 s; stage 2 is 100 on all of it. On gauss's CPU with ten threads: 25.5 h,
+  431 s an iteration.
+- *Overthrust 3D*: the model's top 180 samples down, first 280 along y and first 400 along
+  x, every other one: 200 × 140 × 90 at 50 m under ten nodes of water. 70 shots on a 1 km
+  grid and 28,000 receivers every 50 m; 5 s, $\Delta t$ 3 ms; the same start profile. Stage
+  1 alone for 17 iterations, where the paper's L2 stopped by its tolerance. At 50 m the
+  water's shortest wavelength has 2.4 points; the plan warns, and the paper's grid is the
+  same. On gauss's and noether's GTX 1080s, noether's as a worker over ssh: 42.1 h, about
+  2.3 h an iteration. A gradient shot took 208 s on either card with its host's CPU idle, and
+  up to 238 s beside a CPU job. The inversion held 32.5 GiB on gauss's host; the observed
+  traces are 13 GB.
+
+**Results.** The misfit left and the $v_p$ error (RMS below the water, norm in brackets):
+
+| case | misfit left | start | end of stage 1 | best (iteration) | last | the paper's L2 |
+|---|---|---|---|---|---|---|
+| Marmousi | 1.7%; stage 2 12.4% | 0.160 | 0.161 | 0.155 (71) | 0.157 (150) | rises in stage 1 (its Figure 7) |
+| Overthrust 2D | 6.3%; stage 2 27% | 0.157 (0.139) | 0.211 (0.199) | the start | 0.213 (0.201) | about 0.165, 0.188, 0.213 (read off its Figure 10) |
+| Overthrust 3D | 9.1% | 0.177 (0.162) | | the start | 0.182 (0.171) | 0.266 to 0.240 |
+
+- *All three are the paper's L2 failure*: the data fit and $v_p$ moves away. Every step was
+  the full one at the first trial, with no restarts. L-BFGS converged smoothly to wrong
+  models.
+- *The 2D Overthrust follows the paper's curve.* Its error rises almost monotonically
+  through stage 1, from 0.157 to 0.211. Stage 2 brings it back only to 0.207 by iteration
+  130, and it ends at 0.213, the paper's value at 200 iterations. The best model is the
+  start.
+- *The 3D Overthrust moves away too, slowly*: from 0.177 to 0.182, while the misfit falls
+  to 9.1%. The paper's 3D L2 went from 0.266 down to 0.240. Our start is not theirs: ours
+  is 0.177 where theirs is 0.266. Their two starts differ by 0.10 and ours by 0.02, so their
+  3D profile is probably not the 2D one, and ours uses one for both.
+
+**Decision.** The baselines are in place. This solver's L2 fails on all three surveys as the
+paper's does, and on the 2D Overthrust by the same numbers. A misfit of ours against cycle
+skipping (envelope, W₂, AWI, traveltime first) can now be tried against a known failure.
+The 2D Overthrust is the cheapest test, 431 s an iteration on gauss's CPU. The 3D numbers
+compare with ours, not the paper's, until its start is known. The feature loss itself needs
+the foundation model's weights and PyTorch, outside this solver, and isn't planned.
+
+**Reproduce:** Marmousi: `python3 examples/marmousi-l2/make_model.py marmvel.hh`,
+`vibe-rations run --shots examples/marmousi-l2/true.toml --out out/marmousi-l2/observed`,
+`vibe-rations invert examples/marmousi-l2/start.toml`. Overthrust:
+`examples/overthrust-l2/fetch.sh` (531 MB) and `make_model.py` (numpy and h5py), then
+`vibe-rations run --shots examples/overthrust-l2/true-2d.toml --out
+out/overthrust-l2/observed-2d` and `vibe-rations invert examples/overthrust-l2/start-2d.toml`.
+For 3D, the same with `-3d` and `--gpu`, and `--worker` for a second card. `invert` keeps
+only the latest model, so a watcher copied each iteration's `vp.npy` for `vp_error.py`.
+
+## 2026-12-23 — The Hessian for a change of Q on the cards
+
+**Question.** The kernels for a change of $1/Q$, in the Born run and the Hessian's products
+and in the block between nodes (the two entries of 2026-12-21), had passed their
+bit-for-bit tests only on the host's compiler and through PoCL's OpenCL. Do they give the
+CPU's bits on a real card?
+
+**Method.** Main at 108861e, where both had merged, built offline in gauss's dev container.
+The library's fourteen card tests ran on gauss's and noether's GTX 1080s (driver 550,
+NVRTC 12.4, NVIDIA's OpenCL 3.0) with `VIBE_RATIONS_CUDA_REQUIRED=1` and
+`VIBE_RATIONS_OPENCL_REQUIRED=1`, so a missing card or driver fails a test. The tests step,
+make and rebuild a gradient, make the Born run and a product, and make a block between
+nodes on three to seven cases each, the lossy ones included, and compare every array with
+the CPU's bit for bit. Where a case attenuates, a product's change moves every node's
+$1/Q_p$ and $1/Q_s$, and a block has five parameters a node. The cards were taken through
+the queue's hold gate while every lane was idle.
+
+**Results.** All fourteen pass on both cards, through CUDA and through OpenCL. Each device
+the tests opened, 30 a route on each card, reported the CPU's arithmetic. The tests took
+107 s on gauss and 96 s on noether.
+
+**Decision.** On a card, the Born run, the Hessian's products and its entries between
+nodes take a change of the quality factors with the CPU's bits, by both routes. What a
+product or a column for $Q$ costs beside an elastic one is still not measured.
+
+**Reproduce.** In the dev container, `cargo test --release --lib --no-run`; then, on the
+host of a machine with a card, the binary it names with `VIBE_RATIONS_CUDA_REQUIRED=1
+VIBE_RATIONS_OPENCL_REQUIRED=1` and the filters `a_gpu_ an_opencl_device_ nvrtc_compiles
+--test-threads 1`.
+
+## 2026-12-23 — Calibrating the Hessian's error bars
+
+**Question.** The posterior of 2026-12-02 ("Error bars and cross-talk from the Hessian")
+claims a standard deviation for every unknown, but nothing held those error bars against
+errors whose distribution is known: its data held no noise, and its `_drawn` cases compared an
+L-BFGS model without the prior, from noise-free data, with error bars for noise it never drew.
+Over many truths and noise draws, do the errors of the posterior's mean fall within the bars
+as often as the bars claim? And with data from a finer grid, so that the inversion's operator
+is not the one that made them?
+
+**Method** (`studies/posterior_calibration.rs`, `just posterior-calibration <case>`; a new
+file, so the report's `hessian/posterior-*` data stay current; it shares `studies/posterior/`).
+Simulation-based calibration [@talts2018] of the linearised Gaussian posterior
+$C = \sigma^2 L(\sigma^2 c\,L^TGL + I)^{-1}L^T$ on the disk's top survey (the 161 × 161 grid
+at 10 m, 8 forces 50 m inside the top layer, 56 two-component receivers, 1.1 s, the free
+region 400 m round the disk's centre: 5,025 nodes, 15,075 unknowns, 77,763 whitened ones).
+Each draw $k$ is the experiment the posterior describes:
+
+1. a truth $x = \sigma L z$, $z$ white and seeded by the draw alone, $\sigma = 0.04$ and 80 m
+   smoothing, as `_drawn`'s; a draw with $v_p/v_s < 1.45$ anywhere is set aside;
+2. its traces, with Gaussian noise white to 25 Hz and nothing above (a wall in the frequency
+   domain, so that a trace's noise has the $2BT$ independent values the posterior counts),
+   seeded by draw, shot, component and receiver, at one level fixed before any data are seen:
+   rms $\eta$ times the start's traces' rms over the whole survey. The misfit is then the plain
+   L2 one (`balance = false`), $c = 2BT/(S s^2)$ for that rms $s$ and $S$ samples a trace;
+3. the posterior's mean, $\arg\min_z\, c\,\chi(\sigma L z) + \frac12\|z\|^2$, by L-BFGS in $z$
+   with the approximation's inverse as its first inverse Hessian, to a Newton decrement of 1;
+4. two tests. Along each eigenvector $u_i$ of the start's approximation of $L^TGL$,
+   $t_i = u_i^T(z_{\rm MAP} - z)\sqrt{1 + \sigma^2 c\,\mu_i}$ is a standard normal number if
+   the bars are right, independent of the others: its mean square, pooled over draws by the
+   data's share of the direction $\sigma^2c\mu/(1+\sigma^2c\mu)$, must lie within
+   $1 \pm 1.96\sqrt{2/n}$. And at every free node the error over the posterior's standard
+   deviation there, whose share within 1 and 2 should be 68.3% and 95.4%.
+
+The approximation is the start's, made once (384 products, 2,387 s on four cloud cores, 368
+eigenpairs kept, its left-out trace 0.45) and kept for every case: the plain misfit's
+Gauss–Newton Hessian at the start depends on neither the truth nor the noise. At 30, 10 and
+3% noise $\sigma^2 c$ is 0.21, 1.9 and 21, and the data's degrees of freedom 23, 55 and 105.
+
+**What failed first.** (1) The report's balanced misfit, with noise $\eta$ times each
+component's rms in each shot of the *observed* traces. That noise depends on the truth: a
+vertical force's $v_x$ along the line of receivers through it is nearly all the target's own
+scattering, so a draw's balancing weight for it was half the start's to a fifth of it, and the
+posterior made at the start held a different noise in every draw (its $t_i$ by share 0.45 to
+1.9 across draws, the misfit at the truth 27,100 below its expected $N$). Hence one fixed
+level and the plain misfit. Seeded noise relative to the *clean* traces, with weights from the
+noisy ones (PR 56's), would also leave the claimed information short by $1 + \eta^2$. (2) The
+approximation's own inverse as L-BFGS's first inverse Hessian sent the first step 48 times too
+far along directions the data resolve and it missed (64 products at the time), and $v_p$ below
+$v_s$: beyond its eigenvectors it now takes the largest curvature the left-out trace allows.
+(3) A decrement of $10^{-2}$ is out of reach: single-precision wavefields hold it near 0.3.
+1 spread over hundreds of directions moves a $t_i$ by a few hundredths.
+
+**Results** (top survey, eight draws a level and seven kept; the mean square of the $t_i$ by
+the data's share, with the count and the 95% range in brackets; then the share of the target's
+nodes within one standard deviation):
+
+| case | share < 0.1 | 0.1–0.5 | 0.5–0.9 | ≥ 0.9 | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 30% | 0.96 (2226; 0.94–1.06) | 0.95 (238; 0.82–1.18) | 0.84 (84; 0.70–1.30) | 0.66 (28; 0.48–1.52) | 0.76 | 0.68 | 0.61 |
+| 10% | 0.97 (1876; 0.94–1.06) | 0.90 (350; 0.85–1.15) | 1.10 (238; 0.82–1.18) | 0.93 (112; 0.74–1.26) | 0.75 | 0.74 | 0.60 |
+| 3% | 0.93 (1505; 0.93–1.07) | 1.03 (336; 0.85–1.15) | 0.99 (350; 0.85–1.15) | **1.36** (385; 0.86–1.14) | 0.84 | 0.86 | 0.58 |
+| 10%, 5 m data | 0.97 | 0.91 | 1.10 | 0.96 | 0.76 | 0.73 | 0.61 |
+| 3%, 5 m data | 0.94 | 1.05 | 1.02 | **1.41** | 0.85 | 0.85 | 0.59 |
+| 30%, 5 m data | 0.96 | 0.95 | 0.85 | 0.66 | 0.76 | 0.68 | 0.61 |
+
+Each bin counts the $t_i$ of the seven draws kept: draw 7 is set aside at every level, its
+$v_p/v_s$ falling to 1.37. The bracket is the 95% range of a mean square of that many standard
+normal numbers. The last three columns are the share of the target's nodes (within 200 m of
+the disk's centre) whose error lies within one posterior standard deviation, 68.3% if the bars
+are right; within two it is 89–100% everywhere, against 95.4%.
+
+(1) **At 30% and 10% the error bars hold.** Every bin lies in its range, the best-resolved
+directions' too (0.66 of 28 values, 0.93 of 112). The misfit at the truth exceeds its
+expectation $N = 49{,}280$ by 113 on average, the noise's own scatter ($\pm 314$), and at the
+posterior's mean the residual's excess, counted with the data's degrees of freedom, is the
+same to within 20: the mean fits as much of the noise as the posterior says it can, no more.
+
+(2) **At 3% the start's Hessian claims too much along the directions the data hold nine
+tenths of.** Their errors are 1.36 times the claimed variance (1.17 times the standard
+deviation), and that in every one of the seven draws (1.07 to 1.78; one draw's 55 values have
+the range 0.63–1.37). The excess lies at ranks 16–55 (1.65 and 1.36 for ranks 16–30 and
+31–55), not in the first fifteen (1.09, 1.03), and is gone from rank 56 on (0.93–1.04). It is
+not the mean's convergence: a Newton decrement under 1 accounts for at most one unit of the
+$t_i$'s sum of squares, against an excess of 20 a draw.
+
+(3) **Linearised at each draw's own mean, the bars hold at 3% too** (`top_3_map`, draws 0 to
+2, 128 products each and 112 eigenpairs kept, 20 minutes a draw): the best-resolved directions'
+mean square is 0.96 (170 values, range 0.79–1.21) and that of shares 0.5–0.9 is 1.04, where
+the start's Hessian gave 1.39 and 1.11 on the same three draws. The two Hessians differ little
+in size: along the start's first 55 eigenvectors the mean's curvature is 0.88–1.38 of the
+start's (medians 0.97–1.05 by draw), and the two subspaces of 55 directions share all but one
+or two of them (the median cosine of their principal angles is 0.997). That small turn is
+enough. Along a direction the data hold nine tenths of, the claimed variance is a tenth to a
+hundredth of the prior's, so a component of a few per cent along a direction they hold little
+of adds the prior's variance times its square and doubles it. The variance the mean's
+approximation gives along the start's best-resolved directions is 1.38 times the start's
+claim (1.43, 1.31 and 1.39 by draw), against the 1.39 observed (`start_against_mean`). For
+shares 0.1–0.9 it gives 1.23 and 1.40 against 1.14 and 1.11 observed: there the start's
+directions reach past the mean's 112, which count as unresolved, so the reckoning errs large.
+At 10% the same turn mixes in a tenth as much, as $\sigma^2 c$ is a tenth.
+
+(4) **Node by node the test is weak, and says little more.** The error fields are smooth: the
+free region holds about 25 of the prior's correlation areas and the target about six, so a
+draw's share within one standard deviation scatters by about $\pm 0.1$, and seven draws pin
+the mean to $\pm 0.04$–$0.11$. $\rho$'s bars come out a little narrow at every level (0.58–0.61
+of the target's nodes within one, rms 1.04–1.11) and $v_p$'s a little wide (0.75–0.84), each
+within about two standard errors. At the mean $v_p$'s come out narrow (0.55 in three draws,
+rms 1.16). An approximation that leaves directions out can only make bars wider, so the exact
+ones at the mean would be narrower still; three draws can't say whether that is more than
+chance.
+
+(5) **Data from the 5 m grid.** At 10% the bars still hold: every bin in its range, the
+coverage within 0.01 of the 10 m data's, the $t_i$ moved by an rms of 0.02 to 0.16 of a
+standard deviation (by share bin, most for the best-resolved). The misfit at the truth now
+exceeds $N$ by 56,479, more than the noise's whole budget, but all of it lies within 35 m of
+the sources (`grids_apart`): of the start's traces on the two grids, the 24 within 15 m of a
+source differ by 0.17 of the survey's rms and the 32 at 15–35 m by 0.021, while beyond 35 m
+they agree to $3 \times 10^{-4}$, the point force's baseline against Stokes. That is the
+force's near field, which 10 m samples poorly, and it arrives before anything the free region
+scatters (150 m below the sources), so the model can't fit it and hardly tries. At 3% the
+5 m data's near field is twelve times the noise's whole budget (an excess of 627,800 over
+$N$), and still the bars come out as with the 10 m data: 1.41 along the best-resolved
+directions against 1.36, the other bins in range. It does reach the mean a little: the $t_i$
+move by an rms of 0.03 to 0.37 of a standard deviation, most along the best-resolved
+directions. At 30% the 5 m data change nothing beyond the second decimal.
+
+**Decision.** On this survey the posterior's error bars, linearised at the start, can be
+trusted where the data hold up to about 55 degrees of freedom (noise of 10% or more), with data
+from the inversion's grid or a finer one. Where the data hold more, linearise at the posterior's
+mean, as a Laplace approximation does: from the start, the errors along the best-resolved
+directions come out 1.17 times the claimed standard deviation, and only a test along those
+directions shows it, as node by node it hides in the scatter. For paper 2: quote error bars
+from the Hessian at the posterior's mean, with this test beside them, and don't read
+node-by-node coverage from seven draws as more than a rough check. The 5 m grid differs from
+the 10 m grid only in the force's near field, which never reaches the model, so this is no test
+of a model error the inversion could take for structure; that needs data whose error does reach
+it (attenuation left out of the inversion, or data from another stencil order). Still to run:
+the survey with sources on every side (`edges_30`, `edges_10`, `edges_10_map`, on gauss), and
+more draws at the mean to settle $v_p$'s bars there.
+
+**Reproduce.** `just posterior-calibration top_30` (40 minutes for the start's approximation
+on four cloud cores, kept in `out/posterior-calibration/start-top-r384/`, then 2–7 minutes a
+draw), then `top_10`, `top_3`, `top_10_fine`, `top_3_fine` and `top_30_fine`;
+`CALIBRATION_DRAWS=3 just posterior-calibration top_3_map` (20 minutes a draw);
+`just posterior-calibration start_against_mean` after it, and `grids_apart`. Each case writes
+`draw-<k>.json`, `t-<k>.csv` and `summary.json` into `out/posterior-calibration/<case>/`.
 
 ## Open questions
 
