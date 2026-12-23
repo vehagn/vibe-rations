@@ -404,6 +404,27 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
+  "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded
+  noise, the posterior's mean, its errors against the bars. What the code doesn't show:
+  (1) **the noise must not depend on the truth.** The balanced misfit's noise, η times each
+  component's rms in each shot of the observed traces, is another noise for every truth (a
+  vertical force's $v_x$ along its own line is nearly all the target's scattering), so no
+  posterior made once holds it: calibrate with one level fixed before the data and the plain
+  L2 misfit (`balance = false`). (2) **Linearise at the posterior's mean where the data hold
+  many degrees of freedom.** On the disk's top survey the start's bars hold at 30% and 10%
+  noise (23 and 55 degrees of freedom); at 3% (105) the errors along the directions the data
+  hold nine tenths of are 1.17 times the claimed standard deviation, and at each draw's own
+  mean they are right again. Not because the curvature changes (0.88–1.38 of the start's) but
+  because those directions turn a few degrees (`start_against_mean`): where the claimed
+  variance is a hundredth of the prior's, a component of a few per cent along a direction the
+  data barely hold doubles it. (3) **Judge along the eigenvectors, pooled by the data's
+  share**, not node by node: the error fields are smooth, a draw's free region holds about 25
+  independent values, and seven draws' coverage scatters by ±0.1, which hid that excess.
+  (4) A 5 m grid's data differ from the 10 m grid's only within 35 m of the sources, the
+  force's near field, which the model can't reach: a test of model error needs an error that
+  reaches the model.
+
 - **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
   `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
   and looking at every tab at 1280 × 800, 1440 × 900 and a 412 px phone, light and dark,
