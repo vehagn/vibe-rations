@@ -561,11 +561,7 @@ test("a 2D grid shows its x–z plane, SH and kind, and gets a disc for a sphere
     assert.deepEqual(sphere.slice(0, 4), [800, 0, 500, 125]);
     await page.click("#revert");
     await page.click("#tab-run");
-    mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100);
     assert.equal(await page.textContent("#section-title"), "Vertical velocity (vz) on the x–z plane, in 2D");
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the xz section shows ${colours} colours: no wavefield`);

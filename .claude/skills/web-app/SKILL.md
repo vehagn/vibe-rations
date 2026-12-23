@@ -689,7 +689,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   below), which remote.js passes to the server as `?map=`; the page sends it on a change of
   gain or scheme only while an inversion is shown (`fwi.lookChanged`).
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
-  toggles on its own requests and ignores states sent before its latest was handled. `error`
+  toggles on its own requests and ignores states sent before its latest was handled. `run`
+  may carry `until`, a step at which the worker's scheduler pauses the run, sending a `state`
+  without `done` (`?debug`'s `window.__vr.pauseAt(n)` makes the next Run carry it, once; the
+  tests' `lib.runTo`); remote.js ignores it, so a test on a run server pauses a run long
+  enough to be paused by hand (`long`). `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
   `cleared: true` when a load dropped the inversion. On a fatal error, or an exception the
   worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
@@ -707,7 +711,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
-  own ends it as before. Run and pause requests wait through a lost connection the same way,
+  own ends it as before. A request that follows a run (a status, a picture, the gather, Run
+  and Pause) gives up after `PATIENCE_MS` (20 s) without the start of an answer, and counts
+  as a lost connection (`call`'s `patience`, a `TimeoutError`): frames go one after the
+  other, so one request nobody answered (a tunnel that died between polls) once held the page
+  at "Reconnecting…" for good. Only the wait for the answer's headers is bounded, so a large
+  picture over a slow line still comes. Run and pause requests wait through a lost connection the same way,
   so a Pause pressed then isn't lost, and a picture asked for (a view change) that the lost
   connection takes once a poll follows the run is left to the poll to draw. A status is reported only while it is the latest
   word: one asked for while a run or pause request was on its way, or answered after one
