@@ -123,13 +123,9 @@ test("runs on one thread when asked to", SLOW, (t) =>
 test("runs, pauses and draws the wavefield", SLOW, () =>
   withPage("paused", {}, async (page) => {
     await lib.waitReady(page);
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 60);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 60);
     const [step, total] = await lib.steps(page);
-    assert.ok(step >= 60 && step < total, `paused at ${step} of ${total}`);
+    assert.ok(step === 60 && step < total, `paused at ${step} of ${total}`);
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the section shows ${colours} colours: no wavefield`);
     // The colour scale: ±clip, ±clip/4 and 0 (image::ticks), what the colours mean, and a key.
@@ -151,11 +147,7 @@ test("runs, pauses and draws the wavefield", SLOW, () =>
 test("a dark page draws in the dark map, and follows the scheme as it changes", SLOW, () =>
   withPage("dark", { context: { colorScheme: "dark" } }, async (page) => {
     await lib.waitReady(page);
-    let mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100);
     const luminance = await lib.meanLuminance(page, "#section");
     assert.ok(luminance < 0.35, `the section's mean luminance is ${luminance.toFixed(2)}`);
     assert.ok((await lib.canvasColours(page, "#section")) > 100, "no wavefield");
@@ -225,11 +217,7 @@ test("the theme switch puts the page in light or dark whatever the system says, 
     assert.equal(await page.inputValue("#theme"), "");
     assert.equal(await theme(), "light");
     const light = await background();
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100);
     await waitLight(page);
 
     // Dark on a light system: the page's colours and the paused picture's map.
@@ -290,12 +278,8 @@ test("a paused or finished run plays back: a moment of it, round in a loop, live
     await page.click("#tab-run");
     // Nothing to go back through yet.
     assert.ok(await page.isHidden("#replay"));
-    mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 40);
-    assert.ok(await page.isHidden("#replay"), "a scrubber while the run goes on");
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    // (The scrubber hides while the run goes on: see Resume, below.)
+    await lib.runTo(page, 40);
     // Paused: back to the start of the run, the stats and the gather's line following.
     assert.ok(await page.isVisible("#replay"), "no scrubber when paused");
     const [paused] = await lib.steps(page);
@@ -353,10 +337,7 @@ async function pausedTiny(page) {
   await lib.applyConfig(page, tiny);
   await lib.waitStatus(page, "Ready to run", { since: mark });
   await page.click("#tab-run");
-  await page.click("#run");
-  await lib.waitStep(page, 40);
-  await page.click("#run");
-  await lib.waitStatus(page, "Paused", { since: mark });
+  await lib.runTo(page, 40);
 }
 
 test("a change of view ends the replay, and the play button comes back over the run", SLOW, () =>
