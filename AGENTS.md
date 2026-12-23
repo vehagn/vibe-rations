@@ -296,7 +296,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
                  iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
                  work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
-                 the report's disk experiments stay current
+                 the report's disk experiments stay current; and `hessian_study/loh1_shots.rs`,
+                 `loh1_posterior`'s error bars with a denser line of shots (`LOH1_SHOTS`;
+                 ignored), kept out of `loh1_posterior.rs` for the same reason
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
@@ -357,7 +359,10 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
                  a second reference, from `examples/loh1/axitra.sh`; loh3 is LOH.1 with
                  attenuation, its reference from `examples/loh3/fetch.sh`, a second one
-                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both
+                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both;
+                 marmousi-l2 and overthrust-l2 are the plain L2 baselines of Alfarhan et al.
+                 (2026), acoustic, whose model files their own scripts make (overthrust-l2's
+                 `fetch.sh` downloads the model, 531 MB)
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread read out a few KiB at a time, one sent in chunks too, taken in
                  crates.io's place
@@ -1242,6 +1247,11 @@ doesn't show.
   wave only within 2–4 km (11.9 s across 16 km under the soft seabed; the log's "How long
   the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P
   alone. Rerun in 2D with 14 s, every verdict held and every run ended a little worse.
+  (8) **A known failure to test them on**: the plain L2 baselines of Alfarhan et al. (2026),
+  acoustic, on the original Marmousi and the Overthrust in 2D and 3D (`examples/marmousi-l2`,
+  `examples/overthrust-l2`; the log's 2026-12-22 entry), fit the data and move $v_p$ away
+  from the truth, as the paper's do. On the 2D Overthrust the error ends at the paper's 0.213.
+  At 431 s an iteration on gauss's CPU, that one is the cheapest test of a misfit here.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
@@ -2516,7 +2526,10 @@ doesn't show.
   and −0.03 against −0.15 and −0.17) but still adds error (1.056 and 1.076); left free, the
   true top is spoilt; and a top right only down to 575 m is worse at 750–1000 m than the
   smooth start (1.228 against 1.095). So the start's error under the seafloor isn't what
-  limits the centre, and a shallow start from the data can't be the remedy by itself. Past the offset where the line meets the 3.5 s record's
+  limits the centre, and a shallow start from the data can't be the remedy by itself. Held
+  fixed instead (`fixed_true_top_l2`, the log's 2026-12-20 entry), the true top stays true,
+  but the update below it still doesn't turn towards the truth: the centre's $v_s$ drifts
+  away less far, and the west's $v_p$ takes up what the free top took. Past the offset where the line meets the 3.5 s record's
   end (about 1.6–1.8 km) the window is empty and the check judges nothing.
   Judge a variant by the error ratio and the cosine with the true update by depth band, not by
   the misfit, and on both parts, within four nodes of the receivers' plane (`ACROSS`: over the
