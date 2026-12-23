@@ -205,8 +205,9 @@ test("before Run the page sets nothing up on the server, whatever is looked at; 
     const allowed = /^(GET \/api\/info|GET \/api\/runs|POST \/api\/estimate(\?kind=\w+)?)$/;
     assert.deepEqual(asked.filter((a) => !allowed.test(a)), [], "asked before Run");
     assert.deepEqual(await runs(), []);
-    // Its memory where today's page left a run set up for each configuration it showed
-    // (41–781 MiB an example, loh3's the most).
+    // Its memory where the page before B3 left a run set up for each configuration it
+    // showed: 9–679 MiB an example, loh3's the most (the research log's B3 entry, measured
+    // in headless Chromium against a server).
     const mib = serverMiB();
     if (mib !== null) {
       t.diagnostic(`the server's resident memory before Run: ${mib.toFixed(1)} MiB`);
