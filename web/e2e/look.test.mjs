@@ -125,10 +125,7 @@ async function pausedTiny(page) {
   await lib.applyConfig(page, tiny);
   await lib.waitStatus(page, "Ready to run", { since: mark });
   await page.click("#tab-run");
-  await page.click("#run");
-  await lib.waitStep(page, 40);
-  await page.click("#run");
-  await lib.waitStatus(page, "Paused", { since: mark });
+  await lib.runTo(page, 40);
 }
 
 test("the replay's controls sit under the picture's scale and key, in no colour of the data's", SLOW, () =>
@@ -183,11 +180,7 @@ test("the play button is over the picture before the first step, and off it when
     const ready = await pictureUnder(page, "#play-overlay");
     assert.ok(ready > 0.9, `the play button is over ${(100 * ready).toFixed(0)}% picture before the run`);
     // Paused, the picture is what one paused for: the button keeps to the margin.
-    const mark = await lib.statusMark(page);
-    await page.click("#play-overlay");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100, { press: () => page.click("#play-overlay") });
     assert.ok(await page.isVisible("#play-overlay"));
     assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Resume");
     const paused = await pictureUnder(page, "#play-overlay");
@@ -195,6 +188,7 @@ test("the play button is over the picture before the first step, and off it when
     // Still inside the figure, and it resumes.
     const [button, stage] = await Promise.all([box(page, "#play-overlay"), box(page, ".stage")]);
     assert.ok(button.left >= stage.left && button.bottom <= stage.bottom, "the play button is outside the picture's frame");
+    const mark = await lib.statusMark(page);
     await page.click("#play-overlay");
     await lib.waitStatus(page, "Running", { since: mark });
   }),
@@ -233,11 +227,7 @@ for (const scheme of ["light", "dark"]) {
   test(`the key's marks are its words' size and on their line, its shades outlined at 3:1 (${scheme})`, SLOW, () =>
     withPage(`key-${scheme}`, { context: { colorScheme: scheme } }, async (page) => {
       await lib.waitReady(page);
-      const mark = await lib.statusMark(page);
-      await page.click("#run");
-      await lib.waitStep(page, 50);
-      await page.click("#run");
-      await lib.waitStatus(page, "Paused", { since: mark });
+      await lib.runTo(page, 50);
       await lib.waitUntil(page, "the key", () => !document.querySelector("#key").hidden);
       const items = await page.$$eval("#key li", (items) =>
         items.map((li) => {
@@ -428,11 +418,7 @@ test("a first look says what the picture is: the example and its field in words,
     assert.equal(await page.textContent("#section-title"), "Explosion 2D · vertical velocity (vz) on the x–z plane");
     assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
     // The time is the picture's, live and in the replay.
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 200);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200);
     const live = parseFloat((await page.textContent("#section-time")).slice(4));
     assert.ok(live > 0.1, `the picture's time reads ${live} s at step 200 or later`);
     assert.equal((await page.textContent("#stat-time")).split(" /")[0], live.toFixed(3));
@@ -607,11 +593,7 @@ test("an inversion too large for the page says so at the top of its tab, on a la
 test("on a phone the words keep to their lines and the controls are a finger's size", SLOW, () =>
   withPage("phone-polish", { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 } }, async (page) => {
     await lib.waitReady(page);
-    const mark = await lib.statusMark(page);
-    await page.click("#run-bar-play");
-    await lib.waitStep(page, 200);
-    await page.click("#run-bar-play");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200, { press: () => page.click("#run-bar-play") });
     await lib.waitUntil(page, "the replay", () => !document.querySelector("#replay").hidden);
     const lines = (selector) =>
       page.$eval(selector, (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));

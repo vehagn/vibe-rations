@@ -127,18 +127,27 @@ test("on a dark page the server's values are drawn in the dark map, the model un
     },
     async (page) => {
       await lib.waitReady(page);
-      const mark = await lib.statusMark(page);
+      // A run long enough to pause by hand: the example's 534 steps are over in seconds on the
+      // server, unpaced, and a Pause that came after them would run it again.
+      let mark = await lib.statusMark(page);
+      await lib.applyConfig(page, long);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      const { id } = await newest();
+      await page.click("#tab-run");
+      mark = await lib.statusMark(page);
       await page.click("#run");
       await lib.waitStep(page, 50);
       await page.click("#run");
       await lib.waitStatus(page, "Paused", { since: mark });
+      // What was asked of that run, not of the example's set up before it.
+      const ofRun = asked.filter((u) => u.pathname.startsWith(`/api/runs/${id}/`));
       // Values, not pictures: the page colours them, in its scheme's map.
-      const values = asked.filter((u) => /\/(section|gather)$/.test(u.pathname));
+      const values = ofRun.filter((u) => /\/(section|gather)$/.test(u.pathname));
       assert.ok(values.length > 0, "no values asked for");
       assert.deepEqual([...new Set(values.map((u) => u.searchParams.get("format")))], ["f32"]);
       assert.deepEqual([...new Set(values.map((u) => u.searchParams.get("map")))], [null]);
       // The model under the one plane shown, once for the run.
-      assert.equal(asked.filter((u) => /\/underlay$/.test(u.pathname)).length, 1);
+      assert.equal(ofRun.filter((u) => /\/underlay$/.test(u.pathname)).length, 1);
       // The traces, after the first time, only from where they were.
       const gathers = values.filter((u) => /\/gather$/.test(u.pathname)).map((u) => Number(u.searchParams.get("from")));
       assert.ok(gathers.some((from) => from > 0), `the traces were fetched whole each time: ${gathers}`);

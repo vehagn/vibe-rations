@@ -689,7 +689,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   below), which remote.js passes to the server as `?map=`; the page sends it on a change of
   gain or scheme only while an inversion is shown (`fwi.lookChanged`).
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
-  toggles on its own requests and ignores states sent before its latest was handled. `error`
+  toggles on its own requests and ignores states sent before its latest was handled. `run`
+  may carry `until`, a step at which the worker's scheduler pauses the run, sending a `state`
+  without `done` (`?debug`'s `window.__vr.pauseAt(n)` makes the next Run carry it, once; the
+  tests' `lib.runTo`); remote.js ignores it, so a test on a run server pauses a run long
+  enough to be paused by hand (`long`). `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
   `cleared: true` when a load dropped the inversion. On a fatal error, or an exception the
   worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
