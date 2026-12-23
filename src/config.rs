@@ -682,12 +682,13 @@ impl Parameter {
     /// The quality factors, which a model that attenuates has besides.
     pub const LOSSES: [Parameter; 2] = [Parameter::Qp, Parameter::Qs];
 
-    /// The parameter called `name` (vp, vs or rho), as configurations name it.
+    /// The parameter called `name` (vp, vs, rho, qp or qs), as configurations name it.
     pub fn from_name(name: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
+            .chain(Self::LOSSES)
             .find(|p| p.name() == name)
-            .with_context(|| format!("unknown parameter {name}; use vp, vs or rho"))
+            .with_context(|| format!("unknown parameter {name}; use vp, vs, rho, qp or qs"))
     }
 
     pub fn name(self) -> &'static str {

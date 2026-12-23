@@ -337,27 +337,66 @@ compiler. No card has run this code."""
 [[change]]
 path = "src"
 before = "e06cc81f1065e927a462843b040d41fa8bf92b00"
-after = "ffeec96117a03c0937a6d6875b030ab13e8ea9f5"
-commit = "614acd255969c7d8c1bca1705f8b5695cf3e6d8a"
-what = """Paper 2's parametrisations and noise. The inversion takes the impedances (ip, is) or \
-the Lamé parameters (lambda, mu), with rho or without it, as unknowns in place of vp and vs \
-(src/inversion.rs, src/config.rs, src/model.rs): each node's relative change in its own \
-family is mapped to vp, vs and rho through the change of variables and its curvature \
-(src/parametrisation.rs, new). Seeded, band-limited Gaussian noise can be added to synthetic \
-traces (src/noise.rs, new), used by the studies alone. An inversion of vp, vs, rho or the \
-quality factors takes the code it took: its family is the velocities, every branch for the \
-others is taken only when a family's parameter is named, and no run, gradient, Born run or \
-Hessian product changed."""
-checked = """On 22 Dec 2026 in the cloud container, at the merge of this branch and the clean-up's \
-(614acd2, src at ffeec961), the fourteen quick experiments that run the solver \
-(attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, large/memory, \
-numerics/stencils, reproducibility/determinism, theory/contributions, theory/wavefields, \
-usage/explosion, usage/plane, verification/energy, verification/full-space, \
-verification/line-sources, verification/stability) gave every committed file byte for \
-byte apart from provenance.json and the line of usage/explosion/memory.txt that gives the \
-machine's free memory, as they did before the merge at 51e887c (src at 112ed3ba). \
-usage/inversion was rerun at the merge: every file but provenance.json is the committed \
-one (made at 3d0a33c) byte for byte, the memory its inversion held among them. The whole \
-test suite passed but for one test of the run server's uploads (tests/remote.rs), which \
-failed once under load and passed in eight runs since; the physics tests passed (56). No \
-card has run this code."""
+after = "5511ba30c3e3acf38fdd179800aea5dd49056af8"
+commit = "b116c3556e99fb7ac5f95977fa8745c1dd4dc325"
+what = """The web page's pictures of an inversion's quality factors, joined to the pass over the \
+solver (the merge of main into the branch of PR 54). An inversion's views (src/view.rs's \
+Pictures) draw 1/Qp and 1/Qs beside vp, vs and rho, 0 where a model loses nothing, and \
+download a quality factor as Q; Parameter::from_name, which only the views use, knows qp \
+and qs (src/config.rs). Nothing that a run, a gradient, a Hessian product or an inversion \
+computes changed. Neither file was touched by the other side."""
+checked = """On 22 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+b116c35, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. Before the merge the same fourteen were run on the branch with src at \
+08d4e633, with the same result."""
+
+[[change]]
+path = "src"
+before = "08d4e633938b2b1e4ad9f9acba78325112b87421"
+after = "5511ba30c3e3acf38fdd179800aea5dd49056af8"
+commit = "b116c3556e99fb7ac5f95977fa8745c1dd4dc325"
+what = """The same merge seen from the branch of PR 54: main's pass over the solver for speed, \
+latent faults and repetition (the change from fdb709f3 to e06cc81f above). No experiment \
+was made with src at 08d4e633."""
+checked = """With the entry above: the same fourteen quick experiments at b116c35, the same \
+day, the same result."""
+
+[[change]]
+path = "src"
+before = "5511ba30c3e3acf38fdd179800aea5dd49056af8"
+after = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
+commit = "13546d4990068705bdb1199085d98588cdffa233"
+what = """The Hessian between nodes for a change of the quality factors, joined to main's pass \
+over the solver and the views of an inversion's quality factors (the merge of main into \
+the branch of PR 52). Where the model attenuates, hessian_block takes five parameters a \
+node (rho, lambda, mu, 1/Qp, 1/Qs), a column of 1/Q being one more Born run \
+(src/hessian.rs); the gradient run keeps the derivative with respect to 1/Q of six strains \
+at the positions where it kept four, the deviators appended, and sums the deviators' sum \
+for 1/Q there (src/gradient.rs, src/born.rs); on a GPU the kept rows, a model change's \
+share and two kernels follow (src/cuda/kernels.cu, src/cuda/replay.rs, \
+src/cuda/hessian.rs, tests in src/cuda.rs). A helper the products and the block share \
+takes the old chain rule where a change holds Q, so every product is the operations it \
+was, and an elastic block keeps three parameters a node. The report's experiments that \
+make a block (hessian/between-nodes and hessian/inclusion, through \
+studies/hessian_matrix.rs) make it of elastic models. The branch recorded the same change \
+from fdb709f3, which main's pass also starts from: that entry gave way to main's, and \
+verification/identities, the one experiment the branch made after it, was rerun here. The \
+two sides touch different files of src."""
+checked = """On 23 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+13546d4, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities was rerun at the merge and committed: its tables and \
+values are the branch's byte for byte, hessian_block_for_q among them. The whole test \
+suite passed on the merged code (598 tests), its device tests comparing the Hessian \
+between nodes with Q on the kernels with the CPU's, bit for bit, on the host's compiler. \
+Before the merge the branch's change alone was checked the same way on 21 Dec 2026 (the \
+fourteen at 51f1019's src, 97f398d2), with the same result. No card has run this code."""

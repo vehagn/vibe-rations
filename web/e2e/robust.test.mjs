@@ -735,15 +735,16 @@ test("the misfit chart follows the window's size", SLOW, () =>
     // A live region announces each status once, not once per unit of the inversion.
     assert.deepEqual((await page.evaluate(() => window.__statuses)).slice(mark), ["Inverting", "Inversion done"]);
     assert.ok(await page.isVisible("#misfit"), "no misfit chart");
-    // Its pixels match its box, before and after the window narrows.
+    // Its pixels match its box, before and after the window narrows: beside the model at
+    // 1280 px, under it and wider at 1000.
     const fits = () => page.$eval("#misfit", (c) => [c.width, Math.round(c.getBoundingClientRect().width)]);
     const [before, box] = await fits();
     assert.equal(before, box);
     await page.setViewportSize({ width: 1000, height: 900 });
     await lib.sleep(300);
-    const [after, narrower] = await fits();
-    assert.ok(narrower < box, "the chart didn't narrow");
-    assert.equal(after, narrower, "the chart wasn't redrawn at its new size");
+    const [after, resized] = await fits();
+    assert.notEqual(resized, box, "the chart kept its size");
+    assert.equal(after, resized, "the chart wasn't redrawn at its new size");
   }),
 );
 

@@ -386,13 +386,15 @@ pub(crate) struct Replayed {
 pub(crate) struct Lossy {
     /// Per step and position, the derivative with respect to 1/Q of what the forward step's
     /// relaxations made of its strain rates, and of what the adjoint run's had made of its
-    /// strain when the step's correlations read it: the dilatation's and the three shears',
-    /// whose moduli's 1/Q follow the model.
-    pub(crate) kept: [Vec<[f32; 4]>; 2],
+    /// strain when the step's correlations read it, each of the six strains in the order of
+    /// [`LOSSY`]: the dilatation's and the three shears', whose moduli's 1/Q follow the
+    /// model, then the xx and yy deviators', whose 1/Q is the node's own 1/Qs.
+    pub(crate) kept: [Vec<[f32; 6]>; 2],
     /// Per position, the forward strain rates summed against the second derivative of the
     /// adjoint strain's relaxations with respect to 1/Q, as the sums for 1/Q hold them
-    /// against the first: what those sums gain for a change of 1/Q, per unit of it.
-    pub(crate) curved: Vec<[f64; 4]>,
+    /// against the first: what those sums gain for a change of 1/Q, per unit of it. The bulk
+    /// modulus's, the three shear moduli's, then the deviators' (the sums' second).
+    pub(crate) curved: Vec<[f64; 5]>,
 }
 
 /// [`gradient`] on the CPU with a checkpoint every `every` steps, keeping the values at the
@@ -740,19 +742,21 @@ struct Kept {
 struct KeptLossy {
     /// The positions among the interior nodes, where the mechanisms' memory is.
     at: Vec<usize>,
-    forward: Vec<[f32; 4]>,
-    adjoint: Vec<[f32; 4]>,
+    forward: Vec<[f32; 6]>,
+    adjoint: Vec<[f32; 6]>,
     /// Per position, that second derivative of the adjoint strain so far, as the adjoint run
     /// keeps the strain itself and the first ([`Relaxed`]); and the strain as the step's
     /// correlations read it, to tell what the stress update then adds.
-    curving: Vec<[f32; 4]>,
-    ahead: Vec<[f32; 4]>,
-    curved: Vec<[f64; 4]>,
+    curving: Vec<[f32; 6]>,
+    ahead: Vec<[f32; 6]>,
+    curved: Vec<[f64; 5]>,
 }
 
-/// The four strains whose moduli's 1/Q follow the model, among [`Relaxed`]'s six: the
-/// dilatation and the three shears.
-pub(crate) const LOSSY: [usize; 4] = [0, 3, 4, 5];
+/// [`Relaxed`]'s six strains in the order a gradient run keeps them at positions
+/// ([`Lossy`]): first the four whose moduli's 1/Q follow the model, the dilatation and the
+/// three shears, then the xx and yy deviators, whose 1/Q at a node is 1/Qs and changes only
+/// where the quality factors do.
+pub(crate) const LOSSY: [usize; 6] = [0, 3, 4, 5, 1, 2];
 
 /// What the second derivative with respect to 1/Q of the relaxation of `adjoint`'s strain
 /// `c` (of [`Relaxed`]'s six) makes of its last step's strain rate at the padded position
@@ -826,11 +830,11 @@ impl Correlator {
                 .collect();
             KeptLossy {
                 at,
-                forward: vec![[0.0f32; 4]; steps * np],
-                adjoint: vec![[0.0f32; 4]; steps * np],
+                forward: vec![[0.0f32; 6]; steps * np],
+                adjoint: vec![[0.0f32; 6]; steps * np],
                 curving,
-                ahead: vec![[0.0f32; 4]; np],
-                curved: vec![[0.0f64; 4]; np],
+                ahead: vec![[0.0f32; 6]; np],
+                curved: vec![[0.0f64; 5]; np],
             }
         });
         self.kept = Some(Kept {
@@ -1052,6 +1056,9 @@ impl crate::replay::Correlate for Correlator {
             for (c, field) in shears.into_iter().enumerate() {
                 curved[1 + c] += -weight(adjoint, field, k) * curving[1 + c] as f64 * e(3 + c);
             }
+            let (xx, yy) = (curving[4] as f64, curving[5] as f64);
+            curved[4] +=
+                -weight(adjoint, Field::Sxx, k) * (xx * (e(0) - e(2)) + yy * (e(1) - e(2)));
         }
         Ok(())
     }
@@ -1352,14 +1359,14 @@ pub(crate) fn correlate_at(
 /// [`correlate_relaxed`]'s terms at one position, on the interior plane `k`, into its sums
 /// and those for 1/Q, `sums`, as [`correlate_at`] has [`correlate`]'s: `adjoint` holds the
 /// adjoint velocities there and then what the adjoint run's relaxations have made of its
-/// strain, and with it that's derivative with respect to 1/Q for the dilatation and the
-/// three shears (the deviators' sum for 1/Q, which nothing reads, is left as it is); `strain`
-/// the plain strain rates, ∂z vz on a free surface the one the step fixed there.
+/// strain, and with it that's derivative with respect to 1/Q for the six strains in the
+/// order of [`LOSSY`]; `strain` the plain strain rates, ∂z vz on a free surface the one the
+/// step fixed there.
 pub(crate) fn correlate_relaxed_at(
     s: &Solver,
     k: usize,
     sums: (&mut [f64; 8], &mut [f64; 5]),
-    adjoint: (&[f32; 9], &[f32; 4]),
+    adjoint: (&[f32; 9], &[f32; 6]),
     strain: [f32; 6],
     change: [f32; 3],
 ) {
@@ -1375,6 +1382,7 @@ pub(crate) fn correlate_relaxed_at(
     sum[3] += -w_normal * (a(1) * (exx - ezz) + a(2) * (eyy - ezz));
     sum[4] += -w_normal * a(0) * theta;
     loss[0] += -w_normal * d(0) * theta;
+    loss[1] += -w_normal * (d(4) * (exx - ezz) + d(5) * (eyy - ezz));
     for c in 0..3 {
         sum[5 + c] += -w_shear[c] * a(3 + c) * e(3 + c);
         loss[2 + c] += -w_shear[c] * d(1 + c) * e(3 + c);

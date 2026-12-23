@@ -206,8 +206,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   number), and, where the
   model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
   frequency the speeds are given at, each empty for its default, which is said in numbers
-  under them (the **FWI** tab's Gradient and Invert take a model that attenuates, its
-  quality factors held, replaying checkpoints, as `gradient` and `invert` do); a **2D** switch
+  under them (the **FWI** tab's Gradient and Invert take a model that attenuates,
+  replaying checkpoints, as `gradient` and `invert` do, its quality factors held or among
+  the unknowns); a **2D** switch
   makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
@@ -244,7 +245,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
   sources, losing as the rock there does) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
-  each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
+  each named in words with an ⓘ as the Settings tab's are: what to invert for (`qp` and
+  `qs` too where the model attenuates), the misfit,
   the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
   iterations and misfit; **Add a lower stage** puts one first below half the first one's
   corner, or half the sources' dominant frequency, and the last one taken out gives its
@@ -259,7 +261,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   under it says then). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
-  plane. In the browser it runs in a worker of its own, so the Run tab answers while it
+  plane, and for $1/Q_p$ and $1/Q_s$ where the start or the true model attenuates (**Download**
+  gives a quality factor as $Q$, as model files take it). In the browser it runs in a worker of its own, so the Run tab answers while it
   computes. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
@@ -1321,7 +1324,8 @@ start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run a
 Hessian's products take a change of $1/Q_p$ and $1/Q_s$ as well, exact against differences
 of the traces and of the gradient, and in the full space the products are $J^T J$'s as
 closely as the speeds' are wherever $1/Q_s$ changes. Probes and Newton's steps therefore
-take the quality factors too; the Hessian's block between nodes has no rows for them yet.
+take the quality factors too, and the Hessian's block between nodes has rows and columns
+for them, the products' to a few parts in $10^7$.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1616,9 +1620,9 @@ Planned next, following Fichtner (2011), ch. 7–11:
    truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
 8. **Attenuation** (done: "Attenuation" under "Numerics"). Gradients, the Born run, the
    Hessian and inversions in a visco-elastic medium with $Q$ held, on the CPU and on a
-   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run and
-   the Hessian's products for a change of them.
-9. Later: source estimation, the Hessian's block between nodes for $Q$.
+   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run,
+   the Hessian's products and its block between nodes for a change of them.
+9. Later: source estimation.
 
 ## Licence
 

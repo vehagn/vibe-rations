@@ -441,9 +441,16 @@ test("a first look says what the picture is: the example and its field in words,
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
-    // On a wide screen the sidebar says what to look for, beside the picture.
-    assert.ok(await page.isHidden("#section-look"));
-    assert.ok(await page.isVisible("#example-look"));
+    // On a wide screen what to look for is under the picture, whole, and the sidebar's copy
+    // steps aside (it took the first screen, and the tabs opened below a laptop's fold).
+    assert.ok(await page.isVisible("#section-look"));
+    assert.ok(await page.isVisible("#section-look-rest"));
+    assert.match(await page.innerText("#section-look"), /from the source; where it meets the free surface .* hyperbola\.$/s);
+    assert.ok(await page.isHidden("#example-look"));
+    // So on a 1280 × 800 laptop the Settings tab's first group starts on the first screen.
+    await page.click("#tab-settings");
+    const grid = await page.$eval("#settings legend", (l) => l.getBoundingClientRect().bottom + scrollY);
+    assert.ok(grid <= 800, `the Settings tab's first group ends at ${grid} px`);
   }),
 );
 
@@ -536,7 +543,8 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
       const section = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
       assert.ok((await page.evaluate(() => scrollY)) > 300, `the page didn't scroll ${at}`);
       assert.ok(section.top >= 0 && section.bottom <= viewport.height, `the section is at ${section.top}–${section.bottom} ${at}`);
-      if (viewport.width >= 1600) assert.equal((await box(page, "aside")).width, 400, at);
+      // The Settings tab as wide as the Plan tab's where there is room, 440 px.
+      if (viewport.width >= 1100) assert.equal((await box(page, "aside")).width, 440, at);
       // Taller than the window (an inversion and a trace under them, say), they scroll with
       // the page, so their foot can be reached.
       await page.evaluate(() => document.querySelector("#views").append(Object.assign(document.createElement("div"), { id: "tall", style: "height: 2000px" })));
