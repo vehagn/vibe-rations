@@ -984,7 +984,8 @@ server has interrupted it (it is then forgotten), which then runs it. Run does t
 another page's run that a restart interrupted before it started, attached from the list,
 leaving that run to its page. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
-server answers. The memory line shows what the run needs there, planned on the
+server answers; a request the server hasn't begun to answer in 20 s counts as a dropped
+connection. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that

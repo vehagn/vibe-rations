@@ -404,6 +404,34 @@ test("a run to its end says it's done; running it again does nothing", async () 
   assert.equal(h.waiting(), 0);
 });
 
+test("a run asked to pause at a step pauses there, whatever its chunks, and runs on from there", async () => {
+  const h = harness({ steps: 100 });
+  await h.handle("load", { toml: "a" });
+  const sim = h.Simulator.made[0];
+  // Chunks of 30 steps (not watched, so not paced) would pass step 37 by 23.
+  await h.handle("live", { on: false });
+  h.scheduler.chunk = 30;
+  const advance = sim.advance.bind(sim);
+  sim.advance = (n) => advance(Math.min(n, 30));
+  await h.handle("run", { id: 1, until: 37 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: true, id: 1 });
+  for (let round = 0; round < 5; round++) await h.release();
+  assert.equal(sim.at, 37);
+  assert.deepEqual(lastState(h.sent), { type: "state", running: false });
+  assert.equal(h.sent.filter((m) => m.type === "frame").at(-1).step, 37);
+  assert.equal(h.waiting(), 0);
+  // At the step already: nothing runs.
+  await h.handle("run", { id: 2, until: 37 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: false, id: 2 });
+  assert.equal(h.waiting(), 0);
+  // Run on without it: to the end.
+  await h.handle("run", { id: 3 });
+  for (let round = 0; round < 10; round++) await h.release();
+  assert.equal(sim.at, 100);
+  assert.deepEqual(lastState(h.sent), { type: "state", running: false, done: true });
+  assert.deepEqual(errors(h.sent), []);
+});
+
 test("a fatal error says so and drops the simulation", async () => {
   const h = harness();
   await h.handle("load", { toml: "a" });

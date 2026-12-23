@@ -86,7 +86,9 @@
  * @property {"open" | "load" | "run" | "pause" | "view" | "live" | "npy" | "estimate" | "invert"
  *   | "stopInversion" | "resumeInversion" | "inversionView" | "modelNpy" | "attach" | "delete"} type
  *   `open` {files: [name, Uint8Array][], replace}: the visitor's model files (worker.js only);
- *   `load` {toml, name}; `run` and `pause` {id}, answered by a `state` carrying the id;
+ *   `load` {toml, name}; `run` {id, until} and `pause` {id}, answered by a `state` carrying
+ *   the id; `until`, a step to pause at, is for the page's tests (?debug's `pauseAt`) and
+ *   worker.js's alone: remote.js runs on;
  *   `view` {view: View}; `live` {on}; `npy` {component}; `estimate` {toml, id, kind};
  *   `invert` {start, truth, name}; `stopInversion`, `resumeInversion`; `inversionView`
  *   {view: {parameter, show, plane, index, gain, map}}; `modelNpy` {parameter}; `attach`

@@ -179,10 +179,12 @@ export class Scheduler {
     }
   }
 
-  async loop(generation, sim) {
+  /// Steps `sim` until its end, or until step `until` if that comes first, and pauses there.
+  async loop(generation, sim, until = Infinity) {
     // How long the last picture took, its chunk, its drawing and the messages after it.
     let last = FRAME_MS;
-    while (this.running && this.current(generation, sim) && sim.step < sim.totalSteps) {
+    const end = () => Math.min(sim.totalSteps, until);
+    while (this.running && this.current(generation, sim) && sim.step < end()) {
       const t0 = this.now();
       // Watched, a picture takes no more than the run's share of PACE_MS for the time a
       // picture takes; `paced` when that is fewer steps than a chunk: the pace slows the run.
@@ -193,7 +195,7 @@ export class Scheduler {
       if (this.pacedRun >= PACED_RUN || !this.live) this.saysPaced = paced;
       let taken;
       try {
-        taken = sim.advance(Math.min(this.chunk, pace));
+        taken = sim.advance(Math.min(this.chunk, pace, end() - sim.step));
       } catch (e) {
         return this.stop("run", e);
       }
@@ -218,7 +220,7 @@ export class Scheduler {
     }
     if (this.running && this.current(generation, sim)) {
       this.running = false;
-      this.sendState({ done: true });
+      this.sendState(sim.step < sim.totalSteps ? {} : { done: true });
     }
   }
 
@@ -355,9 +357,12 @@ export class Scheduler {
     },
 
     // `id`, if the page gave one, comes back on the state that answers: the page knows the
-    // answer to its latest request from states sent before it was handled.
-    async run({ id }) {
+    // answer to its latest request from states sent before it was handled. `until`, if given,
+    // is a step to pause at, whatever the machine's speed (the page's tests: ?debug's
+    // `pauseAt`); a run already there doesn't start.
+    async run({ id, until }) {
       const sim = this.sim;
+      until ??= Infinity;
       // Already running, or nothing to run: say so, so the page's button follows.
       if (!sim || this.running) return this.sendState({ id });
       this.generation += 1;
@@ -366,9 +371,10 @@ export class Scheduler {
         this.sendInversion();
       }
       if (sim.step >= sim.totalSteps) return this.sendState({ done: true, id });
+      if (sim.step >= until) return this.sendState({ id });
       this.running = true;
       this.sendState({ id });
-      this.loop(this.generation, sim);
+      this.loop(this.generation, sim, until);
     },
 
     async pause({ id }) {
