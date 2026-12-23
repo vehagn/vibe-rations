@@ -620,7 +620,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   /api/info`, `GET /api/runs` and `POST /api/estimate` (no URL names a run), the list of
   runs stays empty and the server's resident memory (`/proc`, where there is one) stays
   under 32 MiB (7 MiB measured); Run then sends exactly `POST /api/runs`, a `PUT` per model
-  file and a start not paused, to Done. Pause while a model file goes unanswered (a route
+  file and a start not paused, to Done. While Run makes its run the button reads "Pause"
+  (and the run bar's says so); Pause while a model file goes unanswered (a route
   holds it) reads "Ready to run" within 5 s with Run enabled, the file's PUT given up (the
   one failed request allowed, `net::ERR_ABORTED`, and nothing in the console), nothing left
   on the server, and the next example's Run makes its run. The picture before Run is a

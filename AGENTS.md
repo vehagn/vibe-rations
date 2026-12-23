@@ -1622,7 +1622,9 @@ doesn't show.
   (`callOff`): what it made is forgotten at once, the rest of its files and its start
   aren't sent, and the page reads "Ready to run" over the planned picture, a paused run's
   first frame bit for bit; after, Pause waits for the start's answer and pauses, through
-  `controls`. **Called off or replaced, Run stops waiting at once** (`making.stop`, an
+  `controls`. From the press the button reads "Pause", as the run bar's does (app.js's
+  `ask`): it read "Run" while the run was made, seconds, and a visitor pressing it again to
+  make sure called Run off. **Called off or replaced, Run stops waiting at once** (`making.stop`, an
   AbortController that `callOff` and `renew` abort): a model file on its way is given up
   (fetch's abort, so no 404 for it once the run is forgotten), and the request that makes
   the run is left to answer, the run it makes then forgotten. Pause and the next

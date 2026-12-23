@@ -257,6 +257,9 @@ test("Pause while Run's model file is on its way calls Run off at once: the file
     await lib.waitStatus(page, "Ready to run", { since: mark });
     await page.click("#run");
     for (const end = Date.now() + 10_000; !held.length; await lib.sleep(20)) assert.ok(Date.now() < end, "Run sent no model file");
+    // While Run makes its run, its button pauses, and says so, as the run bar's does.
+    const labels = () => Promise.all([page.textContent("#run"), page.getAttribute("#run-bar-play", "aria-label"), page.getAttribute("#run-bar", "data-show")]);
+    assert.deepEqual(await labels(), ["Pause", "Pause", "pause"]);
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 5000 });

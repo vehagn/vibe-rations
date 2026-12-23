@@ -1724,6 +1724,10 @@ function ask(type) {
   }
   state.running = type === "run";
   state.asked = (state.requests += 1);
+  // Asked to run, the button pauses (or, on a run server before its start, calls Run off), so
+  // it says so at once, as the run bar's does: a run server makes the run at the first Run,
+  // which takes seconds, and the button read "Run" meanwhile.
+  if (type === "run") $("#run").textContent = "Pause";
   if (type === "run") state.lead = "run";
   // The first Run of a configuration on the server makes its run there, which takes a moment.
   if (type === "run" && state.compute === "server" && !state.runId && state.info) setStatus("busy", "Setting up on the server");
