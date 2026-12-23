@@ -11,6 +11,8 @@ import * as remote from "../www/remote.js";
 test("a lost connection is worth trying again; the server's own answers are not", () => {
   // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
   assert.ok(transient(new TypeError("Failed to fetch")));
+  // A request nobody answered within its patience (remote.js's `call`).
+  assert.ok(transient(new DOMException("no answer from the server within 20 s", "TimeoutError")));
   for (const status of [502, 503, 504]) assert.ok(transient(Object.assign(new Error("gateway"), { status })));
   // The server answered: no such run, a conflict, a failure of its own.
   for (const status of [404, 409, 500]) assert.ok(!transient(Object.assign(new Error("answered"), { status })));
@@ -98,24 +100,29 @@ test("the page asks a run server, and only a run server, of itself", async () =>
 });
 
 /// A fake `vibe-rations serve` behind fetch, with one run, "r1": its status answers at once,
-/// the pictures whenever `hold` lets them (`release()`), and `down` makes requests fail as a
-/// lost connection does. `close()` stops the solvers that follow it and restores fetch and
-/// createImageBitmap.
+/// the pictures whenever `hold` lets them (`release()`), `down` makes requests fail as a
+/// lost connection does, `silent` leaves them unanswered for good (a tunnel that died, its
+/// connection still open), and `slow` sends a section's body that many milliseconds after
+/// its headers. A request is given up when its signal says so, as fetch's is. `close()` stops
+/// the solvers that follow it and restores fetch and createImageBitmap.
 function fakeServer() {
   const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true, started: true };
   // `peak`: the largest velocity the pictures say the run has (X-Peak), none from an older server.
-  const fake = { run, log: [], urls: [], held: [], hold: false, down: null, solvers: [], peak: "0.25" };
+  const fake = { run, log: [], urls: [], held: [], hold: false, down: null, silent: null, slow: 0, solvers: [], peak: "0.25" };
   const answer = (body, status = 200) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "X-Clip": "1" } });
   // A section's values, or the model under it, as the server sends them: raw 32-bit floats.
   const floats = (n, headers) => new Response(new Float32Array(n).buffer, { headers });
   const saved = { fetch: globalThis.fetch, createImageBitmap: globalThis.createImageBitmap };
   globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
-  globalThis.fetch = async (path, { method = "GET" } = {}) => {
+  globalThis.fetch = async (path, { method = "GET", signal } = {}) => {
     const url = new URL(path, "http://server/");
     fake.log.push(`${method} ${url.pathname}`);
     fake.urls.push(url);
     if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
+    if (fake.silent?.(method, url.pathname)) {
+      await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+    }
     if (url.pathname === "/api/info") return answer({ threads: 4 });
     if (url.pathname === "/api/runs/r1") return answer({ ...run });
     // As the server does: a run already as asked answers its status; one ended, a 409.
@@ -136,7 +143,22 @@ function fakeServer() {
       if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
       // Each plane its own clip, as the solver's are.
       const clip = { yz: "2", xy: "0.5" }[url.searchParams.get("plane")] ?? "1";
-      return floats(4, { "X-Width": "2", "X-Height": "2", "X-Clip": clip, ...(fake.peak ? { "X-Peak": fake.peak } : {}) });
+      const headers = { "X-Width": "2", "X-Height": "2", "X-Clip": clip, ...(fake.peak ? { "X-Peak": fake.peak } : {}) };
+      if (!fake.slow) return floats(4, headers);
+      // Its body after `slow` ms, as through a slow line, unless the request is given up.
+      const body = new ReadableStream({
+        start(controller) {
+          const timer = setTimeout(() => {
+            controller.enqueue(new Uint8Array(16));
+            controller.close();
+          }, fake.slow);
+          signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            controller.error(signal.reason);
+          });
+        },
+      });
+      return new Response(body, { headers });
     }
     if (url.pathname.startsWith("/api/runs/r1/underlay")) return floats(8, { "X-Width": "2", "X-Height": "2" });
     if (url.pathname.startsWith("/api/runs/r1/volume")) {
@@ -241,6 +263,71 @@ test("a pause asked for while the connection is down waits for it, and then paus
       [1, 2],
     );
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a request nobody answers is given up after its patience, and following goes on once the server answers", async () => {
+  const fake = fakeServer();
+  try {
+    fake.run.phase = "running";
+    const { solver, sent } = following(fake);
+    solver.patience = 200;
+    // The first picture's request goes into a connection that died: nothing ever answers it.
+    let unanswered = 0;
+    fake.silent = (method, path) => path.endsWith("/section") && unanswered++ < 1;
+    solver.poll();
+    await until(() => sent.some((m) => m.type === "frame"));
+    assert.deepEqual(
+      sent.filter((m) => m.type === "reconnecting").map((m) => [m.attempt, m.message]),
+      [[1, "no answer from the server within 0.2 s"]],
+    );
+    assert.ok(solver.polling, "it stopped following the run");
+    fake.run.phase = "done";
+    await until(() => !solver.polling);
+    assert.deepEqual(sent.filter((m) => m.type === "state").at(-1), { type: "state", running: false, done: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a Run nobody answers is sent again after its patience, and runs the run", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent, states } = following(fake);
+    solver.patience = 200;
+    solver.live = false;
+    let unanswered = 0;
+    fake.silent = (method, path) => method === "POST" && path.endsWith("/resume") && unanswered++ < 1;
+    solver.postMessage({ type: "run", id: 4 });
+    await until(() => states().some((m) => m.id === 4));
+    assert.deepEqual(states().find((m) => m.id === 4), { type: "state", running: true, id: 4 });
+    assert.equal(fake.run.phase, "running", "the server never heard the Run");
+    assert.deepEqual(
+      sent.filter((m) => m.type === "reconnecting").map((m) => m.attempt),
+      [1],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("an answer whose body takes longer than the patience to come is not given up", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    solver.patience = 100;
+    // A picture's values through a slow line: the server answered, its bytes are on their way.
+    fake.slow = 300;
+    await solver.redraw();
+    assert.deepEqual(
+      sent.filter((m) => m.type === "frame").map((m) => m.section.values.length),
+      [4],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "reconnecting" || m.type === "error"), []);
   } finally {
     fake.close();
   }

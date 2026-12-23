@@ -707,7 +707,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
-  own ends it as before. Run and pause requests wait through a lost connection the same way,
+  own ends it as before. A request that follows a run (a status, a picture, the gather, Run
+  and Pause) gives up after `PATIENCE_MS` (20 s) without the start of an answer, and counts
+  as a lost connection (`call`'s `patience`, a `TimeoutError`): frames go one after the
+  other, so one request nobody answered (a tunnel that died between polls) once held the page
+  at "Reconnecting…" for good. Only the wait for the answer's headers is bounded, so a large
+  picture over a slow line still comes. Run and pause requests wait through a lost connection the same way,
   so a Pause pressed then isn't lost, and a picture asked for (a view change) that the lost
   connection takes once a poll follows the run is left to the poll to draw. A status is reported only while it is the latest
   word: one asked for while a run or pause request was on its way, or answered after one

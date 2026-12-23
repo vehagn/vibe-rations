@@ -27,6 +27,8 @@ const long = (await readFile(new URL("../../examples/explosion.toml", import.met
   "duration = 4.0",
 );
 assert.match(long, /^duration = 4\.0/m);
+// And fifteen times: a test that waits out the page's patience (20 s) finds it still running.
+const longer = long.replace(/^duration = 4\.0/m, "duration = 12.0");
 
 let browser, server, data, url;
 
@@ -293,6 +295,39 @@ test("a Pause pressed while the connection is down pauses the run once it is bac
     assert.equal((await api("GET", `api/runs/${run.id}`)).body.step, paused.step);
   }),
 );
+
+test("a picture the server never answers is given up after a while, and following carries on", SLOW, () => {
+  // One request that is neither answered nor refused, as through a tunnel that died between
+  // two requests: frames go one after the other, so it held the page at the step it had
+  // reached for good. The page gives it up (an abort, ERR_ABORTED) after PATIENCE_MS, 20 s.
+  const held = [];
+  let hold = false;
+  const prepare = (page) =>
+    page.route(/\/api\/runs\/[^/]+\/section/, (route) => {
+      if (!hold) return route.continue();
+      hold = false;
+      held.push(route);
+    });
+  return withPage("server-unanswered", { prepare, allow: /ERR_ABORTED/ }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, longer);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const run = await newest();
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    mark = await lib.statusMark(page);
+    hold = true;
+    await lib.waitStatus(page, "Reconnecting…", { since: mark, timeout: 40_000 });
+    assert.equal(held.length, 1);
+    await lib.waitStatus(page, "Running", { since: mark });
+    const [before] = await lib.steps(page);
+    await lib.waitStep(page, before + 10);
+    assert.equal((await api("POST", `api/runs/${run.id}/pause`)).status, 200);
+  });
+});
 
 test("a configuration applied while a status of the run before is on its way sets up the new run, paused", SLOW, () =>
   withPage("server-apply-running", {}, async (page) => {
