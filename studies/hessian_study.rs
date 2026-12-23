@@ -20,6 +20,10 @@
 //! `disk_probe` (`studies/hessian_study/disk_probe.rs`, `just hessian-probe <case>`): truncated
 //! Newton steps after L-BFGS's on the disk of `studies/hessian_disk.rs`, against more L-BFGS
 //! at the same work, to see whether ρ's cross-talk comes apart.
+//!
+//! `contrast` (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`): the same
+//! comparison on two fast disks that scatter waves back and forth, after Métivier et al.'s
+//! (2013) foundations, and how far their data are from linear in the model.
 
 use std::path::Path;
 use std::time::Instant;
@@ -478,3 +482,9 @@ fn gauss_newton_diagonal() {
 
 #[path = "hessian_study/disk_probe.rs"]
 mod disk_probe;
+
+/// Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
+/// Métivier et al.'s (2013) foundations, with how far their data are from linear
+/// (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`).
+#[path = "hessian_study/contrast.rs"]
+mod contrast;
