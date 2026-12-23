@@ -1,8 +1,9 @@
 // The built page (web/dist) served by `vibe-rations serve` (target/release/vibe-rations, or
-// VIBE_RATIONS_BIN), which hands it the server's solver (remote.js): runs named after the
-// Plan tab's file, a run the server says is running already when the page asks to run it,
-// a connection lost while following a run or pausing it, and a configuration applied while
-// a status of the run before is on its way. Skipped, saying why, when the binary isn't built:
+// VIBE_RATIONS_BIN), which hands it the server's solver (remote.js): a configuration planned
+// on the page and made a run on the server at the first Run, named after the Plan tab's file,
+// with the server's step total; a run the server says is running already when the page asks
+// to run it, a connection lost while following a run or pausing it, and a configuration
+// applied while a status of the run before is on its way. Skipped, saying why, when the binary isn't built:
 // `cargo build --release` first. `just web-e2e` runs it with the others.
 
 import assert from "node:assert/strict";
@@ -71,7 +72,7 @@ const api = async (method, path) => {
 /// The newest run on the server.
 const newest = async () => (await api("GET", "api/runs")).body[0];
 
-test("served by vibe-rations serve, the page runs on the server, the run named after its file", SLOW, () =>
+test("served by vibe-rations serve, the page runs on the server, the run made at Run and named after its file", SLOW, () =>
   withPage("server", {}, async (page) => {
     await lib.waitReady(page);
     assert.ok(await page.isVisible("#compute"));
@@ -84,13 +85,58 @@ test("served by vibe-rations serve, the page runs on the server, the run named a
     const mark = await lib.statusMark(page);
     await lib.applyConfig(page, tiny);
     await lib.waitStatus(page, "Ready to run", { since: mark });
+    // Shown, planned on the page: nothing on the server until Run.
+    assert.deepEqual((await api("GET", "api/runs")).body.filter((r) => r.name === "named.toml"), []);
+    await page.click("#tab-run");
+    const ran = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: ran });
+    const statuses = await page.evaluate((from) => window.__statuses.slice(from), ran);
+    assert.deepEqual(
+      statuses.filter((s, i) => s !== statuses[i - 1]).slice(0, 2),
+      ["Setting up", "Running"],
+      statuses.join(", "),
+    );
     const run = await newest();
     assert.equal(run.name, "named.toml");
-    assert.equal(run.phase, "paused");
+    assert.deepEqual([run.phase, run.started], ["done", true]);
+  }),
+);
+
+test("Run takes the server's step total where spheres hide a layer the plan counts", SLOW, () =>
+  withPage("server-steps", {}, async (page) => {
+    await lib.waitReady(page);
+    // web/src/planned.rs's case b: a thin fast layer a sphere covers whole, which the plan
+    // counts in the time step and a set-up doesn't.
+    const caseB = [
+      "[grid]\npoints = [41, 37, 33]\nspacing = 10.0\n[time]\nduration = 0.05",
+      "[boundary]\npml_width = 6\nfree_surface = true",
+      ...[
+        [0, 2000, 1000, 2000],
+        [95, 4800, 2600, 2600],
+        [115, 2200, 1100, 2050],
+      ].map(([top, vp, vs, rho]) => `[[model.layer]]\ntop = ${top}.0\nvp = ${vp}.0\nvs = ${vs}.0\nrho = ${rho}.0`),
+      "[[model.sphere]]\ncenter = [200.0, 180.0, 105.0]\nradius = 270.2313823384332\nvp = 2500.0\nvs = 1300.0\nrho = 2100.0",
+      '[[source]]\nposition = [200.0, 180.0, 160.0]\nexplosion = 1e12\nwavelet = { kind = "ricker", frequency = 25.0 }',
+      '[receivers]\ncomponents = ["vz"]\n[[receivers.line]]\nfrom = [80.0, 180.0, 0.0]\nto = [320.0, 180.0, 0.0]\ncount = 9',
+    ].join("\n");
+    const mark = await lib.statusMark(page);
+    await lib.applyConfig(page, caseB);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
     await page.click("#tab-run");
+    const planned = await lib.steps(page);
+    const plannedRow = await page.evaluate(() => [...document.querySelectorAll("#info dt")].find((dt) => dt.textContent === "Steps").nextSibling.textContent);
+    const ran = await lib.statusMark(page);
     await page.click("#run");
-    await lib.waitStatus(page, "Done", { since: mark });
-    assert.equal((await api("GET", `api/runs/${run.id}`)).body.phase, "done");
+    await lib.waitStatus(page, "Done", { since: ran });
+    const run = await newest();
+    // The server's own total, not the plan's: the step counter, the info and "Run again".
+    assert.notEqual(run.total_steps, planned[1], `the plan's ${planned[1]} steps are the set-up's`);
+    assert.deepEqual(await lib.steps(page), [run.total_steps, run.total_steps]);
+    const row = await page.evaluate(() => [...document.querySelectorAll("#info dt")].find((dt) => dt.textContent === "Steps").nextSibling.textContent);
+    assert.match(row, new RegExp(`^${run.total_steps} to `));
+    assert.notEqual(row, plannedRow);
+    assert.equal(await page.textContent("#run"), "Run again");
   }),
 );
 
@@ -132,14 +178,14 @@ test("on a dark page the server's values are drawn in the dark map, the model un
       let mark = await lib.statusMark(page);
       await lib.applyConfig(page, long);
       await lib.waitStatus(page, "Ready to run", { since: mark });
-      const { id } = await newest();
       await page.click("#tab-run");
       mark = await lib.statusMark(page);
       await page.click("#run");
       await lib.waitStep(page, 50);
       await page.click("#run");
       await lib.waitStatus(page, "Paused", { since: mark });
-      // What was asked of that run, not of the example's set up before it.
+      // What was asked of that run, which Run made.
+      const { id } = await newest();
       const ofRun = asked.filter((u) => u.pathname.startsWith(`/api/runs/${id}/`));
       // Values, not pictures: the page colours them, in its scheme's map.
       const values = ofRun.filter((u) => /\/(section|gather)$/.test(u.pathname));
@@ -237,6 +283,17 @@ test("a run the server is running already isn't an error when the page asks to r
   // itself shows nothing.
   withPage("server-409", { allow: /409/ }, async (page) => {
     await lib.waitReady(page);
+    // The page's run is made by its first Run: paused at once, it is a paused run like any. A
+    // run long enough to pause by hand: the example's is over in seconds on the server.
+    let made = await lib.statusMark(page);
+    await lib.applyConfig(page, long);
+    await lib.waitStatus(page, "Ready to run", { since: made });
+    await page.click("#tab-run");
+    made = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: made });
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: made });
     const run = await newest();
     assert.equal(run.phase, "paused");
     // Someone else (another page, `vibe-rations remote`) runs it.
@@ -247,9 +304,15 @@ test("a run the server is running already isn't an error when the page asks to r
     assert.ok(running || (again.status === 409 && again.body.error.includes("done")), JSON.stringify(again));
     const mark = await lib.statusMark(page);
     await page.click("#run");
-    // Running, or done already: the page follows it either way.
-    await lib.waitStatus(page, "Done", { since: mark });
-    assert.equal(await page.textContent("#run"), "Run again");
+    // Running, or done already: the page follows it either way, and on while it runs.
+    await lib.waitStatus(page, running ? "Running" : "Done", { since: mark });
+    assert.equal(await page.textContent("#run"), running ? "Pause" : "Run again");
+    if (running) {
+      const [before] = await lib.steps(page);
+      await lib.waitStep(page, before + 10);
+      // Paused, it leaves the machine to the tests after it.
+      assert.equal((await api("POST", `api/runs/${run.id}/pause`)).status, 200);
+    }
   }),
 );
 
@@ -273,11 +336,12 @@ test("following a run through a lost connection says Reconnecting… and carries
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, long);
     await lib.waitStatus(page, "Ready to run", { since: mark });
-    const run = await newest();
     await page.click("#tab-run");
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
+    // Made by Run.
+    const run = await newest();
     // The run's requests fail, as through a tunnel that dropped.
     line.down = true;
     mark = await lib.statusMark(page);
@@ -299,11 +363,12 @@ test("a Pause pressed while the connection is down pauses the run once it is bac
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, long);
     await lib.waitStatus(page, "Ready to run", { since: mark });
-    const run = await newest();
     await page.click("#tab-run");
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
+    // Made by Run.
+    const run = await newest();
     line.down = true;
     mark = await lib.statusMark(page);
     await lib.waitStatus(page, "Reconnecting…", { since: mark });
@@ -342,11 +407,12 @@ test("a picture the server never answers is given up after a while, and followin
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, longer);
     await lib.waitStatus(page, "Ready to run", { since: mark });
-    const run = await newest();
     await page.click("#tab-run");
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
+    // Made by Run.
+    const run = await newest();
     mark = await lib.statusMark(page);
     hold = true;
     await lib.waitStatus(page, "Reconnecting…", { since: mark, timeout: 40_000 });
@@ -358,7 +424,7 @@ test("a picture the server never answers is given up after a while, and followin
   });
 });
 
-test("a configuration applied while a status of the run before is on its way sets up the new run, paused", SLOW, () =>
+test("a configuration applied while a status of the run before is on its way shows the new one, ready to run", SLOW, () =>
   withPage("server-apply-running", {}, async (page) => {
     await lib.waitReady(page);
     let mark = await lib.statusMark(page);

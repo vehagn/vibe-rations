@@ -110,9 +110,23 @@ fail the same way; a real browser doesn't.
   Runs list labels runs in words (`runLabel`), lets a finished run be attached, lists its
   `outputs` as links to download, and deletes one (`DELETE /api/runs/ID`) once the visitor
   confirms.
+  **The page sets nothing up on the server before Run** (B3; AGENTS.md, "The page's runs on
+  the server"): it plans a configuration on its own WebAssembly and shows it as a set-up
+  would; the first Run makes the run (`POST /api/runs?name=…&key=…`, `PUT …/files/<name>` for
+  each it `needs`, `POST …/start` not paused) and follows it. The key is Run's own, random
+  (`runKey`), and the server answers a request with a key it has made a run for with that
+  run (`create_keyed`, the keys in memory for as long as each run is kept), so the POST,
+  tried again after an answer lost or none within `PATIENCE_MS`, makes one run, not a second
+  left unstarted for its hour. Before the start is sent, a load, an
+  attach, Pause or the page going calls that off and the server is asked to forget what was
+  made; after, it is the visitor's started run. A 507 or 400 at start is said in the page's
+  words ("The run didn't start: …") and the run made forgotten. Only a configuration the page
+  can't plan though it may run (model files too large for its WebAssembly, layers unphysical
+  under spheres that may cover them) is set up paused at once to show it, as every one was
+  before.
   remote.js serialises run and pause, answers a 409 (a run that has ended: a resume or
-  pause twice is no 409) with the run's state, a 404 to Run on the run it set up and never
-  started (the server forgot it) with `forgotten`, so the page sets it up again and runs
+  pause twice is no 409) with the run's state, a 404 to Run on a run it set up to show and
+  never started (the server forgot it) with `forgotten`, so the page sets it up again and runs
   it, and a 409 to Run on that run interrupted by a restart (`started` false) alike, asking
   the server to forget it (and on another page's so interrupted, attached, alike, without
   asking: it reads "not started" and attaches with no error), follows runs and
@@ -206,15 +220,19 @@ fail the same way; a real browser doesn't.
   stalled upload under `state` kept them unanswered for as long as it held the connection),
   and a body that ends after its run was deleted is answered 404, written into the file
   removed. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
-  (`evict`); never `shared` → anything. A `status.json` from before (no `started`, `seen`)
+  (`evict`), `keys` → `runs` (`create_keyed`, which holds the keys while it makes a run);
+  never `shared` → anything, nothing → `keys`. A `status.json` from before (no `started`, `seen`)
   reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
 - **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
   DELETE does) and keeps a started one, running, paused or finished (409, in words); 404 for
   none. The page sends it with `fetch(…, {keepalive: true})` on `pagehide` (remote.js's
-  `leave`), for the run it set up and never started only (and not while a Run of it is on
-  its way, `starting`: the forget could overtake it), and when it sets another
-  configuration up in that run's place (remote.js's `forget`; it sent DELETE before, which
-  deleted a run another client had started meanwhile); nobody reads the answer. It counts
+  `leave`), for a run it made and never started only: one its Run made whose start isn't
+  sent yet, or one set up to show a configuration it couldn't plan (and not while a Run of
+  it is on its way, `starting`: the forget could overtake it); when Pause or another
+  configuration calls off Run before its start is sent; and when it sets another
+  configuration up in place of a run set up to show (remote.js's `forget`; it sent DELETE
+  before, which deleted a run another client had started meanwhile); nobody reads the
+  answer. It counts
   as a request about the run (`find`), so a started run it keeps is seen. A page closed with
   a started run, running or paused, sends nothing: the run outlives it
   (`web/e2e/runs.test.mjs`).

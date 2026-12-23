@@ -88,7 +88,12 @@
  *   `open` {files: [name, Uint8Array][], replace}: the visitor's model files (worker.js only);
  *   `load` {toml, name}; `run` {id, until} and `pause` {id}, answered by a `state` carrying
  *   the id; `until`, a step to pause at, is for the page's tests (?debug's `pauseAt`) and
- *   worker.js's alone: remote.js runs on;
+ *   worker.js's alone: remote.js runs on. remote.js stamps each `run` and `pause` as it is
+ *   posted with the run there is and the ticket of what the page shows, `load`, which every
+ *   load, attach, the delete of the run shown and the solver's end renew (an inversion,
+ *   which runs beside the run, doesn't): one
+ *   pressed before the first Run of a configuration made its run does nothing to what is
+ *   shown after; Pause before that Run's start is sent calls it off;
  *   `view` {view: View}; `live` {on}; `npy` {component}; `estimate` {toml, id, kind};
  *   `invert` {start, truth, name}; `stopInversion`, `resumeInversion`; `inversionView`
  *   {view: {parameter, show, plane, index, gain, map}}; `modelNpy` {parameter}; `attach`
@@ -124,20 +129,29 @@
  * @typedef {object} FromSolver
  * @property {"ready" | "loaded" | "state" | "frame" | "estimate" | "npy" | "inversion"
  *   | "inversionFrame" | "modelNpy" | "error" | "inversionAttached" | "reconnecting"
- *   | "deleted"} type
- *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?, live?} (`toml`,
- *   `name` and `live` for a run attached: `live` false when the server no longer holds its
- *   wavefield, results only, so its frames carry progress alone); `state` {running, done?,
- *   id?, forgotten?} (`forgotten`, from remote.js, answers a run of the run the page set up
- *   and never started that the server has forgotten, or of a run, the page's or one
- *   attached, that a restart of the server interrupted before anyone started it: the page
- *   sets it up again, whatever request came after it, and runs it if Run is still the
- *   latest);
+ *   | "deleted" | "started" | "sending"} type
+ *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?, live?, note?}
+ *   (`toml`, `name` and `live` for a run attached: `live` false when the server no longer
+ *   holds its wavefield, results only, so its frames carry progress alone; from remote.js
+ *   `id` null for a configuration planned on the page and not yet a run, its info the
+ *   plan's (web/src/planned.rs) with the server's kernels, and `note` what the info list says
+ *   of how it is shown: set up on the server to show it, as the page couldn't plan it, or a
+ *   plane too large to draw the model under before Run); `started` {id, info} (remote.js
+ *   only: the first Run of a configuration has made its run on the server and started it,
+ *   with the server's info, whose steps may differ from the plan's); `sending` {file, index,
+ *   count} (remote.js only: Run's model files, once they have taken a second, the one on
+ *   its way to the server, its number and how many; `file` null once all are there);
+ *   `state` {running, done?, id?, forgotten?} (`forgotten`, from remote.js, answers a run of
+ *   a run the page set up to show a configuration and never started that the server has
+ *   forgotten, or of a run, the page's or one attached, that a restart of the server
+ *   interrupted before anyone started it: the page sets it up again, whatever request came
+ *   after it, and runs it if Run is still the latest);
  *   `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
  *   `inversion` {status, running, id?, cleared?}; `inversionFrame` {section: {width, height,
  *   bitmap} | null, clip, low, note?}; `modelNpy` {parameter, bytes}; `error` {during,
- *   message, fatal?}; `inversionAttached`, `reconnecting` and `deleted` {id} (remote.js
- *   only).
+ *   message, fatal?} (`during` "start" from remote.js: the server refused to make or start
+ *   the run Run asked for, which is forgotten); `inversionAttached`, `reconnecting` and
+ *   `deleted` {id} (remote.js only).
  */
 
 /**
@@ -148,9 +162,11 @@
  * @property {((event: ErrorEvent | Event) => void) | null} onerror
  * @property {() => void} terminate
  * @property {() => boolean} [leave] remote.js only, called on `pagehide`, at once (it must
- *   send before the page goes): has the server forget the run the page set up and never
- *   started (POST …/forget with fetch's keepalive), and only that, and lets it go; whether it
- *   asked, so that a page brought back from the back-forward cache sets it up again.
+ *   send before the page goes): calls off a Run whose start isn't sent yet, and has the server
+ *   forget what the page made and never started (a run Run made, or one set up to show a
+ *   configuration the page couldn't plan: POST …/forget with fetch's keepalive), and only
+ *   that, and lets it go; whether it let anything go, so that a page brought back from the
+ *   back-forward cache sets its configuration up again.
  */
 
 export {};
