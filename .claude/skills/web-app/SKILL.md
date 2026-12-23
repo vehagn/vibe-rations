@@ -34,7 +34,10 @@ for the way and place chosen, with their files.
 
 ```
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively);
-                     plan(toml, ModelFiles) → memory::preview's JSON, allocating nothing
+                     plan(toml, ModelFiles) → memory::preview's JSON, allocating nothing;
+                     Planned → planned.rs
+web/src/planned.rs   a run planned before it is set up: its info, the model under a plane
+                     and its traces before the first step, as a set-up's View gives them
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
                      one configuration's [inversion] put into another (Revert), a
@@ -1089,6 +1092,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   started afresh"), the files it held let go unfreed, and a fresh instance (the module
   imported again, `?instance=N`) takes the calls after (`guarded`). The shape: `config.js`'s
   doc comment.
+- **The run planned before it is set up** (`planned(text, files)` in config.js; `Planned`
+  in `web/src/lib.rs`, over `web/src/planned.rs`): `{info, underlay(plane, index),
+  tracesNpy(), free()}`, what a set-up's `Simulator` (or a run server's run) shows before
+  its first step, the model and all, with nothing set up: `info` as `Simulator.info` but for
+  what only a set-up says, `underlay` as the server's `/underlay` sends it (none for a
+  plane over 4096 × 4096 nodes), `tracesNpy` zeros. It shares `plan()`'s last plan of the
+  same text and files, and reads the model files `held` keeps, made again when they change
+  or after a trap. Its refusals are `plan()`'s, in the set-up's words, but two that carry
+  `fallback`, for the set-up to decide: `"spheres"` (layers alone unphysical, which spheres
+  may hide) and `"large"` (too large for the page's WebAssembly). Native tests in
+  planned.rs hold it bit for bit to a set-up over every example and fixture (AGENTS.md,
+  "The model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of
+  the same build.
 - **The Plan tab** (`plan.js`): reads `state.plan` (app.js plans the text as it is edited)
   and renders it; one of another text (an edit whose model files are still on their way) is
   shown dimmed (`#plan-facts[data-pending]`) under `#plan-pending`, the memory line saying

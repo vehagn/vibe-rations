@@ -690,6 +690,90 @@ test("plan reads the model files the page holds, and names one it lacks", () => 
   }
 });
 
+test("a Planned run is what a Simulator sets up shows before its first step", () => {
+  // A model from files: Marmousi2's 2D grid, sections of speeds that change along x and down.
+  const marmousi = example("marmousi2-2d.toml");
+  const [nx, , nz] = JSON.parse(wasm.readSettings(marmousi)).grid.points;
+  const section = (base, step) => npy([nz, nx], Array.from({ length: nz * nx }, (_, i) => base + step * ((i % nx) + 3 * Math.floor(i / nx))));
+  const sections = [section(1500, 2), section(700, 1), section(1900, 0.5)];
+  const cases = [
+    ["explosion-2d", example("explosion-2d.toml"), []],
+    ["tiny", tiny, []],
+    ["marmousi2-2d", marmousi, wasm.Simulator.modelFiles(marmousi).map((name, i) => [name, sections[i]])],
+  ];
+  for (const [name, text, pairs] of cases) {
+    const files = new wasm.ModelFiles();
+    for (const [n, bytes] of pairs) files.add(n, bytes);
+    const planned = new wasm.Planned(text, files);
+    const sim = new wasm.Simulator(text, files);
+    try {
+      const ours = JSON.parse(planned.info());
+      const theirs = JSON.parse(sim.info());
+      // The memory a set-up records is the plan's run's; the Simulator's is this browser's,
+      // and only a set-up knows its kernels.
+      assert.equal(ours.memory_bytes, JSON.parse(planned.plan()).memory.run.peak, name);
+      assert.equal(ours.memory_bytes, JSON.parse(wasm.plan(text, files)).memory.run.peak, name);
+      for (const info of [ours, theirs]) {
+        delete info.memory_bytes;
+        delete info.memory;
+      }
+      assert.equal(typeof theirs.kernels, "string");
+      delete theirs.kernels;
+      assert.deepEqual(ours, theirs, name);
+      const [px, py, pz] = ours.points;
+      for (const [plane, n] of [["xy", pz], ["xz", py], ["yz", px]]) {
+        for (const index of [0, n >> 1, n - 1]) {
+          const values = planned.underlay(files, plane, index);
+          const underlay = sim.underlay(plane, index);
+          try {
+            const w = underlay.width * underlay.height;
+            assert.ok(values instanceof Float32Array && values.length === 4 * w, `${name} ${plane}`);
+            ["shade", "vp", "vs", "rho"].forEach((part, i) => {
+              assert.deepEqual(values.subarray(i * w, (i + 1) * w), underlay[part](), `${name}: ${part} under ${plane} ${index}`);
+            });
+          } finally {
+            underlay.free();
+          }
+        }
+      }
+      for (const component of ours.components) assert.deepEqual(planned.tracesNpy(), sim.tracesNpy(component), `${name} ${component}`);
+    } finally {
+      sim.free();
+      planned.free();
+      files.free();
+    }
+  }
+});
+
+test("a Planned run reads only the files it was planned from, and leaves to the server what only it can say", () => {
+  const files = new wasm.ModelFiles();
+  const text = example("marmousi2-2d.toml");
+  const [nx, , nz] = JSON.parse(wasm.readSettings(text)).grid.points;
+  const names = wasm.Simulator.modelFiles(text);
+  [2000, 800, 2100].forEach((v, i) => files.add(names[i], npy([nz, nx], new Array(nz * nx).fill(v))));
+  const planned = new wasm.Planned(text, files);
+  const again = new wasm.ModelFiles();
+  try {
+    assert.equal(planned.underlay(files, "xz", 0).length, 4 * nx * nz);
+    files.add("more.npy", npy([1], [1]));
+    assert.throws(() => planned.underlay(files, "xz", 0), /these aren't the model files the run was planned from/);
+    assert.throws(() => planned.underlay(again, "xz", 0), /these aren't the model files the run was planned from/);
+  } finally {
+    planned.free();
+    files.free();
+    again.free();
+  }
+  // Layers whose speeds alone are unphysical, under a sphere that may hide them.
+  const hidden = explosion.replace(/(\[\[model\.layer\]\][^[]*)/, "$1[[model.layer]]\ntop = 300.0\nvp = 3000.0\nvs = 3000.0\nrho = 2400.0\n[[model.sphere]]\ncenter = [600.0, 600.0, 300.0]\nradius = 50.0\nvp = 3000.0\nvs = 1500.0\nrho = 2400.0\n");
+  assert.notEqual(hidden, explosion);
+  const none = new wasm.ModelFiles();
+  try {
+    assert.throws(() => new wasm.Planned(hidden, none), /^Error: the server decides: unphysical model at node/);
+  } finally {
+    none.free();
+  }
+});
+
 // The command line, natively, 64 bits wide: what the browser's 32-bit WebAssembly must count
 // as it does. Built by `cargo build --release`; the test skips without it.
 const bin = new URL("../../target/release/vibe-rations", import.meta.url);

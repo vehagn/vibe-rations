@@ -101,3 +101,42 @@ test("a plan or bundle that traps says why in words, and the page's WebAssembly 
   const { names } = await unzip(config.bundle("a.toml", text, files, { target: "here" }));
   assert.equal(names.length, 6);
 });
+
+test("planned shows a run as set up before it is, its plan plan()'s, and marks what the server must decide", async () => {
+  const text = example("explosion-2d.toml");
+  const plan = config.plan(text);
+  const one = config.planned(text);
+  try {
+    assert.deepEqual(one.info.points, plan.points);
+    assert.deepEqual([one.info.dt, one.info.steps, one.info.samples], [plan.dt, plan.steps, plan.samples]);
+    assert.equal(one.info.memory_bytes, plan.memory.run.peak);
+    assert.equal(one.info.kernels, undefined);
+    const [nx, , nz] = plan.points;
+    const under = one.underlay("xz", 0);
+    assert.deepEqual([under.width, under.height, under.values.length], [nx, nz, 4 * nx * nz]);
+    assert.deepEqual([one.underlay("xy", 3).width, one.underlay("xy", 3).height], [nx, 1]);
+    assert.throws(() => one.underlay("xz", 1), /plane index 1 is off the grid \(0\.\.1\)/);
+    const npy = one.tracesNpy();
+    const header = new TextDecoder().decode(npy.subarray(10, 10 + new DataView(npy.buffer, npy.byteOffset).getUint16(8, true)));
+    assert.match(header, new RegExp(`'shape': \\(${plan.receivers}, ${plan.samples}\\)`));
+  } finally {
+    one.free();
+  }
+  // Refused in set-up's words; where layers alone are unphysical and spheres may hide them,
+  // marked for the server to decide.
+  const unphysical = text.replace(/^vs = 1730\.0/m, "vs = 9000.0");
+  assert.throws(() => config.planned(unphysical), (e) => /^unphysical model at node \(0, 0, 0\)/.test(e.message) && e.fallback === undefined);
+  const hidden = `${unphysical}\n[[model.sphere]]\ncenter = [600.0, 0.0, 400.0]\nradius = 30.0\nvp = 3000.0\nvs = 1700.0\nrho = 2400.0\n`;
+  assert.throws(() => config.planned(hidden), (e) => /^unphysical model at node \(0, 0, 0\)/.test(e.message) && e.fallback === "spheres");
+  // Too large for the page's WebAssembly: marked, and one planned before is planned again on
+  // the fresh instance, with its files held again.
+  const [large, files] = largeModel(300, 100);
+  const before = config.planned(large, files);
+  assert.equal(before.underlay("xz", 0).values[1 * 300 * 100], 2000);
+  const words = /^too large for the page's WebAssembly \((capacity overflow|out of the 4 GiB it can address)\); it has been started afresh$/;
+  assert.throws(() => config.planned(text.replace(/^count = \d+/m, "count = 1000000000")), (e) => words.test(e.message) && e.fallback === "large");
+  await new Promise((r) => setTimeout(r, 500));
+  const under = before.underlay("xz", 0);
+  assert.deepEqual([under.width, under.height, under.values[1 * 300 * 100], under.values[3 * 300 * 100]], [300, 100, 2000, 2100]);
+  before.free();
+});

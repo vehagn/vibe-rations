@@ -176,6 +176,10 @@ src/
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
+  src/planned.rs a run planned before it is set up (Planned): the info, the model under a
+                 plane and the traces before the first step, as a set-up's View gives
+                 them, from the configuration, its plan and the model files the page
+                 holds; native tests hold it to a set-up's bit for bit
   src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
                  mechanism switched whole, the size kept; what an [attenuation] left
                  out takes, as a run takes it), the commands
@@ -408,6 +412,76 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The model before Run is planned on the page** (`web/src/planned.rs`, lib.rs's
+  `Planned`, config.js's `planned()`; B3, 2026-12-23). A run's info, the model under a
+  plane and its traces before the first step, made from the configuration, its plan and the
+  model files the page holds, without building the model or a solver: what a page a run
+  server serves needs to show a configuration with nothing set up there. What the code
+  doesn't show: (1) **It repeats the set-up, and native tests hold it there bit for bit.**
+  What binds it: `View::underlay` (a plane's nodes row by row from the top, across and down
+  as `Snapshot::nodes` lays them out); the shade a section has, `snapshot`'s `FASTER_DARKER`
+  and `LAYER_SHADE` over the absorbing layers' nodes (`cpml::layer_widths`);
+  `Model::fill_sphere`, asked whether a sphere holds a node of a model one node in size
+  with the centre moved by the node's place, the same distance to the bit (a row's nodes in
+  a sphere are one run, found by bisection); how `Model::from_files` reads model files (the
+  whole grid or a section the same at every y, float32 or float64, an `.npy` header of any
+  version) and the order it checks a model in, with its words (layers or files; vp, vs,
+  each node's quality factors, ρ; the spheres' radii and quality factors; then
+  `Model::validate`'s first unphysical node, x fastest); and `RunInfo`, a struct literal
+  there, so that a field added to it fails to compile until it is planned. A layered
+  model's values come from a column, `Model::from_files` on a grid of 1 × 1 × nz with the
+  spheres taken out: no change to model.rs. When any of these changes, `planned::tests`
+  fails in `just unit`: every example and fixture of the page's tests, Marmousi2 where
+  `just marmousi2` has made its files (seven distinct grids, boundaries and models; the
+  `long-offset-1km*` examples name files it doesn't make), cases made to trip it (spheres
+  through nodes, nested, off the grid, holding none; files of each shape, kind and header;
+  a section's nodes a sphere covers in a depth's first rows and not after), each plane
+  against a set-up's `View` (every node along an axis up to 64, else a spread with the
+  layers' edges), the traces byte for byte, each refusal in `Simulation::with_files`'s
+  words, and seeded fuzzes of 60 layered models and 60 from files, with spheres. (2) **The
+  info is the plan's in places.** `memory_bytes` and `memory` are the plan's run's (in 64
+  bits: the page's WebAssembly is 32-bit), as a server's set-up records them, and what only
+  a set-up knows is absent, not guessed: `kernels`, `setup_seconds`, `subnormals`,
+  `device`, a speed, `slabs`. Where spheres hide a layer or another sphere, or an elastic
+  sphere's speeds aren't single-precision numbers, the time step and what follows from it
+  (`dt`, `dt_stable`, `steps`, `duration`, `samples`, `sample_interval`,
+  `first_sample_time`, the memory), `slowest_wave`, `points_per_wavelength`, `band` and the
+  warnings are the plan's, as the Plan tab shows them, until Run: the plan counts every
+  layer and sphere, those hidden too, and `Model::extremes_in` takes an elastic sphere's vp
+  and vs as written where the model holds them in single precision (it narrows layers' and
+  lossy spheres'), so a sphere's vs of 1406.7933650702596 is the plan's slowest wave where
+  a set-up's is 1406.7933349609375, and `dt` differs in its last bits. The tests name these
+  fields as the only ones that may differ, and hold the examples' and fixtures' info whole.
+  (3) **What it leaves to the set-up**: a layered model with spheres whose layers alone are
+  unphysical. Whether the spheres hide every such node, and which node a set-up would name
+  first, only the model built whole can say, so `Planned::new` refuses it as
+  `ServerDecides` (words that begin "the server decides: " in WebAssembly; `planned()`'s
+  error carries `fallback: "spheres"`); without spheres the column's first bad node is the
+  model's, refused in the set-up's words. A model too large for the page's WebAssembly is
+  `fallback: "large"`. The prototype's fuzz of 1,200 layered configurations, an unphysical
+  layer one time in eight: no refusal by the page alone, none in other words, 265 left to
+  the set-up (which refused 263). (4) **No copy of the files**: `Planned` keeps where each
+  file's values start, their kind and the file's length, and `ModelFiles` a number new with
+  it and with each file added; `underlay` refuses other files, and config.js makes it again
+  when `held()` holds others or after a trap started the WebAssembly afresh. (5) **A plane of
+  more than 2^24 nodes (4096 × 4096) has no model under it** (`MOST_NODES`): its four
+  arrays would take over 256 MiB at once. app.js's draw path draws a frame with no
+  underlay for its plane (no shade, no model, no interfaces). (6) **One plan**: `plan()` and
+  `planned()` share the last plan of the same text and held files, so the page plans a
+  configuration once, and `Planned` takes it as it is; the model is checked before the
+  plan, as `Simulation::with_files` does. (7) **Costs**, in WebAssembly under Node on one
+  thread of a cloud core, medians of five: the survey and the info 0.6 ms for loh3 and for
+  `explosion.toml` (the largest example with spheres), 0.5 ms for a layered 301 × 301 × 201
+  grid, 11 ms for Marmousi2 whole from its files with a sphere of 1.6 km, 125 ms for
+  1001 × 1001 × 501 nodes with two spheres (a run of 39 GiB); a plane through the middle
+  0.2–2.5 ms for those but the last, 11–24 ms there, the heap growing by a plane's four
+  arrays (31 MiB for its xy plane). The plan, which the page made before, takes 0.5–2 ms
+  but for a band's first optimised coefficients, about half a second. **A section's
+  background counts as read at a depth only after a row without spheres**: counted from a
+  row a sphere reached, a bad node the sphere covered there and showed further on was
+  passed over, and reading every row a sphere reached took Marmousi2 with its sphere
+  225 ms.
 
 - **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
   "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded

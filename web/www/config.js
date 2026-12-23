@@ -172,10 +172,91 @@ export const threadsOf = (text, cores) => wasm.Simulator.threads(text, cores);
 /// total}}; each memory is {parts, resident, peak} in bytes. `files` holds the model files it
 /// names, as [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread,
 /// so it answers while the solver is busy and in server mode; the files stay in WebAssembly for
-/// the plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
-/// file is missing, naming it, or it is too large for the page's WebAssembly (`guarded`).
+/// the plans after (`held`), and the plan of the same text and files as the last, here or by
+/// planned(), is that one, not made again. Throws if the configuration can't run, in set-up's
+/// words, or a model file is missing, naming it, or it is too large for the page's WebAssembly
+/// (`guarded`).
 export function plan(text, files = []) {
-  return JSON.parse(guarded(() => wasm.plan(text, held(files))));
+  return JSON.parse(
+    guarded(() => {
+      const given = held(files);
+      const json = planOf(text, given) ?? wasm.plan(text, given);
+      lastPlan = { wasm, text, files: given, json };
+      return json;
+    }),
+  );
+}
+
+/// The last plan made, as JSON, and of what: the text and the model files held for it
+/// (`held`), so that plan() and planned() plan a configuration once between them. A plan is
+/// the text's and the files' alone.
+let lastPlan = null;
+
+const planOf = (text, files) => (lastPlan?.wasm === wasm && lastPlan.text === text && lastPlan.files === files ? lastPlan.json : undefined);
+
+/// What a refusal only setting the run up can judge begins with (lib.rs's `Planned`).
+const SERVER_DECIDES = "the server decides: ";
+
+/// The run of `text` as a set-up would show it before its first step, planned on the page's
+/// thread (web/src/planned.rs) with its model files `files` (as plan() takes them), so that a
+/// page a run server serves sets nothing up there until Run: {info, underlay(plane, index),
+/// tracesNpy(), free()}. `info` is Simulator.info's but for what only a set-up says (kernels,
+/// setup_seconds, subnormals, device, speed, slabs), its memory the plan's run's, and where
+/// spheres hide a layer or another sphere its time step and what follows from it the plan's;
+/// `underlay` the model under a plane (xy, xz or yz) through node `index` as the server's
+/// /underlay sends it, {width, height, values}: shade, vp, vs and ρ one after another, each
+/// row by row from the top, or null for a plane of more than 4096 × 4096 nodes; `tracesNpy`
+/// the traces of any component as an .npy file before the first step, zeros. Its plan is
+/// plan()'s, made once for both. Throws as plan() does, in set-up's words, and its errors
+/// carry `fallback` where the server must decide: "spheres" for a layered model whose layers
+/// alone are unphysical, which its spheres may hide, and "large" for one too large for the
+/// page's WebAssembly (`guarded`). Made again on the fresh WebAssembly after a trap, or with
+/// the files held again once others were, when next asked.
+export function planned(text, files = []) {
+  const pairs = [...files];
+  let one = null;
+  const make = () => {
+    const given = held(pairs);
+    if (one?.wasm === wasm && one.files === given) return one;
+    if (one?.wasm === wasm) one.planned.free();
+    one = null;
+    const plan = planOf(text, given);
+    const made = new wasm.Planned(text, given, plan);
+    lastPlan = { wasm, text, files: given, json: plan ?? made.plan() };
+    one = { wasm, files: given, planned: made };
+    return one;
+  };
+  const call = (use) => {
+    try {
+      return guarded(() => use(make()));
+    } catch (e) {
+      if (e.cause instanceof WebAssembly.RuntimeError) {
+        // Its objects are the old instance's, borrowed for good: let go unfreed.
+        one = null;
+        e.fallback = "large";
+        throw e;
+      }
+      if (!String(e.message).startsWith(SERVER_DECIDES)) throw e;
+      throw Object.assign(new Error(e.message.slice(SERVER_DECIDES.length), { cause: e }), { fallback: "spheres" });
+    }
+  };
+  const info = JSON.parse(call((p) => p.planned.info()));
+  const [nx, ny, nz] = info.points;
+  const sizes = { xy: [nx, ny], xz: [nx, nz], yz: [ny, nz] };
+  return {
+    info,
+    underlay(plane, index) {
+      const values = call((p) => p.planned.underlay(p.files, plane, index));
+      if (values == null) return null;
+      const [width, height] = sizes[plane];
+      return { width, height, values };
+    },
+    tracesNpy: () => call((p) => p.planned.tracesNpy()),
+    free() {
+      if (one?.wasm === wasm) one.planned.free();
+      one = null;
+    },
+  };
 }
 
 /// What the run `plan` (plan()'s result) describes would hold in this browser, as the memory line

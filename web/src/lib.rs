@@ -18,6 +18,7 @@ use vibe_rations::simulation::Simulation;
 use vibe_rations::view::{self, InversionView, View};
 use wasm_bindgen::prelude::*;
 
+pub mod planned;
 pub mod settings;
 
 #[wasm_bindgen]
@@ -245,10 +246,23 @@ impl Traces {
 }
 
 /// The model files a configuration names (`Simulator.modelFiles`), by those names, as the
-/// page fetched them.
+/// page fetched them, and which files they are: a number no other `ModelFiles` has had, new
+/// with each file added, by which a [`Planned`] knows the files it was planned from.
 #[wasm_bindgen]
-#[derive(Default)]
-pub struct ModelFiles(Vec<(String, Vec<u8>)>);
+pub struct ModelFiles(Vec<(String, Vec<u8>)>, u64);
+
+/// The number the next `ModelFiles`, or the next file added to one, takes.
+static FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_files() -> u64 {
+    FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for ModelFiles {
+    fn default() -> Self {
+        ModelFiles(Vec::new(), next_files())
+    }
+}
 
 #[wasm_bindgen]
 impl ModelFiles {
@@ -260,6 +274,7 @@ impl ModelFiles {
     /// Adds the `.npy` file the configuration calls `name`.
     pub fn add(&mut self, name: String, bytes: Vec<u8>) {
         self.0.push((name, bytes));
+        self.1 = next_files();
     }
 }
 
@@ -607,6 +622,64 @@ pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
     let cfg = Config::from_toml(config)?;
     let preview = memory::preview(&cfg, Files::Memory(files))?;
     Ok(serde_json::to_string(&preview)?)
+}
+
+/// A run planned before anything is set up ([`planned::Planned`]): the info, the model under
+/// a plane and the traces a set-up would show before its first step, for a page that leaves
+/// setting it up to a run server until Run.
+#[wasm_bindgen]
+pub struct Planned(planned::Planned);
+
+/// What a refusal [`Planned::new`] leaves to the set-up ([`planned::ServerDecides`]) begins
+/// with; config.js's `planned` knows it.
+const SERVER_DECIDES: &str = "the server decides: ";
+
+#[wasm_bindgen]
+impl Planned {
+    /// The run `config` describes, its model files from `files`, or what setting it up would
+    /// refuse in its words; one only a set-up can judge is refused in words that begin "the
+    /// server decides: ". `plan` is [`plan`]'s JSON of the same text and files, if made.
+    #[wasm_bindgen(constructor)]
+    pub fn new(config: &str, files: &ModelFiles, plan: Option<String>) -> Result<Planned, JsError> {
+        planned::Planned::new(config, files, plan.as_deref())
+            .map(Planned)
+            .map_err(|e| match e.is::<planned::ServerDecides>() {
+                true => JsError::new(&format!("{SERVER_DECIDES}{e:#}")),
+                false => js(e),
+            })
+    }
+
+    /// The info a set-up would give (`Simulator.info`'s fields, but those only a set-up
+    /// fills), as JSON.
+    pub fn info(&self) -> String {
+        self.0.info().to_string()
+    }
+
+    /// The plan it was made with, as JSON ([`plan`]'s).
+    pub fn plan(&self) -> String {
+        self.0.plan().to_string()
+    }
+
+    /// The model under `plane` (xy, xz or yz) through node `index`: its shade, then vp, vs
+    /// and ρ, each the plane's nodes row by row from the top, as a run server's `/underlay`
+    /// sends them; none for a plane of more than 4096 × 4096 nodes. `files` must be those it
+    /// was planned from.
+    pub fn underlay(
+        &self,
+        files: &ModelFiles,
+        plane: &str,
+        index: usize,
+    ) -> Result<Option<Vec<f32>>, JsError> {
+        let underlay = self.0.underlay(files, plane, index).map_err(js)?;
+        Ok(underlay.map(|u| [u.shade, u.vp, u.vs, u.rho].concat()))
+    }
+
+    /// The traces of any component as an `.npy` file before the first step: zeros, as
+    /// `Simulator.tracesNpy` gives them.
+    #[wasm_bindgen(js_name = tracesNpy)]
+    pub fn traces_npy(&self) -> Result<Vec<u8>, JsError> {
+        self.0.traces_npy().map_err(js)
+    }
 }
 
 /// What the run a plan describes would hold in the browser, as JSON like
