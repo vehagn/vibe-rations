@@ -1920,6 +1920,13 @@ table.history td {
   min-width: 120px;
 }
 
+/* The inversion's parameters, five where the model attenuates (1/Qp, 1/Qs): a share of the
+   least width each would leave its name touching the next. Only the sides: the height stays
+   the other switches'. */
+#inversion-panel .segmented span {
+  padding-inline: 6px;
+}
+
 .toolbar input[type="range"] {
   flex: 1;
   min-width: 120px;
