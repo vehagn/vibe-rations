@@ -589,9 +589,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   file goes unanswered, answered at once (the file's request given up, the run made once
   its request is answered forgotten), and the next Run made; a
   configuration shown, or a run attached, while Run makes its run (start sent or not:
-  forgotten, or left running, nothing more said of it: the race harness's A), and so an
-  inversion started or attached, or Run's run deleted, while a file is on its way (Run
-  called off: each renews the generation); the page going while a file is on its way (B)
+  forgotten, or left running, nothing more said of it: the race harness's A), and so Run's
+  run deleted while a file is on its way (Run called off: it renews the generation); an
+  inversion started or attached while Run's file or start is on its way, or while a
+  configuration is planned or set up to show it, leaving Run and the configuration be (an
+  inversion runs beside the run); the page going while a file is on its way (B)
   and a view changed then (C, planned, nothing asked);
   Run and Pause pressed for the configuration shown doing nothing to a run attached since;
   the plan freed once whatever replaces it; and, for a configuration the page can't plan
@@ -707,8 +709,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (app.js: "Sending vp.npy, 2 of 3", the name cut by `sendingWords`; "Setting up on the
   server" from the press to the start's answer). A refusal then is `error` with `during:
   "start"` ("The run didn't start: …", status "Not started"), the run made forgotten. One
-  `making` record and a generation that every load, attach, inversion, delete of the run
-  shown or being made and the solver's end renew (`renew`) decide whether Run may go on:
+  `making` record and a generation that every load, attach, delete of the run shown or
+  being made and the solver's end renew (`renew`; not an inversion, which runs beside the
+  run) decide whether Run may go on:
   before its start is sent, a Run replaced or called off (Pause, `leave`) has what it made
   forgotten, after, it is the visitor's started run. Replaced or called off, Run stops
   waiting at once (`making.stop`, which aborts a model file's PUT; the POST that makes the

@@ -90,7 +90,8 @@
  *   the id; `until`, a step to pause at, is for the page's tests (?debug's `pauseAt`) and
  *   worker.js's alone: remote.js runs on. remote.js stamps each `run` and `pause` as it is
  *   posted with the run there is and the ticket of what the page shows, `load`, which every
- *   load, attach, inversion, the delete of the run shown and the solver's end renew: one
+ *   load, attach, the delete of the run shown and the solver's end renew (an inversion,
+ *   which runs beside the run, doesn't): one
  *   pressed before the first Run of a configuration made its run does nothing to what is
  *   shown after; Pause before that Run's start is sent calls it off;
  *   `view` {view: View}; `live` {on}; `npy` {component}; `estimate` {toml, id, kind};

@@ -109,8 +109,9 @@ export class RemoteSolver {
     // (an AbortController) gives up what Run waits for when it is called off or replaced.
     this.making = null;
     // Renewed by everything that puts another run or configuration in place of the one shown
-    // (`renew`: load, attach, an inversion's, a delete of it, the solver ended): Run making a
-    // run, and a request pressed before, find their generation gone and do nothing more of it.
+    // (`renew`: load, attach, a delete of it, the solver ended; not an inversion, which runs
+    // beside it): Run making a run, and a request pressed before, find their generation gone
+    // and do nothing more of it.
     this.generation = 0;
     // What the server said of itself (GET /api/info): its kernels go in a planned run's info.
     this.server = null;
@@ -746,9 +747,10 @@ export class RemoteSolver {
     }
   }
 
-  /// Starts an inversion on the server: the start's configuration, then its true model.
+  /// Starts an inversion on the server: the start's configuration, then its true model. It runs
+  /// beside the run (app.js pauses nothing for it on a run server), so it leaves the run, the
+  /// configuration shown and Run making its run be: no new generation.
   async invert({ start, truth, name }) {
-    this.renew();
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "inversion.toml")}&kind=inversion`, start);
       await call("PUT", run(created.id, "/files/truth.toml"), truth);
@@ -762,9 +764,9 @@ export class RemoteSolver {
     }
   }
 
-  /// Picks up an inversion already on the server: its start, its truth, where it is.
+  /// Picks up an inversion already on the server: its start, its truth, where it is. Beside the
+  /// run, as `invert`: its start goes in the editor (app.js), not in place of what is shown.
   async attachInversion(s) {
-    this.renew();
     const start = await (await call("GET", run(s.id, "/config"))).text();
     const truth = await (await call("GET", run(s.id, "/files/truth.toml"))).text();
     this.inversion = s.id;

@@ -1243,39 +1243,109 @@ test("a configuration shown while Run's model file is on its way: Run is called 
   }
 });
 
-// What else puts another run in place of the configuration shown calls Run off as a load does:
-// an inversion started or attached, and Run's own run deleted from the list of runs.
-for (const [what, replace] of [
+// Run's own run deleted from the list of runs while its model file is on its way calls Run
+// off, as a load does.
+test("Run's run deleted while Run's model file is on its way: Run is called off, what it made forgotten, nothing more said of it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    await setUp(solver, sent, "files.toml");
+    const [put, release] = held();
+    fake.holdPut = put;
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.requests.some((r) => r.method === "PUT"));
+    // Only Run's first file is held.
+    fake.holdPut = null;
+    solver.postMessage({ type: "delete", id: "run1" });
+    await until(() => sent.some((m) => m.type === "deleted"));
+    release();
+    await until(() => states().some((m) => m.id === 1));
+    await sleep(20);
+    assert.deepEqual(said(sent), ["loaded", "state false", "state 1 false", "deleted run1"]);
+    assert.ok(!fake.runs.has("run1"));
+    assert.equal(fake.requests.filter((r) => r.method === "PUT" && r.path.startsWith("/api/runs/run1/")).length, 1);
+    assert.deepEqual(fake.asked("POST", "/api/runs/run1/start"), []);
+    assert.equal(solver.id, null);
+  } finally {
+    fake.close();
+  }
+});
+
+// An inversion on a run server runs beside the run (app.js's `inversionSolver` pauses nothing
+// there), and attached it puts its start in the editor, not in place of what is shown: it
+// replaces neither the configuration shown nor Run making its run.
+const INVERSIONS = [
   ["an inversion started", (solver) => solver.postMessage({ type: "invert", start: "# its start", truth: "# its truth", name: "fwi.toml" })],
   ["an inversion attached", (solver) => solver.postMessage({ type: "attach", id: "fwi" })],
-  ["Run's run deleted", (solver) => solver.postMessage({ type: "delete", id: "run1" })],
-]) {
-  test(`${what} while Run's model file is on its way: Run is called off, what it made forgotten, nothing more said of it`, async () => {
-    const fake = runsServer();
-    try {
-      fake.runs.set("fwi", { id: "fwi", name: "sphere.toml", kind: "inversion", phase: "done", step: 12, total_steps: 12, live: false, started: true, info: {}, inversion: { stage: "done" } });
-      const { solver, sent, states } = fake.solver();
-      await setUp(solver, sent, "files.toml");
-      const [put, release] = held();
-      fake.holdPut = put;
-      solver.postMessage({ type: "run", id: 1 });
-      await until(() => fake.requests.some((r) => r.method === "PUT"));
-      // Only Run's first file is held.
-      fake.holdPut = null;
-      replace(solver);
-      await until(() => sent.some((m) => ["inversion", "inversionAttached", "deleted"].includes(m.type)));
-      release();
-      await until(() => states().some((m) => m.id === 1));
-      await sleep(20);
-      assert.deepEqual(said(sent).filter((s) => !/^inversion/.test(s)), ["loaded", "state false", "state 1 false", ...(what.endsWith("deleted") ? ["deleted run1"] : [])]);
-      assert.ok(!fake.runs.has("run1"));
-      assert.equal(fake.requests.filter((r) => r.method === "PUT" && r.path.startsWith("/api/runs/run1/")).length, 1);
-      assert.deepEqual(fake.asked("POST", "/api/runs/run1/start"), []);
-      assert.equal(solver.id, null);
-    } finally {
-      fake.close();
-    }
-  });
+];
+const doneInversion = { id: "fwi", name: "sphere.toml", kind: "inversion", phase: "done", step: 12, total_steps: 12, live: false, started: true, info: {}, inversion: { stage: "done" } };
+const inversionSaid = (m) => ["inversion", "inversionAttached", "inversionFrame"].includes(m.type);
+
+for (const [what, invert] of INVERSIONS) {
+  for (const waits of ["model file", "start"]) {
+    test(`${what} while Run's ${waits} is on its way leaves Run be: its run is made, started and followed`, async () => {
+      const fake = runsServer();
+      try {
+        fake.runs.set("fwi", { ...doneInversion });
+        const { solver, sent, states } = fake.solver();
+        await setUp(solver, sent, "files.toml");
+        const [hold, release] = held();
+        if (waits === "start") fake.holdStart = hold;
+        else fake.holdPut = hold;
+        solver.postMessage({ type: "run", id: 1 });
+        await until(() => (waits === "start" ? fake.asked("POST", "/api/runs/run1/start").length : fake.requests.some((r) => r.method === "PUT")));
+        fake.holdStart = fake.holdPut = null;
+        invert(solver);
+        await until(() => sent.some(inversionSaid));
+        release();
+        await until(() => states().some((m) => m.id === 1));
+        assert.deepEqual(said(sent.filter((m) => !inversionSaid(m))).slice(0, 4), ["loaded", "state false", "started run1", "state 1 true"]);
+        assert.equal(solver.id, "run1");
+        assert.equal(fake.runs.get("run1").phase, "running");
+        assert.deepEqual(fake.asked("POST", "/api/runs/run1/forget"), []);
+      } finally {
+        fake.close();
+      }
+    });
+  }
+
+  for (const shown of ["planned", "set up to show"]) {
+    const being = shown === "planned" ? "planned" : "set up on the server to show it";
+    test(`${what} while a configuration is being ${being} leaves it be: it is shown, ready to run`, async () => {
+      const fake = runsServer();
+      try {
+        fake.runs.set("fwi", { ...doneInversion });
+        const base = planner({ fallback: shown === "planned" ? null : "large" });
+        const [wait, go] = held();
+        // A survey in pieces, a model file fetched; or the set-up of the run to show it.
+        const planned = Object.assign(async (toml, options) => {
+          if (shown === "planned") await wait;
+          return base(toml, options);
+        }, base);
+        if (shown !== "planned") fake.holdStart = wait;
+        const { solver, sent } = fake.solver({ planned });
+        solver.postMessage({ type: "load", toml: "# a configuration", name: "page.toml" });
+        if (shown === "planned") await sleep(10);
+        else await until(() => fake.requests.some((r) => r.path.endsWith("/start")));
+        // Only the set-up's start is held, not the inversion's.
+        fake.holdStart = null;
+        invert(solver);
+        await until(() => sent.some(inversionSaid));
+        go();
+        await until(() => sent.some((m) => m.type === "loaded"), 1000);
+        const loaded = sent.find((m) => m.type === "loaded");
+        assert.deepEqual(said(sent.filter((m) => !inversionSaid(m))), [shown === "planned" ? "loaded" : `loaded ${loaded.id}`, "state false"]);
+        if (shown !== "planned") assert.equal(solver.id, loaded.id);
+        solver.postMessage({ type: "run", id: 1 });
+        await until(() => sent.some((m) => m.type === "state" && m.id === 1));
+        const made = sent.find((m) => m.type === "started")?.id;
+        assert.deepEqual(said(sent.filter((m) => !inversionSaid(m))).slice(2, 4), shown === "planned" ? [`started ${made}`, "state 1 true"] : ["state 1 true", "state true"]);
+        assert.equal(fake.runs.get(made ?? loaded.id).phase, "running");
+      } finally {
+        fake.close();
+      }
+    });
+  }
 }
 
 test("a configuration shown while Run's start is on its way leaves that run, started, to run, and says nothing more of it", async () => {

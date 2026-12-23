@@ -1604,9 +1604,9 @@ doesn't show.
   and the refusals at load and at Run.
   What the code doesn't show: (1) **one record of Run making its run** (`making`:
   the generation it began in, the run's id once made, whether its start is sent) and a
-  generation that every load, attach, inversion started or attached, delete of the run
-  shown or being made, and the solver's end renews (`renew`): Run whose generation is gone,
-  or that was called off, says nothing more of it but the answer to its request;
+  generation that every load, attach, delete of the run shown or being made, and the
+  solver's end renews (`renew`): Run whose generation is gone, or that was called off, says
+  nothing more of it but the answer to its request;
   before its start is sent what it made is forgotten, after, it is the visitor's started
   run, which the server keeps (D7). Run and Pause carry the generation they were pressed
   in (`load`), so one pressed for the configuration shown does nothing to a run attached
@@ -1614,7 +1614,11 @@ doesn't show.
   test (remote.test.mjs's A, B and C): a run attached while Run's start was on its way was
   then told it had started Run's run; the page going while a model file was on its way
   left the run made for the server's hour; a view changed meanwhile asked the server for a
-  frame of a run not yet started. (2) **Pause before Run's start is sent calls Run off**
+  frame of a run not yet started. **An inversion started or attached renews nothing**: on a
+  run server it runs beside the run (app.js pauses nothing for it there), and attached it
+  puts its start in the editor, not in place of what is shown. When it did, a Run whose
+  start was on its way was dropped and ran on the server unfollowed (Run again made a
+  second), and a configuration still being planned was never shown, Run disabled. (2) **Pause before Run's start is sent calls Run off**
   (`callOff`): what it made is forgotten at once, the rest of its files and its start
   aren't sent, and the page reads "Ready to run" over the planned picture, a paused run's
   first frame bit for bit; after, Pause waits for the start's answer and pauses, through
