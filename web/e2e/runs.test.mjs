@@ -229,6 +229,26 @@ test("a page closed with the run it set up to show never started leaves no run o
   }),
 );
 
+test("the run set up to show a configuration, run, no longer says it was set up to show it", SLOW, () =>
+  onPage("runs-unstarted-run", {}, async (page) => {
+    await lib.waitReady(page);
+    const run = await showHidden(page);
+    await page.click("#tab-run");
+    const note = () => page.evaluate(() => [...document.querySelectorAll("#info dt")].find((dt) => dt.textContent === "Note")?.nextSibling.textContent ?? null);
+    assert.match((await note()) ?? "", /the server sets the run up to show it\.$/);
+    let mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    assert.equal(await note(), null, "the note stays once the run runs");
+    mark = await lib.statusMark(page);
+    await lib.waitStatus(page, "Done", { since: mark });
+    assert.equal(await note(), null);
+    // Started, it outlives the page: runs share the machine with the other tests.
+    await page.close();
+    await api("DELETE", `api/runs/${run.id}`);
+  }),
+);
+
 test("a page brought back from the back-forward cache asks the server nothing for what it planned", SLOW, () => {
   const asked = [];
   const prepare = (page) => page.on("request", (r) => /\/api\/runs/.test(r.url()) && r.method() !== "GET" && asked.push(`${r.method()} ${r.url()}`));

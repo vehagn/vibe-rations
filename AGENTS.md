@@ -1668,7 +1668,9 @@ doesn't show.
   unphysical alone under spheres that may cover them (`"spheres"`), is set up on the
   server, paused, to show it, as every configuration was before (`setUpToShow`), the info
   list saying why ("These model files are too large for this page to plan; the server sets
-  the run up to show it."). Only such a run is ever one the page set up and nobody
+  the run up to show it.") until Run runs it (app.js's `infoNote`: Run resumes the run, and
+  no new info replaces the list, so the note stayed through Running and Done, in the
+  present tense). Only such a run is ever one the page set up and nobody
   started, and what follows in this note is its: the page has the server forget it when it
   goes and when it sets another configuration up in its place (remote.js's `forget`, which
   sent DELETE before), there once the pictures of it already on their way are in

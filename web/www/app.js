@@ -128,6 +128,10 @@ function chosenTheme() {
 
 const state = {
   info: null,
+  // What the info list says of how the configuration is shown before Run (remote.js's `note`:
+  // set up on the server to show it, a plane's model drawn once Run sets the run up), until
+  // the run runs, when it is no longer so.
+  infoNote: null,
   running: false,
   // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
   // the page colours them (gain, map), which the solver never hears of.
@@ -474,6 +478,7 @@ const on = {
     const fresh = state.fresh;
     setupView(info, { fresh });
     state.fresh = false;
+    state.infoNote = note ?? null;
     showInfo(info, note);
     state.step = 0;
     state.totalSteps = info.steps;
@@ -503,6 +508,7 @@ const on = {
   started({ id, info }) {
     state.runId = state.listed = id;
     setInfo(info);
+    state.infoNote = null;
     showInfo(info);
     state.totalSteps = info.steps;
     state.done = false;
@@ -543,6 +549,12 @@ const on = {
       askServerInfo().then(refreshPlan);
     }
     state.running = running;
+    // Running, the run is no longer only set up to show the configuration, as the info list's
+    // note said: a run set up so is resumed, with no new info to show in its place.
+    if (running && state.infoNote) {
+      state.infoNote = null;
+      showInfo(state.info);
+    }
     // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
     // under way, or one that failed), there is no run to run again or resume.
     state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));

@@ -548,8 +548,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   headless Chromium keeps no page in its back-forward cache, going back loads it afresh) it
   asks nothing either, and Run then makes one run, its start not paused. The run set up to
   show a configuration the page can't plan (its `hidden`: a layer no rock could be, which a
-  sphere covers whole; the info list's Note says why), never started,
-  goes with a page closed, and one closed with its run started, running or paused, leaves it
+  sphere covers whole; the info list's Note says why, until Run runs it, Running and Done
+  without it), never started, goes with a page closed, and one closed with its run started, running or paused, leaves it
   as it was; one told it was hidden and brought back sets that run up again, which goes as
   the page does; and Run, on a server that forgets a run
   never started after a second (`--forget-unstarted 1`), sets it up again and runs it, as it
