@@ -175,7 +175,8 @@ src/
                  WebAssembly; a gradient's time in forward runs', which the planner shares
   image.rs, npy.rs
 web/
-  src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
+  src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView,
+                 and (Planned, Planning) over planned.rs's
   src/planned.rs a run planned before it is set up (Planned): the info, the model under a
                  plane and the traces before the first step, as a set-up's View gives
                  them, from the configuration, its plan and the model files the page
