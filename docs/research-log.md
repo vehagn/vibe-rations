@@ -10442,9 +10442,16 @@ fell 8–13% further than predicted, and from the ninth on the predictions held 
 Gauss–Newton's first three steps fell 52–56% further than it predicted, its curvature too large,
 as the check found; the next four got 72–88% of their predictions, and from the ninth on
 98–100%. Its inner solves converged in three to eight products for five steps, then took all
-ten. At the last models of L-BFGS and Gauss–Newton the full Hessian's blocks at the disks are
-Gauss–Newton's to 2%, with $v_s$–$\rho$ coupling of 0.85–0.87 at the disks' centres, 0.35
-between them and 0.56 outside.
+ten. At the start the full Hessian's blocks at the disks differed from Gauss–Newton's more than
+at 50% in the coupling and about as much on the diagonal: its $v_p$ diagonal 2.7–2.8 times
+Gauss–Newton's, its $v_s$ and $\rho$ diagonals 0.37–0.50 of it, all positive, and its
+$v_s$–$\rho$ coupling −0.07 and −0.16 against 0.58. At the last models of L-BFGS and
+Gauss–Newton they are Gauss–Newton's to 2%, with $v_s$–$\rho$ coupling of 0.85–0.87 at the
+disks' centres, 0.35 between them and 0.56 outside. At full Newton's own last model (its tenth
+step, at 269 gradient runs a shot) the diagonals agree to 3% and the couplings to 0.02, but for
+the $v_p$ diagonal at the disks' centres, 17–19% above Gauss–Newton's: the misfit there,
+$4.8 \times 10^{-4}$, is nearly five times Gauss–Newton's last and 26 times L-BFGS's, and the
+second-order part grows with the residual.
 
 **Results: at twice the speed, from the top** (each method's model at its step nearest the mark:
 Gauss–Newton's at 31.4, 49.7, 104.5, 141 and 251, full Newton's at 12.8, 39.9, 100, 160 and 250):
