@@ -86,6 +86,9 @@ export async function openPage(
   });
   const target = new URL(query, url);
   if (!autoplay && !target.searchParams.has("autoplay")) target.searchParams.set("autoplay", "0");
+  // ?debug's hooks (window.__vr), which change nothing the visitor sees, on every page: a test
+  // pauses a run at a step through them (runTo).
+  if (!target.searchParams.has("debug")) target.searchParams.set("debug", "");
   await page.goto(target.href);
   return { page, context, errors };
 }
@@ -155,13 +158,15 @@ async function waitFor(page, what, goal, { timeout = TIMEOUT, error = false } = 
 }
 
 /// Waits until `predicate(arg)` holds in the page (`what` says what for, if it fails), giving
-/// up at once when the page runs into an error.
+/// up at once when the page runs into an error; resolves to what it returned, as JSON (what
+/// the page held at that moment, in one look).
 export async function waitUntil(page, what, predicate, arg, { timeout = TIMEOUT } = {}) {
   try {
-    await Promise.race([
+    const held = await Promise.race([
       page.waitForFunction(predicate, arg, { timeout, polling: 50 }),
       failures.get(page) ?? new Promise(() => {}),
     ]);
+    return await held.jsonValue().catch(() => undefined);
   } catch (e) {
     const statuses = await page.evaluate(() => window.__statuses).catch(() => []);
     throw new Error(`waiting for ${what}: ${e.message.split("\n")[0]}; statuses seen: ${JSON.stringify(statuses)}`);
@@ -177,6 +182,23 @@ export const waitReady = (page, { timeout = READY_TIMEOUT } = {}) => waitStatus(
 
 /// Waits until the run has reached step `n`.
 export const waitStep = (page, n, options) => waitFor(page, `step ${n}`, { step: n }, options);
+
+/// Runs the run (`press`, Run by default, which may read Resume or Run again) until step `n`
+/// and waits for it to pause there. The browser's solver pauses itself at the step (?debug's
+/// `pauseAt`, which openPage asks for), so the pause lands on step `n` however
+/// slow the machine: a test that pressed Pause once it saw a step could find the run over by
+/// then, on a slow runner, and Run again it. Not for a run server's runs, which run on.
+export async function runTo(page, n, { press = () => page.click("#run"), ...options } = {}) {
+  const since = await statusMark(page);
+  await page.evaluate((step) => {
+    if (!window.__vr) throw new Error("runTo needs ?debug in the page's address");
+    window.__vr.pauseAt(step);
+  }, n);
+  await press();
+  await waitStatus(page, "Paused", { since, ...options });
+  const [step] = await steps(page);
+  if (step !== n) throw new Error(`the run paused at step ${step}, not ${n}`);
+}
 
 /// The step the run has reached and how many it has, from "step / total".
 export const steps = async (page) => (await page.textContent("#stat-step")).split("/").map(Number);

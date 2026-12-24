@@ -41,6 +41,12 @@ use vibe_rations::simulation::Simulation;
 #[path = "hessian_study/transmission.rs"]
 mod transmission;
 
+/// `loh1_posterior`'s error bars on LOH.1's section with a denser line of shots
+/// (`studies/hessian_study/loh1_shots.rs`), kept out of that file so that the report's
+/// `hessian/posterior-loh1` stays current.
+#[path = "hessian_study/loh1_shots.rs"]
+mod loh1_shots;
+
 /// Where the bumps sit: the centre of `inversion_study`'s sphere, 85 m below the sources.
 const CENTRE: [f64; 3] = [175.0, 155.0, 115.0];
 

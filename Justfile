@@ -146,6 +146,15 @@ hessian-posterior name:
 loh1-posterior name:
     cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
 
+# Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded
+# noise, the posterior's mean, and the errors along its eigenvectors and at the nodes, into
+# out/posterior-calibration (`just posterior-calibration top_30`): cases `<survey>_<η%>` and
+# `<survey>_<η%>_fine` (data from a 5 m grid) for `top` and `edges`. An hour on four cores for
+# the first case of a survey (its approximation is kept for the rest), minutes a draw after.
+[group("check")]
+posterior-calibration name:
+    cargo test --release --test posterior_calibration -- --ignored --nocapture --exact {{ name }}
+
 # Transmission against reflection on the same disk, into out/transmission (`just transmission
 # crosswell_20_lbfgs`): surveys `top`, `vsp`, `crosswell` and `edges`, each with the cases
 # `_20_lbfgs`, `_2_lbfgs`, `_psf`, `_start` and `_final` (the test's header has the settings).

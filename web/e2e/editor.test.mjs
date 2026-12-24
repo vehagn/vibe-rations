@@ -1,7 +1,8 @@
 // The configuration's editor (M7): Copy link puts the configuration in the page's address
 // (share.js: raw DEFLATE, base64url, after #config=) and copies it; opened in a new page,
 // the link puts the same text in the editor and sets it up, under "Yours" as shared.toml,
-// or on a run server's page waits for Apply to. A link that can't be read, a bomb among them, is refused in words, the example set up
+// on a run server's page too, planned there, unless the page can't plan it: that one waits
+// for Apply, which sets it up on the server to show it. A link that can't be read, a bomb among them, is refused in words, the example set up
 // in its place; and a link pasted over the page's own address opens without a reload. A
 // text that doesn't read says why and where under the editor, once typing rests, and Show
 // selects the place.
@@ -242,46 +243,91 @@ test("where the page may not write the clipboard, Copy link shows the link, sele
   }
 });
 
-test("on a run server's page, a link opened waits for Apply to set its run up there, and Copy link says so", { ...SLOW, skip: unbuilt }, async () => {
+test("on a run server's page, a link opens at once, planned on the page, and Run sets its run up there, as Copy link says", { ...SLOW, skip: unbuilt }, async () => {
   const served = await runServer();
   try {
     const clipboard = { context: { permissions: ["clipboard-read", "clipboard-write"] } };
     const text = FIRST.replace(/^duration = 0\.6\b/m, "duration = 0.45");
-    let link;
+    let link, first;
     await lib.withPage(browser, served.url, "editor-server", clipboard, async (page) => {
       await lib.waitReady(page);
+      first = await total(page);
       await page.click("#tab-settings");
       await page.fill("#editor", text);
       await page.click("#share-link");
       await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
-      assert.equal(
-        await page.textContent("#share-said"),
-        "Copied a link that opens this configuration as it is now; opened on this run server, it is set up there once Apply is pressed.",
-      );
+      assert.equal(await page.textContent("#share-said"), "Copied a link that opens this configuration as it is now; opened on this run server, Run sets it up there.");
       link = await page.evaluate(() => navigator.clipboard.readText());
     });
-    // Whoever sends a link chooses its size, and a run set up takes the server's memory, which
-    // other people's runs share: nothing is asked of the server until the visitor applies it.
+    // Opened, it is planned on the page at once, as any configuration there is, and nothing
+    // is asked of the server until Run makes its run.
     const runs = (await served.api("api/runs")).map((r) => r.id);
     const asked = [];
     const prepare = (page) => page.on("request", (r) => r.method() === "POST" && asked.push(new URL(r.url()).pathname));
     await lib.withPage(browser, served.url, "editor-server-opened", { query: link, prepare }, async (page) => {
-      await lib.waitUntil(page, "the link's text", (t) => document.querySelector("#editor").value === t, text);
-      await lib.sleep(1000);
+      await lib.waitReady(page);
+      assert.equal(await page.inputValue("#editor"), text);
+      assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+      assert.ok(await page.isHidden("#changes"));
+      // Its run, not the first example's: 0.45 s where that is 0.6 s.
+      const steps = await total(page);
+      assert.ok(steps > 0 && steps < first, `${steps} steps, the first example's ${first}`);
+      await lib.sleep(500);
       assert.deepEqual(asked.filter((path) => path.startsWith("/api/runs")), []);
       assert.deepEqual((await served.api("api/runs")).map((r) => r.id), runs);
-      assert.equal(await page.inputValue("#example"), "opened:shared.toml");
-      assert.ok(await page.isVisible("#apply"));
-      assert.equal(await page.textContent("#changes-said"), "From a link, not set up yet");
-      const mark = await lib.statusMark(page);
-      await page.click("#apply");
-      await lib.waitStatus(page, "Ready to run", { since: mark });
-      assert.equal(await page.inputValue("#editor"), text);
-      assert.ok(await page.isHidden("#changes"));
-      // Set up on the server, as the file it is listed as.
+      // Run sets it up on the server, as the file it is listed as.
+      const ran = await lib.statusMark(page);
+      await page.click("#tab-run");
+      await page.click("#run");
+      await lib.waitStatus(page, "Running", { since: ran });
       const run = (await served.api("api/runs")).find((r) => !runs.includes(r.id));
       assert.equal(run.name, "shared.toml");
       assert.equal(await served.api(`api/runs/${run.id}/config`), text);
+    });
+  } finally {
+    served.stop();
+  }
+});
+
+/// A thin layer no rock could be (vs over 0.87 vp), which a sphere covers whole: the page
+/// can't plan it, and a run server's page sets it up there, paused, to show it (remote.js's
+/// `setUpToShow`). runs.test.mjs's `hidden`.
+const HIDDEN = [
+  "[grid]\npoints = [41, 37, 33]\nspacing = 10.0\n[time]\nduration = 0.05",
+  "[boundary]\npml_width = 6\nfree_surface = true\n[model]\ninterfaces = \"nodes\"",
+  ...[
+    [0, 2000, 1000, 2000],
+    [95, 4800, 4500, 2600],
+    [115, 2200, 1100, 2050],
+  ].map(([top, vp, vs, rho]) => `[[model.layer]]\ntop = ${top}.0\nvp = ${vp}.0\nvs = ${vs}.0\nrho = ${rho}.0`),
+  "[[model.sphere]]\ncenter = [200.0, 180.0, 105.0]\nradius = 270.2313823384332\nvp = 2500.0\nvs = 1300.0\nrho = 2100.0",
+  '[[source]]\nposition = [200.0, 180.0, 160.0]\nexplosion = 1e12\nwavelet = { kind = "ricker", frequency = 25.0 }',
+  '[receivers]\ncomponents = ["vz"]\n[[receivers.line]]\nfrom = [80.0, 180.0, 0.0]\nto = [320.0, 180.0, 0.0]\ncount = 9',
+].join("\n");
+
+test("on a run server's page, a link the page can't plan waits for Apply, which sets it up there to show it", { ...SLOW, skip: unbuilt }, async () => {
+  const served = await runServer();
+  try {
+    const runs = (await served.api("api/runs")).map((r) => r.id);
+    const asked = [];
+    const prepare = (page) => page.on("request", (r) => r.method() !== "GET" && asked.push(`${r.method()} ${new URL(r.url()).pathname}`));
+    const query = `#config=${payload(Buffer.from(HIDDEN))}`;
+    await lib.withPage(browser, served.url, "editor-server-waits", { query, prepare }, async (page) => {
+      await lib.waitUntil(page, "the link waiting", () => !document.querySelector("#changes").hidden);
+      assert.equal(await page.inputValue("#editor"), HIDDEN);
+      assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+      assert.equal(await page.textContent("#changes-said"), "From a link, not set up yet");
+      await lib.sleep(500);
+      assert.deepEqual(asked.filter((what) => what.includes("/api/runs")), []);
+      assert.deepEqual((await served.api("api/runs")).map((r) => r.id), runs);
+      // Applied, the server sets it up, paused, to show it: a run nobody has started.
+      const mark = await lib.statusMark(page);
+      await page.click("#apply");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      assert.ok(await page.isHidden("#changes"));
+      const run = (await served.api("api/runs")).find((r) => !runs.includes(r.id));
+      assert.equal(run.name, "shared.toml");
+      assert.deepEqual([run.phase, run.started], ["paused", false]);
     });
   } finally {
     served.stop();

@@ -1441,8 +1441,9 @@ free together.
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
-No GPU has run a product or the Hessian between nodes for the quality factors, beyond the
-kernels' tests on the host.
+We have not timed a product or a column of the Hessian for the quality factors, on the CPU
+or on a GPU. The library's card tests show that a GPU makes both with the CPU's bits,
+through CUDA and through OpenCL.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
