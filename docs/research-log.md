@@ -10306,6 +10306,103 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
 1.6 km and 301 × 301 × 301 nodes of float32 files, each timed with a `MessageChannel` pinging itself, with
 `Emulation.setCPUThrottlingRate` at 4 and 1.
 
+## 2026-12-24 — The error bars on the survey lit from every side
+
+**Question.** On the disk's top survey (2026-12-23, "Calibrating the Hessian's error bars")
+the start's error bars held at 30% and 10% noise and came out too narrow at 3%, along the
+directions the data hold nine tenths of, and the entry read that as a matter of how much the
+data hold: trust the start's bars up to about 55 degrees of freedom, and linearise at the
+posterior's mean beyond. Does that hold on the survey with sources and receivers on all four
+sides, whose data hold more degrees of freedom at 30% than the top survey's at 3%?
+
+**Method.** The same study and tests (`studies/posterior_calibration.rs`), its cases
+`edges_30`, `edges_10` and `edges_10_map`, run on gauss: 32 forces, 8 a side 50 m inside the
+layers, alternately vertical and horizontal; 220 two-component receivers, 56 along the top and
+the bottom and 54 down each side; the grid, prior, free region, noise rule and plain misfit of
+the top survey, so $N = 774{,}400$ data. The start's approximation took the survey's cap of 768
+products (30,017 s on six of gauss's threads), kept 752 eigenpairs and left out a trace of 126,
+where the top survey's 384 products left out 0.45. $\sigma^2 c$ is 0.565 and 5.09 at 30% and
+10%, the data's degrees of freedom 184.5 and 230.6. Eight draws a level, all kept (the seed
+holds the survey, so these truths are not the top survey's, and none falls below the
+$v_p/v_s$ floor). `edges_10_map` judges draws 0 to 2 also against an approximation at each
+draw's own mean, of 128 products and 112 eigenpairs, as `top_3_map` did. A draw took 4–8
+minutes at 30%, 10–14 at 10%, and 90 at the mean, 80 of them for its approximation.
+
+**Results** (the mean square of the $t_i$ by the data's share, with the count and the 95% range
+in brackets; then the share of the target's nodes within one standard deviation):
+
+| case | share < 0.1 | 0.1–0.5 | 0.5–0.9 | ≥ 0.9 | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 30% | 0.97 (4136; 0.96–1.04) | **0.79** (400; 0.86–1.14) | 0.93 (432; 0.87–1.13) | 1.04 (1048; 0.91–1.09) | 0.66 | 0.74 | 0.63 |
+| 10% | 0.97 (3848; 0.96–1.04) | **0.62** (288; 0.84–1.16) | **0.71** (400; 0.86–1.14) | 1.00 (1480; 0.93–1.07) | 0.67 | 0.79 | 0.70 |
+| 10%, draws 0–2 | 0.99 (1443; 0.93–1.07) | **0.59** (108; 0.73–1.27) | **0.75** (150; 0.77–1.23) | 1.02 (555; 0.88–1.12) | 0.71 | 0.72 | 0.69 |
+| the same, at each mean | | | | 0.93 (336; 0.85–1.15) | 1.00 | 1.00 | 1.00 |
+
+The ranks behind the bins, from the start's eigenvalues $\mu$: at 30% the data hold nine
+tenths or more of the first 131 directions, half of the first 185, a tenth of the first 235;
+at 10%, of the first 185, 235 and 271. Within two standard deviations lie 94–99% of the
+target's nodes in every case.
+
+(1) **The best-resolved directions' bars hold from the start, at both levels.** 1.04 at 30%
+and 1.00 at 10%, with 184 and 231 degrees of freedom, where the top survey's 105 at 3% gave
+1.36. So the number of degrees of freedom is not what decides when the start's linearisation
+fails. At each draw's own mean they hold too (0.93, against 1.02 from the start on the same
+three draws): here there is no turn to correct. Why the turn that spoilt the top survey at 3%
+doesn't show here is untested. Its $\sigma^2 c$ is a quarter of the top survey's at 3% (5.1
+against 21), so a turn of the same size mixes in a quarter as much, and data from every side
+may hold their best-resolved directions more firmly as the model changes. `start_against_mean`
+could measure the turn only over the mean's 112 directions, fewer than the 185 the data hold
+nine tenths of, so it wasn't run.
+
+(2) **Between, the bars come out too wide: the errors are smaller than claimed.** At 30% the
+directions the data hold a tenth to a half of give 0.79, every draw below 1 (0.52 to 0.91); at
+10% both middle bins do, 0.62 and 0.71, every draw below 1 in both (0.40 to 0.89, 0.59 to
+0.82). At 10% the errors there are 0.79 and 0.84 times the claimed standard deviation, at 30%
+0.89. The further down the spectrum, the further below 1, and at the same claimed curvature
+the more so the larger $\sigma^2 c$: the directions with $\mu$ from 0.2 to 1.8 are the 30% case's 0.1–0.5 bin
+(0.79) and the 10% case's 0.5–0.9 bin (0.71). That is what curvature missing from the
+approximation does. A Nyström approximation is a lower bound on the operator, and along a
+direction where it claims $\mu$ and the data hold $\mu + \delta$ the errors' variance is
+$(1 + \sigma^2 c\mu)/(1 + \sigma^2 c(\mu + \delta))$ of the claim, which falls as
+$\sigma^2 c$ grows. And this approximation does leave curvature out. Its left-out trace times
+$\sigma^2 c$ bounds the degrees of freedom it misses at 71 at 30% and 642 at 10%, against at
+most 9.5 for the top survey's at 3%. Its eigenvalues fall from 16 at rank 131 to 0.025 at rank
+271, the middle bins' span, and come down to its shift, 0.0032, by rank 300, below which they
+say little. The approximation at each mean shows the same in excess: 128 products against 231
+degrees of freedom and a left-out trace near 15,500 (a bound of 77,000 to 81,000), and every
+node's error lies within its claimed standard deviation, the errors 0.12 to 0.24 of it in rms.
+Not tested: the exact curvature $u_i^T L^T G L u_i$ along the middle bins' directions against
+$\mu_i$, a product each (about 40 s of gauss's time), which would show $\delta$ itself.
+
+(3) **Node by node** the target's share within one standard deviation is 0.63–0.79 against
+68.3%. $v_s$'s bars are the widest (rms 0.88 and 0.80 of the claimed standard deviation, 0.74
+and 0.79 within one), most at 10%, as the middle bins are; $v_p$'s and $\rho$'s are about
+right (0.63 to 0.71).
+
+(4) **The mean fits as much of the noise as the posterior says it can.** The misfit at the
+truth exceeds $N$ by 346 on average, within the noise's own scatter ($\pm 1{,}245$), and at the
+mean the residual's excess, counted with the data's degrees of freedom, is the same to within
+24.
+
+**Decision.** The rule of 2026-12-23 changes. The degrees of freedom don't say when the
+start's bars fail: this survey's best-resolved bars hold at 10% with more of them than the top
+survey's data held at 3%, where those bars failed because their directions turned. So the test
+along the eigenvectors decides when to linearise at the mean, and it should run beside any
+posterior quoted. Where the approximation stops short of the
+data's curvature ($\sigma^2 c$ times its left-out trace not small against the degrees of
+freedom), its bars in the middle of the spectrum come out up to 1.27 times too wide in standard
+deviation: conservative, not dangerous, but upper bounds. For paper 2: quote $\sigma^2 c$ times
+the left-out trace beside every posterior, and take more products where it isn't small. Still
+to run: the exact curvature along the middle directions, and a start approximation of more
+products (1,536, about 17 hours on gauss) to see the middle bins come to 1.
+
+**Reproduce.** `just posterior-calibration edges_30` (8 h 20 min for the start's approximation
+on six of gauss's threads, kept in `out/posterior-calibration/start-edges-r768/`, then 4–8
+minutes a draw), then `edges_10` (10–14 minutes a draw) and
+`CALIBRATION_DRAWS=3 just posterior-calibration edges_10_map` (about 90 minutes a draw). The
+ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from any draw's
+`c`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
