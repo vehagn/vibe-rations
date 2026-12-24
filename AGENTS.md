@@ -285,7 +285,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  slow-wave phase check, layer stripping, the true top, and the whole section's
                  long-offset survey (`examples/marmousi2/long-offset*.toml`) and its remedies
                  for cycle skipping scored by part, the same cut to 2D to screen them
-                 (`long_offset_2d`), and a start from first-arrival traveltime tomography
+                 (`long_offset_2d`), Petrov & Newman's (2017) offset ladder with time
+                 damping on it (`long_offset_2d_ladder`), and a start from first-arrival
+                 traveltime tomography
                  (`marmousi2_study/tomography.rs`: fast-sweeping eikonal, rays, smoothed
                  Gauss–Newton) (ignored; `just marmousi2-study <name>`; needs `just
                  marmousi2`)
@@ -376,7 +378,10 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  from Axitra too, and `examples/loh3/compare.py` sets a run beside both;
                  marmousi-l2 and overthrust-l2 are the plain L2 baselines of Alfarhan et al.
                  (2026), acoustic, whose model files their own scripts make (overthrust-l2's
-                 `fetch.sh` downloads the model, 531 MB)
+                 `fetch.sh` downloads the model, 531 MB); overthrust-elastic replicates
+                 Brossier et al.'s (2009) elastic long-offset inversion of the same model,
+                 its scripts making the model files, the damped start from the observed
+                 first breaks (`first_breaks.py`, `make_configs.py --line`) and the scores
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread read out a few KiB at a time, one sent in chunks too, taken in
                  crates.io's place
