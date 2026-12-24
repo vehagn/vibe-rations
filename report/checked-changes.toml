@@ -446,3 +446,29 @@ what = """PR 57, joined to main: one test more, receiver_gathers_become_the_reci
 which writes nothing for the report. The other tests are main's."""
 checked = """verification/identities, the one experiment that depends on it, was rerun on 23 Dec \
 2026 at e671dac: every file the committed one byte for byte apart from provenance.json."""
+
+[[change]]
+path = "src"
+before = "b739da86112fa0340535de5e778b1b9e9c8082c2"
+after = "60a0ae2fc2e7ad24210161b7342f06dc6a5916a4"
+commit = "aa608fe5fa339330ee4f5a15278aa25ba81059ec"
+what = """PR 57, joined to main (the merge of main into its branch): ocean-bottom receiver gathers \
+turned into shots by reciprocity (`vibe-rations gathers`: src/gathers.rs, SEG-Y in \
+src/segy.rs, the command in src/main.rs and src/cli.rs, src/maths.rs's exports), and \
+`extrude` reading Seismic Unix files, averaging Qp and Qs, and giving a hard seabed's nodes \
+the rock's averages where the mixed ones would be unphysical (src/section.rs, whose SEG-Y \
+reading now goes through src/segy.rs). Nothing that a run, a gradient, a Hessian product or \
+an inversion computes changed; Marmousi2's model files come out as they did. The branch \
+had recorded the same change from d44edd81, which main's B3 (PR 64) also starts from: that \
+entry gave way to main's, and the change is recorded here from main's src."""
+checked = """On 24 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+aa608fe, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities was rerun there too: every file the committed one byte for \
+byte apart from provenance.json, the physics suite passing with PR 57's test among them. \
+The same change was checked the same way from main's earlier src on 23 Dec 2026 at \
+e671dac, with the same result."""
