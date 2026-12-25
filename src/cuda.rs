@@ -886,6 +886,7 @@ impl<D: Device> GpuSolver<D> {
                 terms.extend(op, column);
             }
             let range = start..terms.len();
+            terms.by_target(range.clone());
             if k == 0 {
                 self.forces = range;
             } else {
@@ -1096,7 +1097,9 @@ impl<D: Device> GpuSolver<D> {
             row: self.step as i32,
             ..self.args
         };
-        self.device.launch(Kernel::Inject, [1; 3], [1; 3], &args)
+        let grid = [(terms.len() as u32).div_ceil(LINE), 1, 1];
+        self.device
+            .launch(Kernel::Inject, grid, [LINE, 1, 1], &args)
     }
 
     /// Mirrors the velocities (`which` 0) or the stresses that vanish on the free surface (1)
@@ -1320,11 +1323,37 @@ impl Terms {
                 .iter()
                 .position(|&f| f == field)
                 .expect("a field");
-            self.field.push(f as i32);
-            self.index.push(index as i32);
-            self.weight.push(weight);
-            self.source.push(source as i32);
+            self.push(f as i32, index as i32, weight, source as i32);
         }
+    }
+
+    fn push(&mut self, field: i32, index: i32, weight: f32, source: i32) {
+        self.field.push(field);
+        self.index.push(index);
+        self.weight.push(weight);
+        self.source.push(source);
+    }
+
+    /// Puts the terms of `range` together by target, the field and index each adds to,
+    /// keeping each target's terms in the order they came: the `inject` kernel adds a
+    /// target's terms in one thread, one after another as the solver adds them, and
+    /// different targets' at once, so a value ends with the same bits as when every term
+    /// was added in turn. Terms that share a target are many where the receivers'
+    /// interpolation overlaps: an adjoint run's residuals on a line of receivers a node
+    /// apart, eight terms a component at order 8, came to 10,256 terms a step in one thread.
+    fn by_target(&mut self, range: Range<usize>) {
+        let mut order: Vec<usize> = range.clone().collect();
+        // A stable sort: a target's terms stay in their order.
+        order.sort_by_key(|&t| (self.field[t], self.index[t]));
+        let take = |v: &mut Vec<i32>| {
+            let picked: Vec<i32> = order.iter().map(|&t| v[t]).collect();
+            v[range.clone()].copy_from_slice(&picked);
+        };
+        take(&mut self.field);
+        take(&mut self.index);
+        take(&mut self.source);
+        let picked: Vec<f32> = order.iter().map(|&t| self.weight[t]).collect();
+        self.weight[range.clone()].copy_from_slice(&picked);
     }
 }
 
@@ -1923,6 +1952,54 @@ mod tests {
                 runs_close(name, &text, device);
             }
         }
+    }
+
+    /// Terms grouped by target, as `inject` takes them a thread a target: each target's
+    /// terms one run of them, in the order they came, and those outside the range as they
+    /// were.
+    #[test]
+    fn terms_go_together_by_target_in_their_order() {
+        let mut terms = Terms::default();
+        // (field, index) targets, shared by terms far apart; the weight numbers the term.
+        let targets = [
+            (8, 9),
+            (3, 7),
+            (1, 2),
+            (3, 7),
+            (0, 5),
+            (1, 2),
+            (3, 7),
+            (0, 4),
+            (1, 2),
+        ];
+        for (t, &(f, i)) in targets.iter().enumerate() {
+            terms.push(f, i, t as f32, 100 + t as i32);
+        }
+        terms.by_target(1..8);
+        assert_eq!((terms.field[0], terms.weight[0]), (8, 0.0));
+        assert_eq!((terms.field[8], terms.weight[8]), (1, 8.0));
+        let inside: Vec<(i32, i32, f32, i32)> = (1..8)
+            .map(|t| {
+                (
+                    terms.field[t],
+                    terms.index[t],
+                    terms.weight[t],
+                    terms.source[t],
+                )
+            })
+            .collect();
+        assert_eq!(
+            inside,
+            [
+                (0, 4, 7.0, 107),
+                (0, 5, 4.0, 104),
+                (1, 2, 2.0, 102),
+                (1, 2, 5.0, 105),
+                (3, 7, 1.0, 101),
+                (3, 7, 3.0, 103),
+                (3, 7, 6.0, 106),
+            ]
+        );
     }
 
     /// Stepped by hand: receivers fetched in chunks smaller than the run, the fields taken

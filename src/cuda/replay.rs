@@ -14,7 +14,7 @@
 
 use anyhow::{Result, bail, ensure};
 
-use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
+use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, Terms, bytes, bytes_mut};
 use crate::adjoint::Adjoint;
 use crate::gradient::{
     Gradient, LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
@@ -1098,15 +1098,19 @@ pub(super) fn pressure_terms<D: Device>(
         return Ok(None);
     };
     let receivers = terms.len();
-    let (mut field, mut index, mut weight, mut source) = (vec![], vec![], vec![], vec![]);
+    let mut grouped = Terms::default();
     for (r, terms) in terms.iter().enumerate() {
         for &(component, p, w) in terms {
-            field.push(component as i32);
-            index.push(p as i32);
-            weight.push(w);
-            source.push(r as i32);
+            grouped.push(component as i32, p as i32, w, r as i32);
         }
     }
+    grouped.by_target(0..grouped.len());
+    let Terms {
+        field,
+        index,
+        weight,
+        source,
+    } = grouped;
     let mut by_sample = vec![0.0f32; values.len()];
     for r in 0..receivers {
         for s in 0..samples {
@@ -1154,5 +1158,6 @@ pub(super) fn add_pressure<D: Device>(
         e: into.unwrap_or(args.e),
         ..*args
     };
-    device.launch(Kernel::Inject, [1; 3], [1; 3], &args)
+    let grid = [((args.to - args.from) as u32).div_ceil(LINE), 1, 1];
+    device.launch(Kernel::Inject, grid, [LINE, 1, 1], &args)
 }

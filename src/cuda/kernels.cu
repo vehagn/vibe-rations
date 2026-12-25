@@ -625,11 +625,11 @@ INLINE void take_strain(GLOBAL float *sxx, GLOBAL float *syy, GLOBAL float *szz,
 }
 
 /* Adds strains to a run in a medium that attenuates, as if its last stress update's strain
- * rates had held them (Solver::add_strain): terms from..to, one after another in one thread
- * as inject's, each a node (term_index) with a weight for exx, eyy and ezz (three a term in
- * term_weight) times the value of its source in row `row`; a term whose value is zero adds
- * nothing. A pressure residual enters an adjoint run so (Adjoint's Samples::strain). On the
- * free surface ezz is not the term's but the one that leaves szz as it is. */
+ * rates had held them (Solver::add_strain): terms from..to, one after another in one thread,
+ * each a node (term_index) with a weight for exx, eyy and ezz (three a term in term_weight)
+ * times the value of its source in row `row`; a term whose value is zero adds nothing. A
+ * pressure residual enters an adjoint run so (Adjoint's Samples::strain). On the free
+ * surface ezz is not the term's but the one that leaves szz as it is. */
 KERNEL(impulse)
 {
     if (GID(x) != 0)
@@ -702,23 +702,33 @@ KERNEL(mirror)
     }
 }
 
-/* Adds the sources' terms from..to for step `row`, one after another as the solver does
- * (PointOp::inject): one thread, since terms may share a value. Into the fields, or with
- * which 1 into e (the adjoint strain, as gradient::PressureResiduals::add does); with skip,
- * a term whose value is zero adds nothing, as in Adjoint's injections; with negate, each
- * value's negative, as Source::withdraw takes a step's sources back. */
+/* Adds the sources' terms from..to for step `row`, each target's one after another as the
+ * solver adds them (PointOp::inject): a thread for each target, the field and index terms
+ * add to, which the terms come grouped by (Terms::by_target), so the thread of a target's
+ * first term adds all of them and the others do nothing. Terms may share a target (the
+ * receivers' interpolation overlaps) but not across threads, so no two threads add to one
+ * value. Into the fields, or with which 1 into e (the adjoint strain, as
+ * gradient::PressureResiduals::add does); with skip, a term whose value is zero adds nothing,
+ * as in Adjoint's injections; with negate, each value's negative, as Source::withdraw takes
+ * a step's sources back. */
 KERNEL(inject)
 {
-    if (GID(x) != 0)
+    const int first = a.from + GID(x);
+    if (first >= a.to)
+        return;
+    GLOBAL const int *field = ARRAY(term_field);
+    GLOBAL const int *index = ARRAY(term_index);
+    const int f = field[first], i = index[first];
+    if (first > a.from && field[first - 1] == f && index[first - 1] == i)
         return;
     TARGETS
     GLOBAL const float *value = ARRAY(values) + a.row * a.sources;
-    for (int t = a.from; t < a.to; t++) {
+    for (int t = first; t < a.to && field[t] == f && index[t] == i; t++) {
         const float v = value[ARRAY(term_source)[t]];
         const float x = a.negate ? -v : v;
         if (a.skip && x == 0.0f)
             continue;
-        INTO(ARRAY(term_field)[t])[ARRAY(term_index)[t]] += ARRAY(term_weight)[t] * x;
+        INTO(f)[i] += ARRAY(term_weight)[t] * x;
     }
 }
 
