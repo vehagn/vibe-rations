@@ -137,6 +137,11 @@ path = "studies/section_posterior.rs"
 test = false
 
 [[test]]
+name = "long_offset_posterior"
+path = "studies/long_offset_posterior.rs"
+test = false
+
+[[test]]
 name = "staircase"
 path = "studies/staircase.rs"
 test = true
