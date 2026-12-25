@@ -280,8 +280,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  with checks of their own (`test = true`: analytic_inversion,
                  gradient_accuracy, hessian_posterior, marmousi2_study,
                  posterior_calibration, staircase)
-  accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
-                 excess by frequency and depth (ignored; `just accuracy`)
+  accuracy.rs    the stencil-order study, Lamb's problem on finer grids, the free surface's
+                 excess by frequency and depth, and the Born run and the Hessian against
+                 Lamb's problem (ignored; `just accuracy`; the last is the report's
+                 experiment `verification/lamb-hessian`)
   interfaces.rs  plane waves at a planar interface, by position, sampling and order (ignored;
                  `just interfaces`)
   staircase.rs   dipping interfaces, a disk and Marmousi2's section put on the nodes at the
@@ -322,7 +324,8 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
                  report's experiment `hessian/between-nodes` runs some of them (`trials_report`),
-                 writing where `VIBE_RATIONS_REPORT_RAW` points
+                 writing where `VIBE_RATIONS_REPORT_RAW` points, and `hessian/born-closed-form`
+                 its 3D case `coarse` again, for the Born traces
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
                  full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`);

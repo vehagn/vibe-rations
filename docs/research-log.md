@@ -4595,7 +4595,8 @@ moves the Born data (0.83%). So in a full space the product is the analytic one 
 wavefields' error, and what is left is how the grid samples the model.
 
 **Against Lamb's problem** (`hessian_against_lambs_problem` in `studies/accuracy.rs`, `just
-accuracy hessian_against_lambs_problem`, 20 minutes). The survey of "The free surface against
+accuracy hessian_against_lambs_problem`, 20 minutes; since 2026-12-22 the report's experiment
+`verification/lamb-hessian`). The survey of "The free surface against
 Lamb's problem" (a vertical force on a Poisson solid, $v_z$ on the surface 150–330 m away),
 with the half-space's speeds ($v_p$ and $v_s$ together, so it stays a Poisson solid) and its
 density changed uniformly, every node and the layers' too. Pekeris's closed form gives the
