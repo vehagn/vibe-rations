@@ -10307,6 +10307,292 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
 1.6 km and 301 × 301 × 301 nodes of float32 files, each timed with a `MessageChannel` pinging itself, with
 `Emulation.setCPUThrottlingRate` at 4 and 1.
 
+## 2026-12-23 — Newton where the waves scatter many times
+
+**Question.** The disk study (2026-12-01) and the probe after L-BFGS (2026-12-11) found L-BFGS
+ahead of truncated Gauss–Newton and full Newton at equal work. The publishability review asked
+whether that holds only where the target scatters weakly: Métivier et al. [@metivier2013] found
+the opposite on two concrete foundations, 4000 m/s in soil of 300 m/s, seen from all sides,
+where only full Newton converged, L-BFGS and Gauss–Newton stopping in their line searches.
+Their reason: waves scattered back and forth between strong bodies make the full Hessian
+indefinite, which neither L-BFGS's curvature nor Gauss–Newton's can be. So: (1) how far from
+linear were the disk's data, and how far are a target like theirs? (2) At equal work, does full
+Newton beat L-BFGS on such a target?
+
+**Method** (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`, c08af67). The
+disk study's set-up in everything but the target: the Poisson solid, the 1.2 km square at 10 m,
+32 shots on all four sides or 8 on the top, the free circle 400 m in radius, L2 with the
+balancing weights, the illumination preconditioner, the costs of each kind of run (a forward run
+0.2508 of a gradient, a Gauss–Newton product 1.702, a full one 2.878). The target: two disks
+60 m in radius whose centres lie 100 m left and right of the centre, 80 m of background between
+them, faster in $v_p$ and $v_s$ by a fifth (`pair_20`, for the nonlinearity alone), by half
+(`pair_50`) or twice as fast (`pair_100`), $\rho$ unchanged, so that any $\rho$ is cross-talk.
+The inversions may take $v_p$ and $v_s$ to 2.5 times the background. Start and truth share
+$\Delta t$, which the faster truth sets (1.280, 1.287, 1.029 and 0.772 ms for the disk and the
+three pairs). How far from linear, for the disk at 20% and each pair: the Born error
+$\lVert \Delta d - J\Delta m\rVert / \lVert \Delta d\rVert$ over every trace of every shot
+($\Delta m$ the truth less the start, $\Delta d$ their traces' difference, unweighted); the
+misfit along the straight path $m_0 + t a$ from the start ($t = 0$) to the truth ($t = 1$); and
+the curvature along it, $a^T G a$ and $a^T H a$, set beside the path's own: the curvature
+$k^* = 2(f(1) - f_0 - g^T a)$ of the parabola through $f_0$, the slope $g^T a$ and $f(1) = 0$.
+The inversions: each method until its work reaches 250 gradient runs per shot (about the disk
+study's 200 L-BFGS iterations); truncated steps of at most 10 products to a relative residual of
+0.1, as the disk study's.
+
+**Results: how far from linear** (relative to the start's misfit $f_0$; GN and full: the
+curvature along $a$, and in brackets what that quadratic model predicts at the truth, where the
+misfit is 0):
+
+| Target, survey | Born error | $f(0.5)$ | $f(1.2)$ | $k^*$ | GN | full |
+|---|---|---|---|---|---|---|
+| disk 20%, edges | 0.94 | 0.42 | 0.12 | 0.01 | 1.78 (0.88) | −0.73 (−0.37) |
+| disk 20%, top | 0.95 | 0.60 | 0.43 | 0.22 | 1.90 (0.84) | 2.08 (0.93) |
+| pair 20%, edges | 0.57 | 0.22 | 0.03 | 2.48 | 3.09 (0.31) | 2.93 (0.22) |
+| pair 20%, top | 0.63 | 0.29 | 0.05 | 1.29 | 2.08 (0.39) | 0.57 (−0.36) |
+| pair 50%, edges | 1.30 | 0.21 | 0.02 | 2.54 | 5.70 (1.58) | 2.61 (0.03) |
+| pair 50%, top | 0.95 | 0.36 | 0.06 | 0.23 | 2.12 (0.94) | −0.46 (−0.34) |
+| pair 100%, edges | 2.48 | 0.18 | 0.01 | 2.53 | 13.7 (5.59) | 1.41 (−0.56) |
+| pair 100%, top | 1.02 | 0.35 | 0.04 | 0.40 | 2.60 (1.10) | 2.22 (0.91) |
+
+None of the misfits rises along the path: no case is cycle-skipped on the way to its truth. But
+none is near linear either, the disk included: its Born error is 94%, from all sides the misfit
+falls in a straight line ($k^* \approx 0$) and the full Hessian's curvature along the true update
+is negative. The disk was not a weak scatterer for these data: transmitted through 200 m of $v_s$
+20% slow, S arrives 29 ms late, a large part of a period at 10–25 Hz. Gauss–Newton overestimates
+the path's curvature in every case, and from all sides more as the contrast grows: 1.25 times for
+the pair at 20%, 2.2 times at 50% and 5.4 times at 100%, as the Born error grows from 0.57 to 1.30
+and 2.48; the full Hessian has it within 18%, 3% and 45% short. From the top the path is nearly
+straight at 50% and twice the speed, as for the disk, and both models are poor at every
+contrast.
+
+**Results: at equal work, from the top** (the pair at 50%; the misfit relative to the start's,
+the errors of $v_p$ and $v_s$ relative to the target's own, and $\rho$'s cross-talk, all over the
+target's circle; Gauss–Newton's and Newton's last rows at 251 and 259):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.023, 0.956, 0.947, 0.220 | 0.088, 0.982, 0.975, 0.172 | 0.468, 0.992, 0.974, 0.129 |
+| 50 | 0.0095, 0.935, 0.908, 0.251 | 0.018, 0.950, 0.936, 0.223 | 0.313, 1.008, 0.895, 0.249 |
+| 100 | 0.0036, 0.888, 0.831, 0.282 | 0.010, 0.936, 0.916, 0.238 | 0.045, 0.994, 0.900, 0.223 |
+| 150 | 0.0020, 0.852, 0.778, 0.294 | 0.0064, 0.922, 0.894, 0.252 | 0.011, 0.979, 0.879, 0.236 |
+| 250 | 0.00076, 0.790, 0.694, 0.303 | 0.0040, 0.905, 0.860, 0.264 | 0.0057, 0.958, 0.857, 0.247 |
+
+L-BFGS leads at every work, as on the disk: it reaches Gauss–Newton's last misfit at 93 gradient
+runs a shot of 251, and full Newton's at 73 of 259. At those misfits its $\rho$ cross-talk is
+0.277 and 0.266, against their 0.264 and 0.247: the Hessian's steps leave a little less $\rho$
+for the misfit they reach, as on the disk, and much more error in $v_p$. Full Newton's first two
+steps took the indefinite model at its word: the first met negative curvature after six products
+and was cut to the largest change allowed, predicting a fall of 13.1 where the misfit was 4.0 and
+fell by 2.1; the second predicted 7.1 and got 0.62. From the third step on, both truncated
+Newton methods predicted their falls to a few per cent, and every inner solve ran out of its ten
+products with the residual at 0.15–1.1 of the gradient: the step is short of the Newton step,
+and L-BFGS's cheap steps go further for the work. At the end the full Hessian's blocks at the
+disks are Gauss–Newton's to two or three figures; at the start the full one's $v_p$ diagonal was
+2.4 times Gauss–Newton's, all positive.
+
+**Results: at equal work, from all sides** (as above, the pair at 50%; every method's last row
+at 250 gradient runs a shot):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0021, 0.433, 0.322, 0.163 | 0.047, 0.693, 0.461, 0.226 | 1.0, 1.0, 1.0, 0 (no step yet) |
+| 50 | 0.00023, 0.405, 0.300, 0.113 | 0.00063, 0.400, 0.305, 0.122 | 0.081, 0.817, 0.564, 0.434 |
+| 125 | 0.000069, 0.303, 0.290, 0.092 | 0.00012, 0.370, 0.297, 0.107 | 0.00062, 0.386, 0.320, 0.161 |
+| 250 | 0.000013, 0.247, 0.270, 0.083 | 0.000075, 0.331, 0.292, 0.098 | 0.00012, 0.357, 0.308, 0.130 |
+
+L-BFGS leads here too, on every score at the end: it reaches Gauss–Newton's last misfit at about
+120 gradient runs a shot and full Newton's at about 90. Gauss–Newton keeps level with it in the
+model up to about 90, then falls behind. Full Newton's first step, from the start where the
+full Hessian's parabola along the true update had predicted the truth's misfit to 3%, predicted
+a fall of 11.6 where the misfit was 3.03, and got 1.43: the conjugate gradients' direction is not
+the true update, and along it the quadratic model was eight times too deep. The step took
+$\rho$'s cross-talk to 0.41, which the next eight steps worked down to 0.13. Its second step's
+prediction held to 4%, the next three to 15%, and from the seventh on to three figures; every
+inner solve but the second used all ten products. Gauss–Newton's first two steps fell 51% and
+16% further than it predicted (its curvature too large, as the nonlinearity check found), and
+from the third on its predictions held to three figures. At the start
+the full Hessian's blocks at the disks differed from Gauss–Newton's (the $v_p$ diagonal 3.1 times
+larger, $v_s$–$\rho$ coupling 0.27 against 0.58, all diagonals positive); at every method's last
+model they agree to 4% or better.
+
+**Results: at twice the speed, from all sides** (as above, the pair at 100%; each method's
+model at its step nearest the mark: Gauss–Newton's at 27.6, 52.2, 107, 144 and 253 gradient runs
+a shot, full Newton's at 34.2, 64.2, 94.2, 148.5 and 238.6, its steps 24–30 apart):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0074, 0.494, 0.367, 0.189 | 0.18, 0.693, 0.643, 0.219 | 0.21, 0.835, 0.696, 0.143 |
+| 50 | 0.00094, 0.390, 0.315, 0.111 | 0.042, 0.576, 0.492, 0.205 | 0.15, 0.769, 0.645, 0.168 |
+| 100 | 0.00012, 0.322, 0.317, 0.129 | 0.0020, 0.410, 0.346, 0.130 | 0.12, 0.727, 0.614, 0.179 |
+| 150 | 0.000059, 0.292, 0.310, 0.136 | 0.00035, 0.345, 0.331, 0.121 | 0.0050, 0.504, 0.398, 0.186 |
+| 250 | 0.000019, 0.261, 0.295, 0.129 | 0.00010, 0.307, 0.323, 0.127 | 0.00068, 0.372, 0.348, 0.137 |
+
+Where the data are furthest from linear, L-BFGS still leads on the misfit, $v_p$ and $v_s$: it
+reaches Gauss–Newton's last misfit at about 112 gradient runs a shot and full Newton's at about
+56, and its $v_s$ is better than either's last from about 37 on. Gauss–Newton ends with the
+least $\rho$ cross-talk, 0.127 against L-BFGS's 0.129, and at Gauss–Newton's last misfit
+L-BFGS's was 0.131: as at 50%, the Hessian's steps leave a few per cent less $\rho$ for the
+misfit they reach. Where the full Hessian should have helped, it cost. Its first two steps met
+negative curvature after three and eight products and were cut to the largest change allowed,
+predicting falls 8.7 and 6.0 times what they got (25.9 where the misfit was 5.0 and fell by 3.0;
+then 5.7 against 0.94). The next two ran out of their ten products with the residual at
+0.65–0.75 and predicted four to five times too much. Those four steps took 94 gradient runs a
+shot to bring the misfit to 0.12, where L-BFGS was at $1.5 \times 10^{-4}$. The fifth step, its
+inner solve converged in eight products, fell as predicted, by a factor of 6.7; the next three
+fell 8–13% further than predicted, and from the ninth on the predictions held to 2%.
+Gauss–Newton's first three steps fell 52–56% further than it predicted, its curvature too large,
+as the check found; the next four got 72–88% of their predictions, and from the ninth on
+98–100%. Its inner solves converged in three to eight products for five steps, then took all
+ten. At the start the full Hessian's blocks at the disks differed from Gauss–Newton's more than
+at 50% in the coupling and about as much on the diagonal: its $v_p$ diagonal 2.7–2.8 times
+Gauss–Newton's, its $v_s$ and $\rho$ diagonals 0.37–0.50 of it, all positive, and its
+$v_s$–$\rho$ coupling −0.07 and −0.16 against 0.58. At the last models of L-BFGS and
+Gauss–Newton they are Gauss–Newton's to 2%, with $v_s$–$\rho$ coupling of 0.85–0.87 at the
+disks' centres, 0.35 between them and 0.56 outside. At full Newton's own last model (its tenth
+step, at 269 gradient runs a shot) the diagonals agree to 3% and the couplings to 0.02, but for
+the $v_p$ diagonal at the disks' centres, 17–19% above Gauss–Newton's: the misfit there,
+$4.8 \times 10^{-4}$, is nearly five times Gauss–Newton's last and 26 times L-BFGS's, and the
+second-order part grows with the residual.
+
+**Results: at twice the speed, from the top** (each method's model at its step nearest the mark:
+Gauss–Newton's at 31.4, 49.7, 104.5, 141 and 251, full Newton's at 12.8, 39.9, 100, 160 and 250):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.021, 0.979, 0.967, 0.199 | 0.040, 0.977, 0.970, 0.194 | 0.28, 1.000, 0.989, 0.100 |
+| 50 | 0.0093, 0.970, 0.955, 0.224 | 0.019, 0.972, 0.969, 0.202 | 0.16, 1.003, 0.950, 0.186 |
+| 100 | 0.0040, 0.952, 0.917, 0.258 | 0.0088, 0.968, 0.957, 0.222 | 0.034, 0.985, 0.946, 0.229 |
+| 150 | 0.0023, 0.945, 0.890, 0.281 | 0.0071, 0.964, 0.949, 0.228 | 0.0090, 0.979, 0.940, 0.225 |
+| 250 | 0.0010, 0.924, 0.860, 0.302 | 0.0050, 0.960, 0.931, 0.239 | 0.0064, 0.972, 0.932, 0.232 |
+
+As at 50%: L-BFGS reaches Gauss–Newton's last misfit at about 86 gradient runs a shot and full
+Newton's at about 72. The Hessian's methods end with less $\rho$ cross-talk because they moved
+$v_s$ less: at Gauss–Newton's last $v_s$ error, which L-BFGS reaches at about 82, L-BFGS's
+cross-talk is 0.245 against 0.239. From the top the cross-talk follows how far $v_s$ has moved,
+whichever method moves it. Full Newton's first two steps met negative curvature, after four and
+nine products, and the second and third predicted five times what they got. Gauss–Newton's
+predictions held to 10% for seven steps, then fell to 0.33–0.84 of what it predicted: with the
+misfit still at 0.5–0.7% of the start's, the second-order part is not negligible here, and at
+Gauss–Newton's last model the full Hessian's $v_p$ diagonal at the disks differs from its own by
+up to 13%. Yet full Newton, which has that part, ended behind it.
+
+**Decision.** At contrasts of half again and twice the background, the data are as far from
+linear as Métivier et al.'s argument needs: Born errors of 1.3 and 2.5 from all sides, the full
+Hessian indefinite along the way, Gauss–Newton's curvature 2.2 and 5.4 times too large. There
+L-BFGS stays ahead of truncated Gauss–Newton and full Newton at equal work in all four cases, on
+the misfit and on $v_p$ and $v_s$, and every run used its whole budget. The Hessian's methods
+save at most a few per cent of $\rho$ cross-talk for the misfit they reach. The full Hessian's
+indefiniteness, which L-BFGS's curvature cannot follow, cost Newton its first steps rather than
+helping it: truncated conjugate gradients stop where the curvature turns negative, and the cut
+step's quadratic model promised up to eleven times the fall it got. So the negative result of
+2026-12-01 and 2026-12-11 holds for strong multiple scattering at these contrasts: the Hessian
+stays a probe, not an optimiser. Métivier et al.'s foundations were 13 times as fast as the
+soil, from a homogeneous start, where L-BFGS's line search failed. Ours stop at twice, where
+every method ran its whole budget; a pair five to thirteen times as fast would test the regime
+in which they saw Newton win. Not run.
+
+**Reproduce:** `just hessian-contrast nonlinearity_{disk_20,pair_20,pair_50,pair_100}` (20–32
+minutes each on one cloud thread), then `{edges,top}_pair_{50,100}_{lbfgs,gn,newton}`: from the
+top 3.6–3.7 hours each on one thread of noether, from all sides 11.5–15 hours at 50% on noether
+and 17.7–21 hours at 100% on gauss, whose $\Delta t$ is 25% shorter.
+
+## 2026-12-24 — The error bars on the survey lit from every side
+
+**Question.** On the disk's top survey (2026-12-23, "Calibrating the Hessian's error bars")
+the start's error bars held at 30% and 10% noise and came out too narrow at 3%, along the
+directions the data hold nine tenths of, and the entry read that as a matter of how much the
+data hold: trust the start's bars up to about 55 degrees of freedom, and linearise at the
+posterior's mean beyond. Does that hold on the survey with sources and receivers on all four
+sides, whose data hold more degrees of freedom at 30% than the top survey's at 3%?
+
+**Method.** The same study and tests (`studies/posterior_calibration.rs`), its cases
+`edges_30`, `edges_10` and `edges_10_map`, run on gauss: 32 forces, 8 a side 50 m inside the
+layers, alternately vertical and horizontal; 220 two-component receivers, 56 along the top and
+the bottom and 54 down each side; the grid, prior, free region, noise rule and plain misfit of
+the top survey, so $N = 774{,}400$ data. The start's approximation took the survey's cap of 768
+products (30,017 s on six of gauss's threads), kept 752 eigenpairs and left out a trace of 126,
+where the top survey's 384 products left out 0.45. $\sigma^2 c$ is 0.565 and 5.09 at 30% and
+10%, the data's degrees of freedom 184.5 and 230.6. Eight draws a level, all kept (the seed
+holds the survey, so these truths are not the top survey's, and none falls below the
+$v_p/v_s$ floor). `edges_10_map` judges draws 0 to 2 also against an approximation at each
+draw's own mean, of 128 products and 112 eigenpairs, as `top_3_map` did. A draw took 4–8
+minutes at 30%, 10–14 at 10%, and 90 at the mean, 80 of them for its approximation.
+
+**Results** (the mean square of the $t_i$ by the data's share, with the count and the 95% range
+in brackets; then the share of the target's nodes within one standard deviation):
+
+| case | share < 0.1 | 0.1–0.5 | 0.5–0.9 | ≥ 0.9 | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 30% | 0.97 (4136; 0.96–1.04) | **0.79** (400; 0.86–1.14) | 0.93 (432; 0.87–1.13) | 1.04 (1048; 0.91–1.09) | 0.66 | 0.74 | 0.63 |
+| 10% | 0.97 (3848; 0.96–1.04) | **0.62** (288; 0.84–1.16) | **0.71** (400; 0.86–1.14) | 1.00 (1480; 0.93–1.07) | 0.67 | 0.79 | 0.70 |
+| 10%, draws 0–2 | 0.99 (1443; 0.93–1.07) | **0.59** (108; 0.73–1.27) | **0.75** (150; 0.77–1.23) | 1.02 (555; 0.88–1.12) | 0.71 | 0.72 | 0.69 |
+| the same, at each mean | | | | 0.93 (336; 0.85–1.15) | 1.00 | 1.00 | 1.00 |
+
+The ranks behind the bins, from the start's eigenvalues $\mu$: at 30% the data hold nine
+tenths or more of the first 131 directions, half of the first 185, a tenth of the first 235;
+at 10%, of the first 185, 235 and 271. Within two standard deviations lie 94–99% of the
+target's nodes in every case.
+
+(1) **The best-resolved directions' bars hold from the start, at both levels.** 1.04 at 30%
+and 1.00 at 10%, with 184 and 231 degrees of freedom, where the top survey's 105 at 3% gave
+1.36. So the number of degrees of freedom is not what decides when the start's linearisation
+fails. At each draw's own mean they hold too (0.93, against 1.02 from the start on the same
+three draws): here there is no turn to correct. Why the turn that spoilt the top survey at 3%
+doesn't show here is untested. Its $\sigma^2 c$ is a quarter of the top survey's at 3% (5.1
+against 21), so a turn of the same size mixes in a quarter as much, and data from every side
+may hold their best-resolved directions more firmly as the model changes. `start_against_mean`
+could measure the turn only over the mean's 112 directions, fewer than the 185 the data hold
+nine tenths of, so it wasn't run.
+
+(2) **Between, the bars come out too wide: the errors are smaller than claimed.** At 30% the
+directions the data hold a tenth to a half of give 0.79, every draw below 1 (0.52 to 0.91); at
+10% both middle bins do, 0.62 and 0.71, every draw below 1 in both (0.40 to 0.89, 0.59 to
+0.82). At 10% the errors there are 0.79 and 0.84 times the claimed standard deviation, at 30%
+0.89. The further down the spectrum, the further below 1, and at the same claimed curvature
+the more so the larger $\sigma^2 c$: the directions with $\mu$ from 0.2 to 1.8 are the 30% case's 0.1–0.5 bin
+(0.79) and the 10% case's 0.5–0.9 bin (0.71). That is what curvature missing from the
+approximation does. A Nyström approximation is a lower bound on the operator, and along a
+direction where it claims $\mu$ and the data hold $\mu + \delta$ the errors' variance is
+$(1 + \sigma^2 c\mu)/(1 + \sigma^2 c(\mu + \delta))$ of the claim, which falls as
+$\sigma^2 c$ grows. And this approximation does leave curvature out. Its left-out trace times
+$\sigma^2 c$ bounds the degrees of freedom it misses at 71 at 30% and 642 at 10%, against at
+most 9.5 for the top survey's at 3%. Its eigenvalues fall from 16 at rank 131 to 0.025 at rank
+271, the middle bins' span, and come down to its shift, 0.0032, by rank 300, below which they
+say little. The approximation at each mean shows the same in excess: 128 products against 231
+degrees of freedom and a left-out trace near 15,500 (a bound of 77,000 to 81,000), and every
+node's error lies within its claimed standard deviation, the errors 0.12 to 0.24 of it in rms.
+Not tested: the exact curvature $u_i^T L^T G L u_i$ along the middle bins' directions against
+$\mu_i$, a product each (about 40 s of gauss's time), which would show $\delta$ itself.
+
+(3) **Node by node** the target's share within one standard deviation is 0.63–0.79 against
+68.3%. $v_s$'s bars are the widest (rms 0.88 and 0.80 of the claimed standard deviation, 0.74
+and 0.79 within one), most at 10%, as the middle bins are; $v_p$'s and $\rho$'s are about
+right (0.63 to 0.71).
+
+(4) **The mean fits as much of the noise as the posterior says it can.** The misfit at the
+truth exceeds $N$ by 346 on average, within the noise's own scatter ($\pm 1{,}245$), and at the
+mean the residual's excess, counted with the data's degrees of freedom, is the same to within
+24.
+
+**Decision.** The rule of 2026-12-23 changes. The degrees of freedom don't say when the
+start's bars fail: this survey's best-resolved bars hold at 10% with more of them than the top
+survey's data held at 3%, where those bars failed because their directions turned. So the test
+along the eigenvectors decides when to linearise at the mean, and it should run beside any
+posterior quoted. Where the approximation stops short of the
+data's curvature ($\sigma^2 c$ times its left-out trace not small against the degrees of
+freedom), its bars in the middle of the spectrum come out up to 1.27 times too wide in standard
+deviation: conservative, not dangerous, but upper bounds. For paper 2: quote $\sigma^2 c$ times
+the left-out trace beside every posterior, and take more products where it isn't small. Still
+to run: the exact curvature along the middle directions, and a start approximation of more
+products (1,536, about 17 hours on gauss) to see the middle bins come to 1.
+
+**Reproduce.** `just posterior-calibration edges_30` (8 h 20 min for the start's approximation
+on six of gauss's threads, kept in `out/posterior-calibration/start-edges-r768/`, then 4–8
+minutes a draw), then `edges_10` (10–14 minutes a draw) and
+`CALIBRATION_DRAWS=3 just posterior-calibration edges_10_map` (about 90 minutes a draw). The
+ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from any draw's
+`c`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -10444,6 +10730,13 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
+- **Newton at Métivier et al.'s contrast.** Two disks half again and twice as fast as the
+  background scatter enough to make the full Hessian indefinite and Gauss–Newton's curvature
+  five times too large, and still L-BFGS led at equal work (2026-12-23, "Newton where the
+  waves scatter many times"). Open: a pair five to thirteen times as fast, from a homogeneous
+  start, where Métivier et al. [@metivier2013] saw L-BFGS's line search fail and full Newton
+  converge; and whether a truncated Newton that follows the negative curvature, rather than
+  stopping at it, would use what the full Hessian knows there.
 - **LOH.1's limit, and the plain damping's default.** Settled by a second reference
   (2026-12-08): the organisers' file is about 2 ms late and 1.2–1.9% small with a signal
   before the arrival, SW4 converges to Axitra's traces, and the solver does once a

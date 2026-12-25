@@ -28,8 +28,9 @@ opens a shell there instead.
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
+| `just hessian-contrast <name>` | L-BFGS against truncated Gauss–Newton and full Newton at equal work on two fast disks that scatter waves back and forth (after Métivier et al.'s foundations), and how far their data are from linear, into `out/hessian-contrast` | minutes to hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
-| `just posterior-calibration <name>` | Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded noise, the posterior's mean, its errors against the bars, into `out/posterior-calibration` | an hour for a survey's first case, minutes a draw after |
+| `just posterior-calibration <name>` | Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded noise, the posterior's mean, its errors against the bars, into `out/posterior-calibration` | an hour for the top survey's first case (eight on gauss for the one with sources on every side), minutes a draw after |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
@@ -306,9 +307,13 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
                  iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
                  work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
-                 the report's disk experiments stay current; and `hessian_study/loh1_shots.rs`,
+                 the report's disk experiments stay current; `hessian_study/loh1_shots.rs`,
                  `loh1_posterior`'s error bars with a denser line of shots (`LOH1_SHOTS`;
-                 ignored), kept out of `loh1_posterior.rs` for the same reason
+                 ignored), kept out of `loh1_posterior.rs` for the same reason; and
+                 `hessian_study/contrast.rs`, the same comparison on two disks faster by half
+                 or twice as fast, after Métivier et al.'s foundations, with the Born error and
+                 the curvature along the true update that say how far their data are from
+                 linear (ignored; `just hessian-contrast <name>`)
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
@@ -512,25 +517,34 @@ doesn't show.
   of such files, which the page made before B3 too, is still one task.
 
 - **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
-  "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded
-  noise, the posterior's mean, its errors against the bars. What the code doesn't show:
-  (1) **the noise must not depend on the truth.** The balanced misfit's noise, η times each
-  component's rms in each shot of the observed traces, is another noise for every truth (a
-  vertical force's $v_x$ along its own line is nearly all the target's scattering), so no
-  posterior made once holds it: calibrate with one level fixed before the data and the plain
-  L2 misfit (`balance = false`). (2) **Linearise at the posterior's mean where the data hold
-  many degrees of freedom.** On the disk's top survey the start's bars hold at 30% and 10%
-  noise (23 and 55 degrees of freedom); at 3% (105) the errors along the directions the data
-  hold nine tenths of are 1.17 times the claimed standard deviation, and at each draw's own
-  mean they are right again. Not because the curvature changes (0.88–1.38 of the start's) but
-  because those directions turn a few degrees (`start_against_mean`): where the claimed
-  variance is a hundredth of the prior's, a component of a few per cent along a direction the
-  data barely hold doubles it. (3) **Judge along the eigenvectors, pooled by the data's
-  share**, not node by node: the error fields are smooth, a draw's free region holds about 25
-  independent values, and seven draws' coverage scatters by ±0.1, which hid that excess.
-  (4) A 5 m grid's data differ from the 10 m grid's only within 35 m of the sources, the
-  force's near field, which the model can't reach: a test of model error needs an error that
-  reaches the model.
+  "Calibrating the Hessian's error bars", 2026-12-23, and "The error bars on the survey lit
+  from every side", 2026-12-24). Truths drawn from the prior, seeded noise, the posterior's
+  mean, its errors against the bars. What the code doesn't show: (1) **the noise must not
+  depend on the truth.** The balanced misfit's noise, η times each component's rms in each
+  shot of the observed traces, is another noise for every truth (a vertical force's $v_x$
+  along its own line is nearly all the target's scattering), so no posterior made once holds
+  it: calibrate with one level fixed before the data and the plain L2 misfit
+  (`balance = false`). (2) **Linearise at the posterior's mean where the test along the
+  eigenvectors finds the bars narrow, whatever the degrees of freedom.** On the disk's top
+  survey the start's bars hold at 30% and 10% noise (23 and 55 degrees of freedom); at 3%
+  (105) the errors along the directions the data hold nine tenths of are 1.17 times the
+  claimed standard deviation, and at each draw's own mean they are right again. Not because
+  the curvature changes (0.88–1.38 of the start's) but because those directions turn a few
+  degrees (`start_against_mean`): where the claimed variance is a hundredth of the prior's, a
+  component of a few per cent along a direction the data barely hold doubles it. On the
+  survey with sources on every side they hold there at 30% and 10% with 184 and 231 degrees
+  of freedom, so the count alone doesn't say when. (3) **Judge along the eigenvectors, pooled
+  by the data's share**, not node by node: the error fields are smooth, a draw's free region
+  holds about 25 independent values, and seven draws' coverage scatters by ±0.1, which hid
+  that excess. (4) A 5 m grid's data differ from the 10 m grid's only within 35 m of the
+  sources, the force's near field, which the model can't reach: a test of model error needs
+  an error that reaches the model. (5) **An approximation short of the data's curvature makes
+  the bars too wide in the middle of the spectrum**, as a Nyström approximation is a lower
+  bound: on the survey with sources on every side 768 products leave out a trace that, times
+  $\sigma^2 c$, bounds the degrees of freedom missed at 71 and 642, and at 10% the directions
+  the data hold a tenth to nine tenths of come out at 0.62 and 0.71 of the claimed variance
+  (at 30%, a tenth to a half: 0.79), every draw below 1. Quote $\sigma^2 c$ times the
+  left-out trace beside a posterior.
 
 - **The page's tests pause a run at a step, and its requests to a run server give up**
   (2026-12-23, Vegard's "Fix unreliable tests"; the `web-app` skill, the solver's
