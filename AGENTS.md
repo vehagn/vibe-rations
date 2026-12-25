@@ -628,8 +628,11 @@ doesn't show.
   while its S loss is the rock's), whose 1/Qp is raised to their shear part. The line's OBS
   sit on the last water node above the seabed, so each hydrophone's explosion meets water
   alone. At 50 m a gradient with Q needs 23 GiB on the CPU and 12 on a card: an elastic
-  stand-in (`elastic-true.toml`, `elastic.toml`) fits the GTX 1080s, 7.1 GiB replayed, one
-  with Q only gauss's memory. **The four configurations pin `dt`, `pml_vp_max` and
+  stand-in (`elastic-true.toml`, `elastic.toml`) fits the GTX 1080s, one with Q only gauss's
+  memory. **Its gradients are rebuilt from the band** (`reconstruct = true`, 0.75 GiB a
+  card): replayed, planned at 7.05 GiB of a card's 8 (a segment's 795 copies of one padded
+  field), it ran out of memory at its first shot on the cards (25 Dec 2026, cause not
+  traced), so a plan within a GiB of a card's memory is no promise that it fits. **The four configurations pin `dt`, `pml_vp_max` and
   `optimised_for`**, so the true model's traces and the start's share their sampling
   (`Observed::check` refuses traces of another length): change them in all four at once.
 

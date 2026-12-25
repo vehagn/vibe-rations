@@ -1,8 +1,10 @@
 # line.toml without Qp and Qs: FWI of elastic-true.toml's data for vp and vs from the rock
 # smoothed over 2 km, on the GTX 1080s. What line.toml's header says is not chosen yet holds
-# here too. On a card its gradients replay checkpoints, 7.1 GiB of a card's 8;
-# `reconstruct = true` would rebuild them from the band in 0.75 GiB, a fifth slower
-# (`vibe-rations memory --invert`).
+# here too. Its gradients are rebuilt from the band, 0.75 GiB of a card's 8: replayed from
+# checkpoints the plan puts 7.05 GiB on a card, of which 6.8 GB is a segment's 795 copies of
+# one padded field, and on the GTX 1080s that ran out of memory at its first shot
+# (25 Dec 2026; not traced: the driver rounding each allocation up is a guess). See
+# `vibe-rations memory --invert`.
 [grid]
 points = [3501, 1, 601]
 spacing = 50.0
@@ -185,6 +187,7 @@ count = 856
 dir = "out/go_3d_obs/elastic"
 
 [inversion]
+reconstruct = true  # rebuilt from the band on the cards: 0.75 GiB a card; replayed checkpoints, planned at 7.05 GiB of its 8, ran out of memory on a GTX 1080
 observed = "../../out/go_3d_obs/elastic-observed"  # relative to this file
 parameters = ["vp", "vs"]
 iterations = 10
