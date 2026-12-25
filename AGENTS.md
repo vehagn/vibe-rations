@@ -28,6 +28,7 @@ opens a shell there instead.
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
+| `just hessian-contrast <name>` | L-BFGS against truncated Gauss–Newton and full Newton at equal work on two fast disks that scatter waves back and forth (after Métivier et al.'s foundations), and how far their data are from linear, into `out/hessian-contrast` | minutes to hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just posterior-calibration <name>` | Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded noise, the posterior's mean, its errors against the bars, into `out/posterior-calibration` | an hour for the top survey's first case (eight on gauss for the one with sources on every side), minutes a draw after |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
@@ -304,9 +305,13 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
                  iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
                  work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
-                 the report's disk experiments stay current; and `hessian_study/loh1_shots.rs`,
+                 the report's disk experiments stay current; `hessian_study/loh1_shots.rs`,
                  `loh1_posterior`'s error bars with a denser line of shots (`LOH1_SHOTS`;
-                 ignored), kept out of `loh1_posterior.rs` for the same reason
+                 ignored), kept out of `loh1_posterior.rs` for the same reason; and
+                 `hessian_study/contrast.rs`, the same comparison on two disks faster by half
+                 or twice as fast, after Métivier et al.'s foundations, with the Born error and
+                 the curvature along the true update that say how far their data are from
+                 linear (ignored; `just hessian-contrast <name>`)
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
