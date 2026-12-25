@@ -32,8 +32,8 @@ This section sets the solver beside results that other people have published. LO
 layer over a half-space with a published reference solution \citep{day2001}. On a
 \qty{50}{m} grid the solver's envelope and phase misfits to it are \loh{h50_em_mean}\% and
 \loh{h50_pm_mean}\%, averaged over the three components. On the \qty{100}{m} grid of the
-codes that first ran this geometry, its envelope misfit is \loh{narrow100_em_mean}\%. Four
-of those codes have 16--32\% on LOH.3, the variant of the test with attenuation, which
+codes that first ran this geometry, with the organisers' narrower source, its envelope misfit
+is \loh{narrow100_em_mean}\%. Four of those codes have 16--32\% on LOH.3, the variant of the test with attenuation, which
 \cref{sec:attenuation:loh3} runs.
 
 A second code, SW4, which we built and ran on LOH.1, agrees with the solver. On their
@@ -45,30 +45,39 @@ reference. So does the solver, once an error of first order, most likely the fre
 surface's, is allowed for.
 
 The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
-run shows that the soft seabed, which the published studies remove, is what separates them.
+run shows that the soft seabed, which every published study that describes its model removes,
+is what separates them. On the western part of the model, which we held out while we chose the
+settings, the ranking of the centre reverses. Where plain L2 is published to fail, on Marmousi and the
+Overthrust, the solver's L2 fails too, and on the 2D Overthrust it ends at the same number.
 
 \Cref{sec:verification} tests the solver against closed-form solutions, which exist only
 for simple media. Here we look at problems without a closed form, where a community has
 agreed on a reference answer, or where published studies report numbers to set ours
 against.
 
-We first show the models that the comparisons use. Next, we run LOH.1 and measure the
-misfit to its reference solution. We then run SW4 on the same test, compute a second
-reference, and set both codes beside the misfits of published codes. Lastly, we compare our elastic inversions of
-Marmousi2 and our wavefield reconstruction with the published ones.
+We first show the models that the comparisons use. Next, we run LOH.1, measure the misfit
+to its reference solution, and set it beside a second code, a second reference, and the
+misfits of published codes. We then compare our elastic inversions of Marmousi2 with the
+published ones, on the centre and on a held-out western part. Further inversions start
+from the true top, use long offsets, or try remedies for cycle skipping. Lastly, we run
+plain L2 on Marmousi and the Overthrust, and compare two ways to rebuild the forward
+wavefield.
 
 SW4 and Axitra, which computes the second reference, are the only other codes that we have
-run ourselves. Every number of any other code is the one its authors report.
+run ourselves. Every other code's number is the one its authors report.
 
 \subsection{The models}
 \label{sec:benchmarks:models}
 
-\Cref{tab:benchmarks:models} lists the models of this report. Two of them come from the
-literature. LOH.1 is a single layer over a half-space (\cref{fig:benchmarks:loh1}), and its only
-difficulty is that the layer traps surface waves for the whole record. Marmousi2 \citep{martin2006} is the elastic
-successor of the Marmousi model \citep{versteeg1994}, a \qty{17}{km} section of faulted and
-folded sediments under \qty{450}{m} of water. The other two are the small examples that the
-repository's tests and \cref{sec:usage} use, and we only list them here.
+\Cref{tab:benchmarks:models} lists the models of this section, and the two small examples
+which the repository's tests and \cref{sec:usage} use. The four models come from the
+literature. LOH.1 is a single layer over a half-space
+(\cref{fig:benchmarks:loh1}), and its only difficulty is that the layer traps surface waves
+for the whole record. Marmousi2 \citep{martin2006} is the elastic successor of the Marmousi
+model \citep{versteeg1994}, a \qty{17}{km} section of faulted and folded sediments under
+\qty{450}{m} of water. The original Marmousi and the SEG/EAGE Overthrust
+\citep{aminzadeh1996} appear only in \cref{sec:benchmarks:l2-baselines}, acoustic, as the
+study we repeat there has them.
 
 \begin{table}[htb]
   \centering\small
@@ -90,7 +99,17 @@ repository's tests and \cref{sec:usage} use, and we only list them here.
       \valqty[round-mode=places,round-precision=0]{benchmarks/models/vs_min_solid}{m/s} &
       $\val{benchmarks/models/nx} \times \val{benchmarks/models/nz}$ nodes at
       \qty{25}{m}, repeated along $y$ (\file{examples/marmousi2}) &
-      Inversions, \cref{sec:benchmarks:inversion} \\
+            Inversions, \cref{sec:benchmarks:inversion,sec:benchmarks:west,sec:benchmarks:true-top,%
+      sec:benchmarks:long-offset,sec:benchmarks:cycle-skipping} \\
+    \addlinespace
+    Marmousi \citep{versteeg1994} & The original section, acoustic, under water &
+      $601 \times 201$ nodes at \qty{15}{m} (\file{examples/marmousi-l2}) &
+      Plain L2, \cref{sec:benchmarks:l2-baselines} \\
+    \addlinespace
+    Overthrust \citep{aminzadeh1996} & A thrust belt, acoustic, under \qty{500}{m} of water
+            which we add & $501 \times 207$ nodes at \qty{25}{m} in 2D, $200 \times 140 \times 100$
+      at \qty{50}{m} in 3D, the water included (\file{examples/overthrust-l2}) &
+      Plain L2, \cref{sec:benchmarks:l2-baselines} \\
     \addlinespace
     Layered & Sediments over an upper and a lower crust, with a strike-slip source &
       $129 \times 129 \times 81$ nodes at \qty{25}{m} (\file{examples/layered.toml}) &
@@ -101,17 +120,25 @@ repository's tests and \cref{sec:usage} use, and we only list them here.
       (\file{examples/sphere-inversion.toml}) & The inversion's tests \\
     \bottomrule
   \end{tabularx}
-  \caption{The models of this report. The first two come from the literature and are the
-    ones this section uses.}
+  \caption{The models of this section, and two small examples which the rest of the report
+    uses. The first four come from the literature.}
   \label{tab:benchmarks:models}
 \end{table}
 
 Marmousi2 is not kept in the repository. The command \code{just marmousi2} fetches its
 \qty{467}{MB} of SEG-Y files, checks their SHA-256 sums, and averages them onto the solver's
 nodes. The averages of the moduli are harmonic means, as \citet{backus1962} prescribes for
-thin layers. \Cref{fig:benchmarks:marmousi2} shows the result at \qty{25}{m}. The inversions of
-\cref{sec:benchmarks:inversion} use its central \qty{6}{km} and keep its western \qty{6}{km}
-as a held-out part, which we use to check what was tuned on the centre.
+thin layers, and a node is fluid if most of its cell is. \Cref{fig:benchmarks:marmousi2}
+shows the result at \qty{25}{m}. The inversions of \cref{sec:benchmarks:inversion} use its
+central \qty{6}{km} and keep its western \qty{6}{km} as a held-out part, on which
+\cref{sec:benchmarks:west} checks what was tuned on the centre.
+
+At a hard seabed these averages can make a node unphysical. On the ocean-bottom model
+GO\_3D\_OBS \citep{gorszczyk2021}, 25 of the 2.1 million nodes of its central line at
+\qty{50}{m} came out with a negative $\lambda$. Part of such a node's cell is water, which
+lowers its P modulus while its S modulus stays the rock's. Such a node now takes the rock's
+averages alone, which leaves Marmousi2's soft seabed as it was. That is from the research
+log's entry of 2026-12-22.
 
 \begin{figure}[htb]
   \centering
@@ -195,8 +222,8 @@ for the first \qty{300}{m} under the seafloor. We return to what this means for 
   \label{fig:benchmarks:profile}
 \end{figure}
 
-A third model, of the Gullfaks field, is used elsewhere in the project. It is not public,
-so we do not show it here.
+A third model, of the Gullfaks field, sets local error bars in
+\cref{sec:error-bars:sections}. It is not public, so we do not show it here.
 
 \subsection{LOH.1, a layer over a half-space}
 \label{sec:benchmarks:loh1}
@@ -207,7 +234,9 @@ earthquake simulation codes \citep{day2001}. On the \qty{50}{m} grid of our exam
 solver matches its reference solution with envelope misfits of
 \loh{h50_em_t}--\loh{h50_em_r}\% and phase misfits of \loh{h50_pm_v}--\loh{h50_pm_r}\%.
 At \qty{25}{m} they are \lohfine{h25_em_v}--\lohfine{h25_em_r}\% and
-\lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%. A second code, SW4, converges to traces that
+\lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%.
+
+A second code, SW4, converges to traces that
 are as much larger than the reference as the solver's. A second reference, computed with
 Axitra, shows that the excess lies in the organisers' reference. The test also shows that the plain
 damping of the solver's side layers must be switched off here, and that the sampling of the
@@ -307,8 +336,8 @@ The reference solution is the response to a spike of moment rate, sampled every
 \valqty{benchmarks/loh1/reference_interval_ms}{ms}, so we convolve it with
 (\ref{eq:benchmarks:gaussian}). The file is the one in the SW4 repository.%
 \footnote{\url{https://github.com/geodynamics/sw4}, \code{tools/LOH.1_prose3} at the tag
-  \code{v3.0}. SW4 is under the GPL, so the script fetches the file and checks its SHA-256
-  sum, and the file is not copied into this repository.}
+  \code{v3.0}. SW4 is under the GPL. The script therefore fetches the file and checks its
+  SHA-256 sum, and the file is not copied into this repository.}
 The following commands fetch it, run the example, and redo the comparison of this section.
 \begin{lstlisting}[style=shell]
 examples/loh1/fetch.sh             # the reference solution, into data/loh1 (117 kB)
@@ -393,7 +422,8 @@ and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_gib}{GiB}.
   \end{tikzpicture}
   \caption{The velocity at the station \qty{10}{km} from the epicentre of LOH.1, with the
     solver on the \qty{50}{m} grid, the frequency--wavenumber reference, and their
-    difference. The vertical axis points down. \source{benchmarks/loh1}}
+    difference. The vertical component is positive downwards, as $z$ is.
+    \source{benchmarks/loh1}}
   \label{fig:benchmarks:loh1-traces}
 \end{figure}
 
@@ -454,8 +484,9 @@ the reference by \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%, and
 \source{benchmarks/loh1-limit}
 
 The solver therefore converges to traces that lie a few per cent from the reference. The
-box and the length of the record are checked below, and neither accounts for it. SW4,
-which we run further down, tends to traces that are as much larger than the reference. The
+box and the length of the record are checked below, and neither accounts for it.
+
+SW4, which we run further down, tends to traces that are as much larger than the reference. The
 second reference further down accounts for both. The organisers' reference is too small,
 and a part of the solver's error is of first order, which this extrapolation leaves in.
 Note that the published misfits of \cref{tab:benchmarks:loh1-published} do not fall with
@@ -582,7 +613,7 @@ nearly those of our box. The traces of the two boxes differ by \loh{h100_from_wi
 \loh{h100_mcells} million nodes where the description needs \loh{wide100_mcells} million.
 
 \emph{The record.} The solver removes the time error of its scheme from the traces after
-the run (\cref{sec:numerics:tdt}), and this transform spreads the cut end of a record over its
+the run (\cref{sec:numerics:tdt}). This transform spreads the cut end of a record over its
 last samples. The fourth row ends the record at the \valqty{benchmarks/loh1/window}{s} that
 the test compares. Its traces differ from those of the longer record by at most
 \loh{short100_end_r}\%, \loh{short100_end_t}\%, and \loh{short100_end_v}\% of their
@@ -590,7 +621,7 @@ peaks, and the largest difference is in the last samples. A second more of recor
 this out of the comparison.
 
 \emph{The plain damping of the side layers.} With a free surface the solver by default adds
-a plain damping to its side layers, which keeps them stable where soft sediments reach the
+a plain damping to its side layers. It keeps them stable where soft sediments reach the
 surface (\cref{sec:numerics:cpml}). Here this damping should not be needed, and it is not
 harmless. With it, the traces at \qty{100}{m} differ from those of the large box by
 \loh{sponge100_from_wide_r}\%, \loh{sponge100_from_wide_t}\%, and
@@ -663,7 +694,7 @@ An independent code finds the same excess over the reference. We ran SW4 on this
 on its finest grid its traces are \lohcodes{m25_excess_r}\%, \lohcodes{m25_excess_t}\%, and
 \lohcodes{m25_excess_v}\% larger than the reference. The solver's traces at \qty{25}{m} are
 \lohcodes{h25_excess_r}\%, \lohcodes{h25_excess_t}\%, and \lohcodes{h25_excess_v}\% larger.
-The excess is therefore not the solver's. It lies in the reference, or in how we read it,
+The excess is therefore not the solver's, but lies in the reference or in how we read it,
 which the two comparisons share. The second reference below shows that it is the
 reference's.
 
@@ -719,7 +750,7 @@ is the boundary between the two grids (\cref{tab:benchmarks:loh1-sw4}). On one g
       string replace={s50}{\qty{50}{m}},
       string replace={m50}{\qty{50}{m} over \qty{100}{m}},
       string replace={m25}{\qty{25}{m} over \qty{50}{m}}},
-    columns/mpoints/.style={column name={Points ($10^6$)}, misfit},
+        columns/mpoints/.style={column name={Nodes ($10^6$)}, misfit},
     columns/seconds/.style={column name={Time (s)}, fixed, precision=0,
       1000 sep={\,}, min exponent for 1000 sep=4},
     columns/l2_r/.style={column name={rad.}, misfit},
@@ -765,8 +796,12 @@ an error of second order. SW4's limit is then \lohcodes{sw4_limit_excess_r}\%,
 reference, and the solver's \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%,
 and \lohlimit{order2_excess_v}\%. The two limits are \lohcodes{limits_mean}\% apart on
 average, and \lohcodes{ours_limit_l2_mean}\% and \lohcodes{sw4_limit_l2_mean}\% from the
-reference. SW4's limit is the less certain, since its two grids differ by
-\lohcodes{m25_between_mean}\%.
+reference.
+
+SW4's limit is the less certain, since its two grids differ by
+\lohcodes{m25_between_mean}\%. Taken for its scheme's fourth order instead, it lies
+\lohcodes{limits4_mean}\% from the solver's. Both limits assume an error of second order,
+though, and the second reference below shows that a part of the solver's is of first order.
 
 No wave can reach the station before \valqty{benchmarks/loh1-codes/quiet}{s}, and both codes
 record nothing there. The reference holds a signal there, which is already in the file
@@ -878,8 +913,9 @@ well below the differences that follow.
   \caption{Every trace at the last station against Axitra's, over
     \valqty{benchmarks/loh1/window}{s}: the measure (\ref{eq:benchmarks:l2}) with Axitra's
     trace as the reference, and how much larger in amplitude, the least-squares factor
-    less one. The solver's limits extrapolate its three finest grids, and SW4's its two
-    refined ones. \source{benchmarks/loh1-axitra}}
+    less one. The solver's limit of second order extrapolates its two finest grids, and
+    that of first and second order its three finest. SW4's limit extrapolates its two
+    refined grids for its scheme's fourth order. \source{benchmarks/loh1-axitra}}
   \label{tab:benchmarks:loh1-axitra}
 \end{table}
 
@@ -1106,7 +1142,8 @@ freedom that this test does not need.
 \subsection{Elastic inversions of Marmousi2}
 \label{sec:benchmarks:inversion}
 
-On the hard seabed that the published studies use, five iterations of our inversion leave
+On a hard seabed, as the published studies have where they describe their model, five
+iterations of our inversion leave
 \qty{34.3}{\percent} of the misfit. The update of $\vs$ then points towards the truth at
 every depth. On Marmousi2 as it is, they leave \qty{57.9}{\percent}, and the update of
 $\vs$ points away from the truth below \qty{750}{m}.
@@ -1206,17 +1243,179 @@ with Poisson's ratio capped at 0.25 in the model and in the start
 (\code{vibe-rations extrude --max-poisson 0.25}). Without the soft seabed, the update of
 $\vs$ points towards the truth in every band, and with the mute its error no longer grows
 in any of them. The L2 misfit falls to \qty{34.3}{\percent} of the start's, where it stays
-at \qty{57.9}{\percent} on the model as it is. This means that the soft seabed, which the
-published studies remove, is what separates our results from theirs.
+at \qty{57.9}{\percent} on the model as it is. This means that the soft seabed, which every
+published study that describes its model removes, is what separates our results from
+theirs.
 
-Over all the free nodes our error ratios after five iterations are 0.999 and 1.000 for
-$\vp$ and $\vs$ with the mute. \citet{pan2018} report 0.83 and 0.72 after 40 iterations.
-We do not read this as a like-for-like result.
+In the west the hard seabed's update of $\vs$ also points towards the truth below
+\qty{750}{m}, with cosines of $+0.36$ and $+0.38$. It is too long there, though, and its
+error ratios are 1.52 and 1.24 (\code{west_hard_l2}, from the same entry of 2026-11-26).
+
+Over all the free nodes, on the model as it is and with the mute, our error ratios after
+five iterations are 0.999 for $\vp$ and 1.000 for $\vs$. The research log does not record
+them for the hard seabed. \citet{pan2018} report 0.83 and 0.72 after 40 iterations on a
+hard seabed. We do not read this as a like-for-like result.
 
 Their bands are \qtyrange{3}{5}{Hz} and
 then \qtyrange{3}{8}{Hz} where ours is a \qty{1.2}{Hz} wavelet, and they run eight times as
 many iterations. They also do not state which part of the model they invert. A run of ours
 at their frequencies on the hard seabed is the comparison that remains to be made.
+
+\subsection{The held-out western part}
+\label{sec:benchmarks:west}
+
+On the western \qty{6}{km} the centre's ranking reverses. There L2 alone recovers $\vs$ best
+at \qtyrange{500}{750}{m} and \qtyrange{1000}{1500}{m}, where on the centre it moved $\vs$
+furthest from the truth below \qty{750}{m}. The mute which protected the centre makes $\vp$
+worse than the start in the west, and no variant is best, or harmless, on both parts.
+
+The mute's line, the frequency stages, and the ranking of the variants in the research log
+were all chosen on the central \qty{6}{km}, against its own truth. We therefore ran three of
+the centre's variants on the western \qty{6}{km}, which none of those choices saw, with the
+same survey, start, and numerics. A rule which reads only the start places the mute's line
+by its slowest $\vs$ under the seafloor. It gives \qty{690}{m/s} in the west, which the
+west's runs use, and \qty{616}{m/s} in the centre, whose runs had used \qty{600}{m/s}.
+
+The stages are two iterations below
+\qty{0.6}{Hz}, two below \qty{1}{Hz}, and one on the whole band, with the slow waves muted
+after the first stage. \Cref{tab:benchmarks:marmousi2-west} sets both parts side by side. At
+\qtyrange{750}{1000}{m} no variant moves $\vs$ by more than \qty{2.2}{\percent} in the
+west.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Variant & Part & Misfit left & \qtyrange{500}{750}{m} & \qtyrange{750}{1000}{m}
+      & \qtyrange{1000}{1500}{m} \\
+    \midrule
+    L2 & centre & \qty{57.9}{\percent} & 0.900 / 0.973 & 0.994 / 1.095 & 1.020 / 1.070 \\
+      & west & \qty{17.3}{\percent} & 1.227 / 0.714 & 0.988 / 1.018 & 0.986 / 0.935 \\
+    \addlinespace
+    L2, slow waves muted & centre & \qty{85.7}{\percent} & 0.916 / 0.970 & 0.971 / 1.004
+      & 0.999 / 1.001 \\
+      & west & \qty{41.3}{\percent} & 1.167 / 0.791 & 1.055 / 0.978 & 1.013 / 0.999 \\
+    \addlinespace
+    Stages, muted after the first & centre & \qty{91.3}{\percent} & 0.973 / 0.947
+      & 0.995 / 0.991 & 1.017 / 1.031 \\
+      & west & \qty{64.0}{\percent} & 1.006 / 0.911 & 0.987 / 0.993 & 0.992 / 0.983 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The central and the western \qty{6}{km} of Marmousi2 after five iterations, with
+    the misfit left and the error ratio (\ref{eq:benchmarks:error-ratio}) of $\vp$ and $\vs$,
+    as $\vp$ / $\vs$, in three depth bands. A ratio below 1 is closer to the truth than the
+    start. From the research log's entries of 2026-11-21 and 2026-11-23, which
+    \code{just in marmousi2-study <name>} reproduces with the names \code{l2},
+    \code{muted_l2}, \code{stages_muted_after_the_first}, and the same with \code{west_} in
+    front.}
+  \label{tab:benchmarks:marmousi2-west}
+\end{table}
+
+The start explains the reversal. In the \qty{250}{m} under the seafloor the west's start has
+$\vs$ within \qty{4}{\percent} of the truth's. A wave at the truth's speed there falls
+\qty{0.09}{s} behind the start's over \qty{1}{km}. The centre's start is \qty{18}{\percent}
+fast, since smoothing has mixed faster rock into the soft sediments.
+
+There the slow waves fall \qty{0.37}{s} behind over \qty{1}{km}, and up to
+\qty{0.80}{s}, where half a period of the \qty{1.2}{Hz} wavelet is \qty{0.42}{s}. Within half a cycle, the slow waves' gradient points
+towards the truth, and beyond it the gradient points away.
+
+The whole section shows both within one survey. With the centre's settings and mute, five
+iterations over all \qty{17}{km} take 25 hours on the 12 threads of one machine. Over the
+first \qty{6.5}{km}, where the start is 2--\qty{6}{\percent} fast under the seafloor, $\vs$
+at \qtyrange{500}{750}{m} improves by 4--\qty{9}{\percent}. From \qtyrange{10.5}{14.5}{km} the
+start is 23--\qty{36}{\percent} fast, and there $\vs$ at \qtyrange{750}{1000}{m} moves away,
+with cosines of $-0.38$ to $-0.84$. Those four kilometres add \qty{116}{\percent} of the
+band's added squared error, as the rest of the section takes some away.
+
+The research log records this in its entry of 2026-11-23, and \code{just in marmousi2-study whole_by_region}
+reads it from the run of \file{examples/marmousi2/whole.toml}.
+
+The data alone can tell the two parts apart. A check compares the phase of the observed
+traces with the start's after the slow waves' line, unwrapped along the offset from each
+shot. In the west it passes 8 of 10 sides of the shots to the end of the window. In the
+centre it cuts 6 of 10 short at \qty{1.2}{Hz}, between 300 and \qty{1021}{m}.
+
+Mutes placed by that check keep L2's result in the west, to within \num{0.005}. In the centre
+they recover only a third to a half of what the plain mute gains for $\vs$ below
+\qty{750}{m}. Their error ratios there are 1.062 and 1.037, against 1.095 and 1.070 for L2 and
+1.004 and 1.001 for the plain mute. So arriving within half a cycle is necessary for the slow
+waves to help, but not sufficient. The research log has the check in its entry of 2026-11-25,
+which \code{just in marmousi2-study phase_check} reproduces.
+
+Whether to mute the slow waves is therefore a decision for each data set, and the solver
+makes no mute a default. We also take a lesson in method from this. The settings were tuned
+on one part against its own truth, and the part they had not seen overturned them.
+
+\subsection{The true top in the start}
+\label{sec:benchmarks:true-top}
+
+The start's error under the seafloor is not what limits the centre. With the truth put back
+there, five iterations leave a tenth of the smooth start's misfit, but $\vs$ below
+\qty{750}{m} still does not improve. Its update no longer points away from the truth, nor
+does it point towards it, and holding the true top fixed does not change that.
+
+This control follows \citet{aaker2020gji}, who start an inversion from a smoothed truth whose
+top below the seabed is the truth itself. We put the truth's $\vp$ and $\vs$ back into the
+smooth start column by column, from the seafloor's first solid node at \qty{475}{m} down to
+\qty{700}{m}. A raised cosine then joins them to the start by \qty{750}{m}. It uses the
+truth, so it is a diagnosis and not a recipe.
+
+The true top alone removes two thirds of the start's balanced misfit
+(\cref{sec:theory:inverse}), from 0.660 to 0.224 in the centre and from 0.234 to 0.076 in
+the west. \Cref{tab:benchmarks:true-top} gives what five
+iterations of L2 do from it, with the top free or held fixed, and from a thin top which is
+true only down to \qty{575}{m}. Every ratio is against the smooth start, so the rows compare
+directly with L2's.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Start & Part & Misfit left & $\vp$, \qtyrange{750}{1000}{m} & $\vs$,
+      \qtyrange{750}{1000}{m} & $\vs$, \qtyrange{1000}{1500}{m} \\
+    \midrule
+    Smooth & centre & \qty{57.9}{\percent} & 0.994, $+0.12$ & 1.095, $-0.15$
+      & 1.070, $-0.17$ \\
+    True top, free & centre & \qty{10.6}{\percent} & 0.959, $+0.28$ & 1.056, $+0.10$
+      & 1.076, $-0.03$ \\
+    True top, held & centre & \qty{17.3}{\percent} & 0.954, $+0.31$ & 1.013, $+0.12$
+      & 1.041, $-0.05$ \\
+    Thin true top, free & centre & \qty{18.6}{\percent} & 0.993, $+0.15$ & 1.228, $-0.34$
+      & 1.089, $-0.10$ \\
+    \addlinespace
+    Smooth & west & \qty{17.3}{\percent} & 0.988, $+0.26$ & 1.018, $+0.31$
+      & 0.935, $+0.36$ \\
+    True top, free & west & \qty{7.1}{\percent} & 1.156, $+0.14$ & 1.017, $+0.43$
+      & 0.938, $+0.36$ \\
+    True top, held & west & \qty{4.7}{\percent} & 1.346, $+0.15$ & 0.935, $+0.57$
+      & 0.955, $+0.36$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Five iterations of L2 from starts with the truth under the seafloor, with the
+    misfit of all the data left as a fraction of the smooth start's, and the error ratio (\ref{eq:benchmarks:error-ratio})
+    and the cosine with the true update against the smooth start. The true top is the truth
+    down to \qty{700}{m}, and the thin one down to \qty{575}{m}. From the research log's
+    entries of 2026-11-28 and 2026-12-20, which \code{just in marmousi2-study <name>}
+    reproduces with the names \code{true_top_l2}, \code{fixed_true_top_l2},
+    \code{thin_true_top_l2}, and the same with \code{west_} in front.}
+  \label{tab:benchmarks:true-top}
+\end{table}
+
+Left free, the true top is spoilt. In the centre the error of $\vs$ at
+\qtyrange{500}{750}{m} grows from 0.164 to 0.226 of the smooth start's. The inversion puts
+part of what the data miss below into the top. A top which is right only halfway down ends
+worse at \qtyrange{750}{1000}{m} than L2 from the smooth start, at 1.228 against 1.095.
+
+Held fixed, the top stays the truth. In the centre the update below it still does not turn
+towards the truth. There $\vs$ drifts away less far, with cosines of $+0.12$ and $-0.05$,
+i.e.\ at about a right angle to the true update. In the west $\vs$ gains at
+\qtyrange{750}{1000}{m}, to 0.935, but $\vp$ takes up what the free top took and ends at
+1.346 there.
+
+A shallow model from the data, held fixed, is therefore not worth building first. A remedy
+has to act on the misfit below the top, e.g.\ the staging of soft seabeds which inverts
+$\vp$ from $v_z$ before $\vs$ from $v_x$ \citep{sears2008,sears2010}.
 
 \subsection{Long offsets over the whole section}
 \label{sec:benchmarks:long-offset}
@@ -1246,8 +1445,9 @@ long, so the diving P waves reach the far end, at \qty{5.5}{s} at \qty{16}{km}. 
 wave would need \qty{11.9}{s}, since the seabed's \qtyrange{300}{350}{m/s} slow it at both ends.
 So beyond \qtyrange{2}{4}{km} the record holds no whole S arrival, and from \qty{8}{km} it ends
 while the traces are still loud. The far offsets here are P first arrivals and the start of
-what follows them. We invert $\vp$ and $\vs$ with 20 iterations of
-L-BFGS and plain L2, with the top \qty{500}{m} held fixed. Two controls keep the same traces
+what follows them.
+
+We invert $\vp$ and $\vs$ with 20 iterations of L-BFGS and plain L2, with the top \qty{500}{m} held fixed. Two controls keep the same traces
 but mute them by offset. The \emph{near} control keeps the first \qty{4.5}{km}, and the
 \emph{far} control keeps only what lies beyond about \qty{4.9}{km}.
 
@@ -1381,7 +1581,7 @@ frequencies or a misfit of time shifts would be the way to use them, which we tr
 
 From the start smoothed over \qty{1}{km} only traveltimes let the long offsets help. A start
 from first-arrival tomography and ten iterations of time shifts before L2 both lower the error
-of $\vp$, and the three misfits made for cycle skipping do not
+of $\vp$. The three misfits made for cycle skipping end no better than L2 alone
 (\cref{tab:benchmarks:cycle-skipping}).
 
 We ran the usual remedies on the survey of \cref{sec:benchmarks:long-offset}, each for 20
@@ -1446,7 +1646,8 @@ its own. It takes the error of $\vp$ above \qty{1}{km} to \numrange{0.37}{0.39} 
 The new misfits barely move the model. After ten iterations of the envelope or the
 Wasserstein misfit no band's error has changed by more than \qty{3}{\percent}, and the L2
 after them ends no better than L2 alone. AWI's ten iterations turn $\vp$ away from the truth below \qty{750}{m}, with cosines of
-$-0.54$ and $-0.59$. The L2 after them leaves $\vp$ there worse than the start.
+$-0.54$ and $-0.59$. The L2 after them leaves $\vp$ worse than the start from \qty{750}{m} to
+\qty{2.5}{km}.
 
 From the start smoothed over \qty{250}{m} nothing we tried keeps the later arrivals from
 turning $\vs$ away below \qty{750}{m}. The time shifts and the envelope turn it least, to
@@ -1456,22 +1657,109 @@ Each of these runs takes about five hours on both GPUs. So we chose which to run
 running the same survey on the section in 2D, at about an hour a run. The 2D runs ranked the 3D ones
 alike, with the time shifts best and the far offsets first worst. They also moved the model
 five to ten times as far, and they promised a gain in $\vs$ from the envelope that 3D did not
-give. So a 2D screen says which way a remedy pushes, not how far.
+give. So a 2D screen can drop variants, but not size what one will do, and a gain it
+promises needs 3D to confirm it.
 
 A longer record changes none of this. We ran six of the 2D runs again with \qty{14}{s},
 enough for the diving S wave at every offset. L2 on every offset from the \qty{1}{km} start
 still skips a cycle, and the time shifts and the tomography's start still lead. Every run
-ends a little worse. The envelope's gain in $\vs$ from the \qty{250}{m} start is gone: below
-\qty{750}{m} its $\vs$ ends at \numrange{1.03}{1.18}, against \numrange{1.17}{1.51} for L2
-alone, as in 3D.
+ends a little worse.
 
-In 2D the strongest remedy was data that hold lower frequencies. At \qty{1.2}{Hz}, L2 on
+From the \qty{250}{m} start the envelope no longer improves $\vs$ below
+\qty{750}{m}. Its $\vs$ there ends at \numrange{1.03}{1.18}, against \numrange{1.17}{1.51} for
+L2 alone, as in 3D.
+
+In 2D, data that hold lower frequencies rescue L2 on every offset. At \qty{1.2}{Hz}, L2 on
 every offset from the \qty{1}{km} start skips a cycle, and the error of $\vp$ at
 \qtyrange{750}{1000}{m} ends at 1.19. With observed traces from a \qty{0.6}{Hz} source it
-ends at 0.46. The \qty{1.2}{Hz} traces low-passed below \qty{0.6}{Hz} did not do that. We
-have not run it in 3D. Its wavelet peaks \qty{2}{s} after the shot, though, so in \qty{7}{s}
-even the P waves arrive whole only within \qtyrange{8}{9}{km}, and part of its gain may come
-from seeing fewer far offsets.
+ends at 0.46, though the time shifts on the \qty{1.2}{Hz} traces still do better, at 0.38.
+Ten iterations on the \qty{1.2}{Hz} traces low-passed below \qty{0.6}{Hz} left it at 0.92,
+against 0.54 after ten on the \qty{0.6}{Hz} traces.
+
+Traces filtered to a band are therefore not data with their energy in it, for reasons we
+have not separated. We have not run the \qty{0.6}{Hz} data in 3D. Their wavelet peaks
+\qty{2}{s} after the shot, though, so in \qty{7}{s} even the P waves arrive whole only within
+\qtyrange{8}{9}{km}. Part of their gain may come from seeing fewer far offsets.
+
+\subsection{Plain L2 on Marmousi and the Overthrust}
+\label{sec:benchmarks:l2-baselines}
+
+The solver's L2 inversion fails where a published one fails, and on the 2D Overthrust it ends
+at the same number. There the error of $\vp$ rises from 0.157 at the start to 0.213 after 200
+iterations, where the L2 run of \citet{alfarhan2026} ends at about 0.213. On all three of
+their surveys the data come to fit while $\vp$ does not improve, and on the Overthrust it
+moves away from the truth.
+
+\citet{alfarhan2026} invert the original Marmousi model \citep{versteeg1994} and the SEG/EAGE
+Overthrust \citep{aminzadeh1996,aminzadeh1997overthrust} with a misfit built from a seismic
+foundation model. Their L2 runs are the baselines which any misfit of ours against cycle
+skipping would have to beat. In 2D their error of $\vp$ rises, and in 3D it stalls after
+falling a little.
+
+We repeated the runs as the paper describes them. They are acoustic, so $\vs = 0$ and
+$\rho = \qty{1000}{kg/m^3}$ everywhere, with explosions, pressure receivers, and no free
+surface. L-BFGS inverts $\vp$ alone, with the water held.
+
+On Marmousi at \qty{15}{m}, the start is the truth smoothed by a Gaussian of \qty{300}{m},
+since the paper says only that it is highly smoothed. There are 30 shots, 300 receivers, and
+a \qty{7}{Hz} Ricker wavelet. The first stage inverts for 50 iterations what arrives before a
+line at \qty{3000}{m/s}, and the second for 100 iterations on the whole record.
+
+On the Overthrust in 2D, the paper's slice of 501 nodes at \qty{25}{m} is under
+\qty{500}{m} of water, with 30 shots, 501 receivers, and a \qty{5}{Hz} wavelet. The start is
+linear from \qty{2000}{m/s} at the water's bottom to \qty{6000}{m/s} at the model's, our
+reading of the paper's figures, which give no numbers. The two stages have 100 iterations
+each, the first on what arrives before the water's direct wave, the wavelet's delay, and a
+period. In 3D the model
+is cut to $200 \times 140 \times 90$ nodes at \qty{50}{m} under ten nodes of water, with 70
+shots and \num{28000} receivers. The first stage alone runs there, for 17 iterations as the
+paper's did.
+
+\begin{table}[htb]
+  \centering\small
+    \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Survey & Run & Misfit left & Start & After stage 1 & Last \\
+    \midrule
+    Marmousi & ours & 1.7\%, 12.4\% & 0.160 & 0.161 & 0.157 \\
+      & theirs & & & rises & \\
+    Overthrust, 2D & ours & 6.3\%, 27\% & 0.157 & 0.211 & 0.213 \\
+      & theirs & & 0.165 & 0.188 & 0.213 \\
+    Overthrust, 3D & ours & 9.1\% & 0.177 & --- & 0.182 \\
+      & theirs & & 0.266 & --- & 0.240 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The plain L2 baselines of \citet{alfarhan2026}, run with the solver. The misfit
+    left is that of each stage against the stage's start. The error of $\vp$ is the RMS of
+    $(v - v_\text{true})/v_\text{true}$ below the water and away from the absorbing layers.
+            The paper's figures call theirs the RMS relative velocity error, and its values are
+    read off them. Its 3D run stopped after 17 iterations, by its tolerance. From the
+    research log's
+    entry of 2026-12-22, whose commands, in \file{examples/marmousi-l2} and
+    \file{examples/overthrust-l2}, reproduce it.}
+  \label{tab:benchmarks:l2-baselines}
+\end{table}
+
+\Cref{tab:benchmarks:l2-baselines} gives the results. Every step of every run was taken whole
+at the line search's first trial, so nothing in the optimisation signals the failure. The
+misfit falls smoothly while the model goes wrong.
+
+On Marmousi the error barely moves where the paper's rises in the first stage. Its best
+model, 0.155 at iteration 71, is only slightly better than the start. On the 2D Overthrust it
+rises almost steadily through the first stage, and the second brings it back only to 0.207
+before it ends at 0.213. The best model there is the start. The paper's curve rises less in
+the first stage, from about 0.165 to 0.188, and more in the second.
+
+The 3D Overthrust moves away too, slowly. Its error grows from 0.177 to 0.182 while
+\qty{9.1}{\percent} of the misfit is left. The paper's 3D L2 run fell from 0.266 to 0.240, from
+a start which is clearly not ours. Their two starts differ by 0.10 and ours by 0.02, so our
+3D numbers compare only with each other.
+
+Marmousi took 12.2 hours on one GTX 1080, and the 3D Overthrust 42.1 hours on two. The 2D
+Overthrust took 25.5 hours on ten CPU threads. The 2D Overthrust, at
+\qty{431}{s} an iteration, is the cheapest known failure on which to try a misfit against
+cycle skipping. The paper's own misfit needs the foundation model's weights, outside the
+solver, and we have not tried it.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
@@ -1495,9 +1783,10 @@ replayed one to \num{1.4e-7}. At eighth order the rebuilt field is off by up to
 needs a fifth of the band's records, so the gradient of \file{examples/layered.toml} takes
 \qty{1.00}{GiB} against \qty{1.70}{GiB}.
 
-We also see the two weaknesses that Aaker et al.\ name. A surface in the water multiplies
-the late error by thousands, and one on the seabed gives the largest error that we
-measured. The numbers are from the research log's entry of 2026-11-27, and
+Of the two weaknesses that Aaker et al.\ name, we see the second. A surface in the water
+multiplies the late error by thousands, and one on the seabed gives the largest error that
+we measured. The corners are not the main error here, since closing the surface's top adds
+four edges and four corners and changes the error little. The numbers are from the research log's entry of 2026-11-27, and
 \code{just in drift} reproduces them. We keep the band for inversions and the surface for
 comparison.
 
@@ -1520,14 +1809,30 @@ offset, to \lohax{km10_h25_r}\% at \qty{10}{km}.
 
 Two things follow for the solver's users. The plain damping of the side layers should be
 switched off where a layer traps surface waves. A record should also run a little longer
-than the window that is compared. The inversions follow the same pattern as the published
-ones only on the hard seabed that those studies use.
+than the window that is compared.
 
-Long offsets do not help either, at \qty{1.2}{Hz} with L2. From a start that predicts their arrivals they add nothing, and from one that does not,
-L2 fits them a cycle off (\cref{sec:benchmarks:long-offset}).
+Our inversions of Marmousi2 follow the published ones only on a hard seabed, as those
+studies have where they describe their model. What helps an inversion depends on the data,
+not on the solver. On the western part of Marmousi2 the centre's ranking reverses, and the
+truth under the seafloor in the start does not cure the centre
+(\cref{sec:benchmarks:west,sec:benchmarks:true-top}).
 
-Three comparisons remain to be made. SW4 is a finite-difference code like ours, and we
-have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. Of the
+Long offsets do not help at \qty{1.2}{Hz} with L2 alone. From a start that predicts their
+arrivals they add nothing, and from one that does not, L2 fits them a cycle off
+(\cref{sec:benchmarks:long-offset}).
+
+Traveltimes let them help. A start from first-arrival
+tomography takes the error of $\vp$ above \qty{1}{km} to \numrange{0.37}{0.39} of the
+\qty{1}{km} start's. Time shifts are the only FWI which improves $\vp$ at every depth.
+The three misfits made for cycle skipping end no better than L2
+(\cref{sec:benchmarks:cycle-skipping}).
+
+Where plain L2 is published to fail, the solver's L2 fails too, and on the 2D Overthrust it
+ends at the published error of about 0.213 (\cref{sec:benchmarks:l2-baselines}).
+
+Three comparisons remain to be made. SW4 is a finite-difference code like ours, and Axitra
+handles flat layers alone. We have not run a general code of another kind, e.g.\ the
+spectral elements of SPECFEM3D. Of the
 tests of the exercise that need attenuation, we have run LOH.3 alone
 (\cref{sec:attenuation:loh3}).
 Lastly, the inversion has not been run at the frequencies and on the hard seabed of the
