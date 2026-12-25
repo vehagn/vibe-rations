@@ -900,6 +900,72 @@ the nodes from \valqty{hessian/between-nodes/coarse_closed_from}{m} down lie wit
 The Gauss--Newton part built from them is within \hbnp{coarse_gauss_newton_percent} of the
 one built from the closed form.
 
+% A value of hessian/born-closed-form in per cent: \hbc[figures]{key}.
+\providecommand{\hbc}[2][2]{\valqty[round-mode=figures,round-precision=#1]%
+  {hessian/born-closed-form/#2}{\percent}}
+\Cref{fig:hessian:born-closed-form} shows one node's Born traces beside the closed form, for
+the node \valqty{hessian/born-closed-form/node_depth}{m} down and the receiver
+\valqty{hessian/born-closed-form/offset}{m} from the source. They differ by
+\hbc{vp_trace_percent}, \hbc{vs_trace_percent} and \hbc{rho_trace_percent}, and the
+difference only shows when it is enlarged \val{hessian/born-closed-form/enlarged} times.
+Down the column the misfit grows with depth, from \hbc{vp_closest_percent},
+\hbc{vs_closest_percent} and \hbc{rho_closest_percent} at
+\valqty{hessian/born-closed-form/closed_from}{m} to the worst values above at
+\valqty{hessian/born-closed-form/column_to}{m}. Above
+\valqty{hessian/born-closed-form/closed_from}{m} the node lies within five
+nodes of the source and the receivers. The point scatterer's field changes faster there than
+the coarse grid can hold, and the misfit rises to \hbc{near_worst_percent}.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=1.9cm, vertical sep=1.8cm},
+        width=0.46\linewidth, height=0.34\linewidth,
+        legend style={font=\footnotesize},
+      ]
+      \nextgroupplot[title={A change of $\vp$}, xlabel={$t$ (s)}, ylabel={$\delta p$ / peak},
+        xmin=0.6, xmax=1.3, ymin=-1.3, ymax=1.3, legend pos=south west]
+      \addplot[solver] table[x=t, y=vp] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[reference] table[x=t, y=vp_exact] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[difference] table[x=t, y=vp_difference] {\data/hessian/born-closed-form/traces.csv};
+      \legend{Born run, Closed form,
+        Difference $\times\val{hessian/born-closed-form/enlarged}$}
+      \nextgroupplot[title={A change of $\vs$}, xlabel={$t$ (s)},
+        xmin=0.6, xmax=1.3, ymin=-1.3, ymax=1.3]
+      \addplot[solver] table[x=t, y=vs] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[reference] table[x=t, y=vs_exact] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[difference] table[x=t, y=vs_difference] {\data/hessian/born-closed-form/traces.csv};
+      \nextgroupplot[title={A change of $\rho$}, xlabel={$t$ (s)}, ylabel={$\delta p$ / peak},
+        xmin=0.6, xmax=1.3, ymin=-1.3, ymax=1.3]
+      \addplot[solver] table[x=t, y=rho] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[reference] table[x=t, y=rho_exact] {\data/hessian/born-closed-form/traces.csv};
+      \addplot[difference] table[x=t, y=rho_difference] {\data/hessian/born-closed-form/traces.csv};
+      \nextgroupplot[title={Each node's gather}, xlabel={Depth (m)}, ylabel={Misfit (\%)},
+        ymode=log, legend pos=north east]
+      \addplot[vrblue, mark=*, mark size=1pt] table[x=depth, y expr=100*\thisrow{vp}]
+        {\data/hessian/born-closed-form/misfits.csv};
+      \addplot[vrorange, mark=square*, mark size=1pt] table[x=depth, y expr=100*\thisrow{vs}]
+        {\data/hessian/born-closed-form/misfits.csv};
+      \addplot[vraqua!85!black, mark=triangle*, mark size=1.2pt]
+        table[x=depth, y expr=100*\thisrow{rho}] {\data/hessian/born-closed-form/misfits.csv};
+      \draw[black!50, densely dotted]
+        (axis cs:\val{hessian/born-closed-form/closed_from},1e-2) --
+        (axis cs:\val{hessian/born-closed-form/closed_from},1e2);
+      \legend{$\vp$, $\vs$, $\rho$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The Born run against a point scatterer's closed form in 3D, on the
+    \valqty{hessian/born-closed-form/spacing}{m} grid at \qty{5}{Hz}. The first three panels
+    show the pressure that a unit change of one parameter at the node
+    \valqty{hessian/born-closed-form/node_depth}{m} down scatters to the receiver
+    \valqty{hessian/born-closed-form/offset}{m} from the source, over the closed form's
+    peak. The last shows each node's whole gather against the closed form down the column.
+    Above the dotted line the node lies within five nodes of the source and the receivers.
+    \source{hessian/born-closed-form}}
+  \label{fig:hessian:born-closed-form}
+\end{figure}
+
 \paragraph{Two parts.} \Cref{fig:hessian:matrix} shows the matrix from
 \valqty{hessian/between-nodes/deep_from}{m} to \valqty{hessian/between-nodes/picture_to}{m}
 down. The Gauss--Newton part is a band along each block's diagonal, about \qty{150}{m} wide,
@@ -975,9 +1041,9 @@ $\hbn[3]{floor_diagonal_slope_e3} \times 10^{-3}$ over the floor, against $-3/\v
 \hbn[3]{minus_three_over_vp_e3} \times 10^{-3}$.
 
 Since the constant does not depend on the cell, the diagonal says nothing about resolution.
-It grows against the Gauss--Newton diagonal as the cells shrink, as
-\cref{tab:hessian:self} shows. In 2D a node's Born gather scales with its cell's area $h^2$,
-so $G_{aa}$ falls as $h^4$ and $S_{aa}/G_{aa}$ grows as $1/h^2$. A picture of the matrix
+It grows against the Gauss--Newton diagonal as the cells shrink, as \cref{tab:hessian:self}
+and the right of \cref{fig:hessian:grids} show. In 2D a node's Born gather scales with its
+cell's area $h^2$, so $G_{aa}$ falls as $h^4$ and $S_{aa}/G_{aa}$ grows as $1/h^2$. A picture of the matrix
 therefore has a diagonal which depends on the grid. Matrices from different grids compare as
 densities: $g_a\,\Delta t/h^2$ for the gradient, $X_{ab}\,\Delta t/h^4$ between different
 nodes, and $S_{aa}\,\Delta t/h^2$ for a node with itself.
@@ -1058,7 +1124,13 @@ column of fixed depths, with one thing changed at a time, as densities. On the
 \qty{10}{m} grid the gradient, the Gauss--Newton part and the second-order part between
 nodes lie within \hbnpct{trial_h10_gradient}, \hbnpct{trial_h10_gauss_newton} and
 \hbnpct{trial_h10_second_apart} of the \qty{2.5}{m} grid's. The differences fall by about
-four or five for each halving of the spacing, so they are second order.
+four or five for each halving of the spacing, so they are second order. A difference from
+the \qty{2.5}{m} grid should fall as $h^2 - (\qty{2.5}{m})^2$, since that grid has an error
+of its own. This predicts a fall of \num{4.2} from \qty{20}{m} to \qty{10}{m} and of
+\num{5} from \qty{10}{m} to \qty{5}{m}. The left of \cref{fig:hessian:grids} shows the
+gradient and the second-order part following it closely. The Gauss--Newton part falls a
+little more slowly from the \qty{20}{m} grid, which has only five points per S wavelength
+at the wavelet's peak frequency.
 
 At \qty{32}{Hz} the \qty{10}{m} grid fails. It carries nothing above $v/2h$, which is
 \qty{75}{Hz} for P and \qty{50}{Hz} for S, inside the wavelet's band. The residual is then \hbn{residual_f32_h10_over_h2_5} times the
@@ -1098,6 +1170,63 @@ Hessian therefore needs layers which are checked to absorb.
     stated, and the walls replace the absorbing layers. \source{hessian/between-nodes}}
   \label{tab:hessian:trials}
 \end{table}
+
+% Each part's difference from the 2.5 m grid's falls as h^2 - 2.5^2 if the error is second
+% order; the guides pass through each part's value at 10 m.
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=2.1cm},
+        width=0.46\linewidth, height=0.42\linewidth,
+        xmode=log, ymode=log, log basis x=2,
+        xtick={2.5,5,10,20}, xticklabels={2.5,5,10,20}, xmin=2, xmax=25,
+        xlabel={Grid spacing $h$ (m)},
+        legend style={font=\footnotesize},
+      ]
+      \nextgroupplot[title={Apart from the \qty{2.5}{m} grid's}, ylabel={Difference (\%)},
+        legend pos=north west, ymin=0.3, ymax=200]
+      \addplot[vrblue, mark=*] coordinates {
+        (20, \val{hessian/between-nodes/trial_h20_gradient_pct})
+        (10, \val{hessian/between-nodes/trial_h10_gradient_pct})
+        (5, \val{hessian/between-nodes/trial_h5_gradient_pct})};
+      \addplot[vrorange, mark=square*] coordinates {
+        (20, \val{hessian/between-nodes/trial_h20_gauss_newton_pct})
+        (10, \val{hessian/between-nodes/trial_h10_gauss_newton_pct})
+        (5, \val{hessian/between-nodes/trial_h5_gauss_newton_pct})};
+      \addplot[vraqua!85!black, mark=triangle*] coordinates {
+        (20, \val{hessian/between-nodes/trial_h20_second_apart_pct})
+        (10, \val{hessian/between-nodes/trial_h10_second_apart_pct})
+        (5, \val{hessian/between-nodes/trial_h5_second_apart_pct})};
+      \addplot[reference, domain=4:22, samples=40]
+        {\val{hessian/between-nodes/trial_h10_gauss_newton_pct}*(x^2 - 6.25)/93.75};
+      \addplot[reference, domain=4:22, samples=40, forget plot]
+        {\val{hessian/between-nodes/trial_h10_gradient_pct}*(x^2 - 6.25)/93.75};
+      \addplot[reference, domain=4:22, samples=40, forget plot]
+        {\val{hessian/between-nodes/trial_h10_second_apart_pct}*(x^2 - 6.25)/93.75};
+      \legend{Gradient, Gauss--Newton, Second order between nodes,
+        $\propto h^2 - (\qty{2.5}{m})^2$}
+      \nextgroupplot[title={The diagonal's self-term}, ylabel={Median $\lvert S_{aa}\rvert /
+        G_{aa}$}, legend pos=north east, ymin=1e-3, ymax=1]
+      \addplot[solver, mark=*] coordinates {
+        (20, \val{hessian/between-nodes/self_h20_over_gauss_newton})
+        (10, \val{hessian/between-nodes/self_h10_over_gauss_newton})
+        (5, \val{hessian/between-nodes/self_h5_over_gauss_newton})
+        (2.5, \val{hessian/between-nodes/self_h2_5_over_gauss_newton})};
+      \addplot[reference, domain=2.2:22, samples=40]
+        {\val{hessian/between-nodes/self_h10_over_gauss_newton}*100/x^2};
+      \legend{Measured, $\propto 1/h^2$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The matrix between nodes on four grids, from the trials of
+    \cref{tab:hessian:trials,tab:hessian:self}. Left, how far the gradient, the
+    Gauss--Newton part and the second-order part between nodes lie from the \qty{2.5}{m}
+    grid's, as densities. The dashed lines are $h^2 - (\qty{2.5}{m})^2$ through each part's
+    value at \qty{10}{m}, which is what a second-order error gives. Right, the second-order
+    part's diagonal for $\vp$ against the Gauss--Newton diagonal, which grows as $1/h^2$ in
+    2D. \source{hessian/between-nodes}}
+  \label{fig:hessian:grids}
+\end{figure}
 
 % A value of hessian/inclusion: \hin[places]{key}, and \hinp[places]{key} in per cent.
 \providecommand{\hin}[2][0]{\valnum[round-mode=places,round-precision=#1]{hessian/inclusion/#2}}

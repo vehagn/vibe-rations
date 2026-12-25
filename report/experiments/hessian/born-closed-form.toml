@@ -1,0 +1,17 @@
+# One node's Born traces against a point scatterer's closed form (studies/hessian_matrix.rs,
+# its 3D case `coarse`): the survey of hessian/between-nodes on a 20 m grid at 5 Hz, the
+# pressure a change of vp, vs or rho at one node scatters to one receiver beside the closed
+# form, and each node's misfit down the column. hessian/between-nodes runs the same case for
+# the numbers it quotes; this experiment keeps the traces, so that showing them leaves that
+# hour of data current.
+
+title = "One node's Born traces against a point scatterer's closed form"
+tier = "study"
+needs = "about 8 minutes on four cores"
+depends = ["studies/hessian_matrix.rs", "tests/common", "report/experiments/hessian/born-closed-form.py", "report/reportlib"]
+
+[[command]]
+run = "cargo test --release --test hessian_matrix coarse -- --ignored --exact --nocapture"
+
+[[command]]
+run = "python3 report/experiments/hessian/born-closed-form.py {raw} {data}"
