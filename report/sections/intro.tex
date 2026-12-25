@@ -30,7 +30,7 @@ in 3D or, on a grid one node across, in 2D.
 
 Around the forward solver it has what an inversion needs. There is an adjoint run, with
 gradients with respect to $\vp$, $\vs$, and $\rho$ and several misfit functions. There are
-also Born and Hessian-vector products, and a preconditioned L-BFGS inversion. The solver is
+also Born runs, Hessian-vector products, and a preconditioned L-BFGS inversion. The solver is
 written in Rust and runs on CPUs, on GPUs through CUDA or OpenCL, and in a web browser as
 WebAssembly.
 
@@ -42,30 +42,36 @@ interfaces are put on the grid. \Cref{sec:large} shows what a gradient needs in 
 grid grows, and how the work spreads over several devices.
 
 We then measure how right the solver is. \Cref{sec:verification} compares whole simulations
-with closed-form solutions. \Cref{sec:inversion-checks} checks the properties an inversion
-depends on, e.g.\ reciprocity, the gradients, and the same results on a GPU.
-\Cref{sec:benchmarks} places the solver beside published work. \Cref{sec:attenuation} adds
+with closed-form solutions, and a dipping interface with a finer grid. \Cref{sec:inversion-checks} checks the properties an inversion
+depends on, e.g.\ reciprocity, the gradients, and the same results on a GPU. There,
+reciprocity also turns ocean-bottom gathers into an inversion's shots.
+
+\Cref{sec:benchmarks} places the solver beside published work, on LOH.1 and on inversions
+of Marmousi2, Marmousi, and the Overthrust. \Cref{sec:attenuation} adds
 a medium which attenuates, and repeats both kinds of forward test and the inversion's
 checks in it, down to an inversion against Born's solution.
 
 Next, we put the solver to use on a question of its own, namely whether the Hessian adds
-information to an inversion, and what. On a disk, steps on the exact Hessian give no better
-model than L-BFGS for the same work (\cref{sec:hessian}). Its columns show instead how
-$\vs$ and $\rho$ trade off. Between the nodes under a source, the Hessian is its
+information to an inversion, and what. On a disk, and on two disks which scatter waves between them, steps on the exact Hessian give
+no better model than L-BFGS for the same work (\cref{sec:hessian}). Its columns show instead
+how $\vs$ and $\rho$ trade off, a coupling which belongs to the survey more than to the
+target. Between the nodes under a source, the Hessian is its
 Gauss--Newton part unless the residual is large. With a prior and a noise level it gives
-error bars (\cref{sec:error-bars}).
+error bars (\cref{sec:error-bars}), which we test against truths drawn from the prior.
 
-\Cref{sec:conclusion} gathers what follows and what limits it. Lastly, the appendix teaches
-the solver's use in \cref{sec:usage}, a tutorial which starts from a fresh clone of the
-repository.
+Lastly, we teach the solver's use. The first of the two appendices, \cref{sec:usage}, is a
+tutorial which starts from a fresh clone of the repository. Before the appendices,
+\cref{sec:conclusion} gathers what follows from our results and what limits them.
 
 The solver is still being developed, so an account of its accuracy typed by hand would be
-out of date at the next commit. This report is generated instead. Each table, figure, and
+out of date at the next commit. This report is generated instead. Nearly every table, figure, and
 quoted number comes from an \emph{experiment}, i.e.\ a list of commands kept in the
 repository. The reduced results of an experiment are committed together with the commit they
 were made at, the machine, and the time they took.
 
-A caption ends with the name of its experiment and that commit. \Cref{sec:reproducibility}
+A caption ends with the name of its experiment and that commit. Results from runs of hours to
+days are the exception. They are quoted from the research log, with the date of its entry and
+the command which reproduces them. \Cref{sec:reproducibility}
 lists the commands of every experiment, and marks those made from code that has changed
 since. Rebuilding the report after a change to the solver therefore shows what the change
 did to the solver's accuracy, as a difference of numbers.
@@ -80,8 +86,10 @@ at it.
 
 \begin{table}[htb]
   \centering
+  \footnotesize
   \caption{The report's main results. Each value is read from the data of the experiment
-    behind the section named beside it. A misfit is relative to the reference. Those to
+    behind the section named beside it, except those marked $\dagger$, which the section
+    quotes from the research log. A misfit is relative to the reference. Those to
     LOH.1 and LOH.3 are of the envelope and of the phase, averaged over the three
     components.}
   \label{tab:intro:results}
@@ -89,7 +97,7 @@ at it.
     \toprule
     Result & Value & Section\\
     \midrule
-    \multicolumn{3}{@{}l}{\emph{Against closed-form solutions}}\\
+    \multicolumn{3}{@{}l}{\emph{Against closed-form solutions and finer grids}}\\
     Misfit of an explosion and of a point force in a full space &
       up to \vpct{full-space/explosion_percent_most} and
       \vpct{full-space/force_percent_most} & \ref{sec:verification:full-space}\\
@@ -98,12 +106,17 @@ at it.
       and
       \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/force_percent_most}{\percent}
       & \ref{sec:attenuation:closed-forms}\\
-    Observed order in space of stencils of order 2, 4, and 8 &
+        Observed order in space of Taylor stencils of order 2, 4, and 8, in 2D &
       \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
       \vnum[3]{convergence-2d/S_order_8_far} & \ref{sec:verification:convergence}\\
-    Misfit of plane P and S waves reflected by an interface &
+        Misfit of plane P and S waves reflected by a band-limited interface, at its worst
+      position between nodes &
       \vpct{interface/P_band_limited_reflected_percent} and
       \vpct{interface/S_band_limited_reflected_percent} & \ref{sec:verification:interface}\\
+    Misfit of a reflection from an interface dipping \ang{2.5}--\ang{10}, at the nodes and
+            band-limited, on a \qty{10}{m} grid against one eight times finer &
+      up to \qty{24.7}{\percent} and \qty{6.0}{\percent}$^\dagger$ &
+      \ref{sec:verification:dipping}\\
     Misfit to Lamb's problem at \vnum{lamb/coarse_points_per_wavelength} and
       \vnum{lamb/fine_points_per_wavelength} points per Rayleigh wavelength &
       up to \vpct{lamb/mirror_coarse_percent_most} and
@@ -134,9 +147,10 @@ at it.
     The same on a \qty{25}{m} grid &
       \lohpct{loh1-fine/h25_em_mean} and \lohpct{loh1-fine/h25_pm_mean} &
       \ref{sec:benchmarks:loh1}\\
-    The same on the \qty{100}{m} grid of the codes which first ran the test &
+        The same on the \qty{100}{m} grid of the codes which first ran the test, with the
+      test's own narrower source &
       \lohpct{loh1/narrow100_em_mean} and \lohpct{loh1/narrow100_pm_mean} &
-      \ref{sec:benchmarks:loh1}\\
+      \ref{sec:benchmarks:loh1-codes}\\
     How much LOH.1's traces exceed the reference on the finest grids, the solver's and
       those of a second code, SW4 &
       \lohpct{loh1-codes/h25_excess_mean} and \lohpct{loh1-codes/m25_excess_mean} &
@@ -145,7 +159,9 @@ at it.
       \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_em_mean}{\percent}
       and
       \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_pm_mean}{\percent}
-      & \ref{sec:attenuation:loh3}\\
+            & \ref{sec:attenuation:loh3}\\
+    Error of $\vp$ left by a published L2 inversion of the 2D Overthrust, as published and as
+            repeated & about 0.213 and 0.213$^\dagger$ & \ref{sec:benchmarks:l2-baselines}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
     Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
@@ -154,7 +170,9 @@ at it.
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget},
       and
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_newton_vs_error_at_budget}
-      & \ref{sec:hessian:models}\\
+            & \ref{sec:hessian:models}\\
+    The same on two disks twice as fast as the rock around them &
+      0.30, 0.32, and 0.35$^\dagger$ & \ref{sec:hessian:contrast}\\
     Correlation of $\vs$ and $\rho$ in the Gauss--Newton Hessian at the disk, seen from
       every side and from the top &
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} and
@@ -172,8 +190,14 @@ at it.
       \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-edges-start/start_30_std_vs_target}
       and
       \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-top/start_30_std_vs_target}
-      & \ref{sec:error-bars:posterior}\\
-    Error bar of $\rho$ in a window alone, over with a halo &
+            & \ref{sec:error-bars:posterior}\\
+    Mean square of the errors over the error bars along the best-resolved directions, from
+      the top at 10\% and 3\% noise, which is 1 where the bars are right &
+      0.93 and 1.36$^\dagger$ & \ref{sec:error-bars:calibration}\\
+        Error bar of $\vs$ in LOH.1's top kilometre of rock at 10\% noise, under \qty{225}{m} of
+      water against on land & 0.52--0.64$^\dagger$ & \ref{sec:error-bars:loh1}\\
+        Error bar of $\rho$ at \qty{750}{m} in a \qty{500}{m} window alone, over the same with
+      a \qty{1}{km} halo, on Marmousi2 and Gullfaks at 100\% noise &
       \valnum[round-mode=places,round-precision=2]{hessian/posterior-marmousi2/d750_100_alone_over_halo_rho}
       and
       \valnum[round-mode=places,round-precision=2]{hessian/posterior-gullfaks/d750_100_alone_over_halo_rho}
