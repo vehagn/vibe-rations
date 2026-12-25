@@ -438,6 +438,38 @@ from provenance.json and the line of usage/explosion/memory.txt that gives the m
 free memory."""
 
 [[change]]
+path = "src"
+before = "b739da86112fa0340535de5e778b1b9e9c8082c2"
+after = "4ec459193d4fa3a4f309f12df63c592a32cabfc9"
+commit = "df4b2988a579603ce1b14600e83661000a6607a0"
+what = """Paper 2's parametrisations and noise, joined to main (the merge of main, at PR 64, into \
+the branch of PR 56). The inversion takes the impedances (ip, is) or the Lamé parameters \
+(lambda, mu), with rho or without it, as unknowns in place of vp and vs (src/inversion.rs, \
+src/config.rs, src/model.rs): each node's relative change in its own family is mapped to \
+vp, vs and rho through the change of variables and its curvature (src/parametrisation.rs, \
+new). Seeded, band-limited Gaussian noise can be added to synthetic traces (src/noise.rs, \
+new), used by the studies alone. An inversion of vp, vs, rho or the quality factors takes \
+the code it took: its family is the velocities, every branch for the others is taken only \
+when a family's parameter is named, and no run, gradient, Born run or Hessian product \
+changed. The branch recorded the same change from d44edd81 (src at e3674e24), which main's \
+entry for PR 64 also starts from: that entry gave way to main's. PR 64 changed \
+src/server.rs alone, which this branch doesn't touch."""
+checked = """On 24 Dec 2026 in the cloud container, at the merge (df4b298, src at 4ec45919), the \
+fourteen quick experiments that run the solver (attenuation/full-space, \
+attenuation/plane-waves, benchmarks/loh1-limit, large/memory, numerics/stencils, \
+reproducibility/determinism, theory/contributions, theory/wavefields, usage/explosion, \
+usage/plane, verification/energy, verification/full-space, verification/line-sources, \
+verification/stability) and usage/inversion gave every committed file byte for byte apart \
+from provenance.json and the line of usage/explosion/memory.txt that gives the machine's \
+free memory. The whole test suite passed at the merge (621 tests: the solver's 519, the \
+physics tests 56 and the run server's 38 among them, and the web crate's 102). Before, the \
+branch's change alone was checked the same way on 23 Dec 2026 at its merge with PR 52 \
+(6b5903d, src at e3674e24) and on 22 Dec 2026 at its merge with the clean-up (614acd2, src \
+at ffeec961), with the same result. The studies built from 0eab992 (src at e3674e24) ran on \
+gauss's and noether's GTX 1080s through CUDA: noether's card gave the cloud CPU's inversion \
+in (Ip, Is, rho) bit for bit, its history and models."""
+
+[[change]]
 path = "tests/physics.rs"
 before = "60790301af8cc73b2b2ac05054a3b73c7589d9bf"
 after = "f85990693867e5c5b1cf4e33459ab577d484300c"
@@ -447,28 +479,3 @@ which writes nothing for the report. The other tests are main's."""
 checked = """verification/identities, the one experiment that depends on it, was rerun on 23 Dec \
 2026 at e671dac: every file the committed one byte for byte apart from provenance.json."""
 
-[[change]]
-path = "src"
-before = "b739da86112fa0340535de5e778b1b9e9c8082c2"
-after = "60a0ae2fc2e7ad24210161b7342f06dc6a5916a4"
-commit = "aa608fe5fa339330ee4f5a15278aa25ba81059ec"
-what = """PR 57, joined to main (the merge of main into its branch): ocean-bottom receiver gathers \
-turned into shots by reciprocity (`vibe-rations gathers`: src/gathers.rs, SEG-Y in \
-src/segy.rs, the command in src/main.rs and src/cli.rs, src/maths.rs's exports), and \
-`extrude` reading Seismic Unix files, averaging Qp and Qs, and giving a hard seabed's nodes \
-the rock's averages where the mixed ones would be unphysical (src/section.rs, whose SEG-Y \
-reading now goes through src/segy.rs). Nothing that a run, a gradient, a Hessian product or \
-an inversion computes changed; Marmousi2's model files come out as they did. The branch \
-had recorded the same change from d44edd81, which main's B3 (PR 64) also starts from: that \
-entry gave way to main's, and the change is recorded here from main's src."""
-checked = """On 24 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
-solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
-large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
-theory/wavefields, usage/explosion, usage/plane, verification/energy, \
-verification/full-space, verification/line-sources, verification/stability) were run at \
-aa608fe, the merge: every file was the committed one byte for byte apart from \
-provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
-memory. verification/identities was rerun there too: every file the committed one byte for \
-byte apart from provenance.json, the physics suite passing with PR 57's test among them. \
-The same change was checked the same way from main's earlier src on 23 Dec 2026 at \
-e671dac, with the same result."""

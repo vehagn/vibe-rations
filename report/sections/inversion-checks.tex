@@ -40,6 +40,11 @@ The Hessian product against finite differences & Difference &
 The gradient against exact kernels of $\vs$ and $\vp$ & Difference &
   \vpct{kernels/S_coarse_fields_percent} and \vpct{kernels/P_coarse_fields_percent} &
   \ref{sec:inversion-checks:kernels} \\
+The Hessian's Gauss--Newton part against Lamb's problem, \qty{5}{m} & Difference &
+  \vnum{lamb-hessian/gauss_newton_h5_percent_least} to
+  \vpct{lamb-hessian/gauss_newton_h5_percent_most} with the mirror, at most
+  \vpct{lamb-hessian/gauss_newton_h5_slope_percent_most} with the slope &
+  \ref{sec:inversion-checks:lamb} \\
 \addlinespace
 \multicolumn{4}{@{}l}{\emph{Identical}} \\
 A GPU against the CPU, \val{verification/gpu/arrays} arrays, by CUDA and OpenCL & Bytes &
@@ -59,7 +64,8 @@ which the exact kernels test.
 
 We first check reciprocity, and then the adjoint
 run, the gradient, the Born run, and the Hessian against finite differences. Next, we
-compare the gradient with the exact kernels of the wave equation. Lastly, we compare a GPU
+compare the gradient with the exact kernels of the wave equation, and the Born run and the
+Hessian with Lamb's problem along a free surface. Lastly, we compare a GPU
 with the CPU, and list what the checks of this section and of \cref{sec:verification} do
 not cover.
 
@@ -499,6 +505,121 @@ alike before they are compared.
     \source{verification/kernels}}
   \label{fig:inversion-checks:kernels-plane}
 \end{figure}
+
+\subsection{The Born run and the Hessian against Lamb's problem}
+\label{sec:inversion-checks:lamb}
+
+Along a free surface, the Born run and the Hessian carry the error of the traces about as
+it is. In Lamb's problem on the \qty{5}{m} grid, the traces lie
+\vnum{lamb-hessian/traces_h5_percent_least} to \vpct{lamb-hessian/traces_h5_percent_most}
+from Pekeris's closed form, and their derivative with respect to the speeds
+\vnum{lamb-hessian/derivative_h5_percent_least} to
+\vpct{lamb-hessian/derivative_h5_percent_most}. The Gauss--Newton part of the Hessian is
+off by \vnum{lamb-hessian/gauss_newton_h5_percent_least} to
+\vpct{lamb-hessian/gauss_newton_h5_percent_most}. The second-order part correlates the
+residual, which holds the solver's own error, and is off by up to
+\vpct{lamb-hessian/second_percent_most}.
+
+The checks of \cref{sec:inversion-checks:adjoint} compare the solver with itself. They show
+that the Born run and the Hessian are the derivatives of the discrete misfit, but not that
+the discrete misfit is close to the wave equation's. In a full space the Born run agrees
+with a point scatterer's closed form (\cref{sec:hessian:between-nodes}). The free surface is
+where the solver is least accurate (\cref{sec:verification:lamb}), so here we follow its
+error into the derivatives.
+
+\paragraph{The test.} The survey is that of \cref{sec:verification:lamb}, a vertical force
+on the surface of a Poisson solid with four receivers on the surface. We change the whole
+half-space in two ways: its speeds $\vp$ and $\vs$ together, so that it stays a Poisson
+solid, and its density. Pekeris's closed form gives the traces $\vect d$ for any such
+solid. Their derivative along the speeds comes from central differences of the closed
+form. Along density it is exact, since the traces scale as $1/\rho$ when the speeds are
+held.
+
+The observed data $\vect d_{\text{obs}}$ are Pekeris's traces for a solid
+\qty{2}{\percent} faster and \qty{1}{\percent} denser. With the misfit weighed by
+$w = 1/\lVert\vect d_{\text{obs}}\rVert^2$, its Hessian along the two changes is the
+$2\times2$ matrix
+\begin{equation}
+  \chi''_{ij} = w\,\langle \partial_i \vect d,\, \partial_j \vect d\,\rangle
+    + w\,\langle \vect d - \vect d_{\text{obs}},\, \partial_{ij} \vect d\,\rangle ,
+  \label{eq:inversion-checks:lamb}
+\end{equation}
+where the first term is the Gauss--Newton part and the second the second-order part. We
+build the same matrix from the solver's traces in two ways. The first takes extrapolated
+central differences of the traces, with the time step, the layers and the operator held.
+The second takes the Born run and the Hessian's products. We run it on grids of
+\qty{10}{m} and \qty{5}{m} with the even mirror, and on the \qty{5}{m} grid with the slope.
+
+\paragraph{What we see.} The derivative is as far from Pekeris's as the traces are, or a
+little further. On the \qty{10}{m} grid the traces lie
+\vnum{lamb-hessian/traces_h10_percent_least} to \vpct{lamb-hessian/traces_h10_percent_most}
+from the closed form and the derivative \vnum{lamb-hessian/derivative_h10_percent_least}
+to \vpct{lamb-hessian/derivative_h10_percent_most}. With the slope on the \qty{5}{m} grid
+they lie \vnum{lamb-hessian/traces_h5_slope_percent_least} to
+\vpct{lamb-hessian/traces_h5_slope_percent_most} and
+\vnum{lamb-hessian/derivative_h5_slope_percent_least} to
+\vpct{lamb-hessian/derivative_h5_slope_percent_most}.
+
+\Cref{tab:inversion-checks:lamb} lists the Hessian's entries against Pekeris's. A
+Gauss--Newton entry is a product of two derivatives, so its relative error is about twice
+theirs in amplitude. With the mirror, the Rayleigh wave's swing is too large, and the
+\qty{5}{m} grid's Gauss--Newton entries are \vnum{lamb-hessian/gauss_newton_h5_percent_least}
+to \vpct{lamb-hessian/gauss_newton_h5_percent_most} too large. The slope removes most of
+the excess, and the entries come within \vpct{lamb-hessian/gauss_newton_h5_slope_percent_most}.
+
+The second-order part is less forgiving. Against Pekeris's data the residual holds the
+solver's error in the traces as well as the change of the model. On the \qty{5}{m} grid the
+solver's residual is \vpct{lamb-hessian/residual_h5_percent} of the data, against the
+closed form's \vpct{lamb-hessian/pekeris_residual_percent_most}, and its error in the
+traces is a fair part of that. Over the three grids the second-order entries are then off
+by up to \vpct{lamb-hessian/second_percent_most}. The whole entry suffers where the
+second-order part is a large share of it. For the speeds and the density together the share
+is \vpct{lamb-hessian/second_share_percent_most}, and on the \qty{10}{m} grid that entry is
+off by \vpct{lamb-hessian/whole_percent_most}. With the solver's own data for the
+faster, denser solid, the residual holds only the change of the model. The second-order entries then come
+within \vpct{lamb-hessian/own_second_percent_most}, and the whole entries within about the
+Gauss--Newton part's error.
+
+The Born run agrees with the solver's own derivative to \vsci{lamb-hessian/born_least}
+to \vsci{lamb-hessian/born_most}, and the products with the entries from differences to
+\vsci{lamb-hessian/product_most}. That is not the round-off of
+\cref{tab:inversion-checks:born,tab:inversion-checks:hessian}. A uniform change also fills
+the absorbing layers, and there the Born run's stress sources lack the layers' memory
+terms. An inversion keeps its unknowns outside the layers, where both are exact.
+
+The Hessian's second-order part is therefore only as good as the forward run, and it
+amplifies the forward run's error. Where that error is a fair part of the residual, as near
+a free surface at the default sampling, the Gauss--Newton part is the safer of the two.
+
+\begin{table}[htb]
+\centering\small
+\caption{The $2\times2$ Hessian of Lamb's problem \eqref{eq:inversion-checks:lamb} along a
+  change of the speeds and of the density, the solver's against Pekeris's closed form, as a
+  signed relative difference in per cent. The share is the second-order part's in
+  Pekeris's entry. The last two columns take the solver's own data for the faster,
+  denser solid, whose residual leaves the solver's error out.
+  \source{verification/lamb-hessian}}
+\label{tab:inversion-checks:lamb}
+\pgfplotstabletypeset[
+  columns={spacing,surface,entry,second-share,whole,gauss-newton,second,own,own-second},
+  columns/spacing/.style={fixed, precision=0, column name={$h$ (m)}},
+  columns/surface/.style={vr text, column name={Surface}},
+  columns/entry/.style={string type, column type=l, column name={Entry},
+    string replace={speeds-speeds}{speeds, speeds},
+    string replace={speeds-density}{speeds, density},
+    string replace={density-density}{density, density}},
+  columns/second-share/.style={vr percent=1, column name={Share}},
+  columns/whole/.style={vr percent=1, column name={Whole}},
+  columns/gauss-newton/.style={vr percent=1, column name={G--N}},
+  columns/second/.style={vr percent=1, column name={Second}},
+  columns/own/.style={vr percent=1, column name={Whole}},
+  columns/own-second/.style={vr percent=1, column name={Second}},
+  every head row/.style={before row={\toprule
+    & & & \multicolumn{4}{c}{Pekeris's data} & \multicolumn{2}{c}{Own data} \\
+    \cmidrule(lr){4-7}\cmidrule(l){8-9}}, after row=\midrule},
+  every last row/.style={after row=\bottomrule},
+]{\data/verification/lamb-hessian/hessian.csv}
+\end{table}
 
 \subsection{The same results on a GPU}
 \label{sec:inversion-checks:gpu}

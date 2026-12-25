@@ -123,6 +123,14 @@ hessian-disk name:
 hessian-probe name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact disk_probe::{{ name }}
 
+# Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
+# Métivier et al.'s foundations, into out/hessian-contrast (`just hessian-contrast
+# edges_pair_100_newton`; `nonlinearity_pair_100` measures how far the data are from linear).
+# The test's header lists the cases. Minutes to hours each.
+[group("check")]
+hessian-contrast name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact contrast::{{ name }}
+
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
@@ -154,6 +162,18 @@ posterior-calibration name:
 [group("check")]
 transmission name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact transmission::{{ name }}
+
+# The same disk under a free surface and under water (an ocean-bottom survey), beside the
+# surveys above, into out/surveys (`surface_psf`, `seabed_start`, `seabed_ring`, ...)
+[group("check")]
+surveys name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact surveys::{{ name }}
+
+# LOH.1's error bars under water, an ocean-bottom survey, into out/loh1-seabed: `deep` (1 km of
+# water), `shallow` (200 m), and `deep_ring`, `shallow_ring` (a 20 s run, to see it drain)
+[group("check")]
+loh1-seabed name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact loh1_seabed::{{ name }}
 
 # Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
 # section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.

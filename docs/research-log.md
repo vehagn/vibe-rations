@@ -4595,7 +4595,8 @@ moves the Born data (0.83%). So in a full space the product is the analytic one 
 wavefields' error, and what is left is how the grid samples the model.
 
 **Against Lamb's problem** (`hessian_against_lambs_problem` in `studies/accuracy.rs`, `just
-accuracy hessian_against_lambs_problem`, 20 minutes). The survey of "The free surface against
+accuracy hessian_against_lambs_problem`, 20 minutes; since 2026-12-22 the report's experiment
+`verification/lamb-hessian`). The survey of "The free surface against
 Lamb's problem" (a vertical force on a Poisson solid, $v_z$ on the surface 150–330 m away),
 with the half-space's speeds ($v_p$ and $v_s$ together, so it stays a Poisson solid) and its
 density changed uniformly, every node and the layers' too. Pekeris's closed form gives the
@@ -10112,6 +10113,155 @@ out/overthrust-l2/observed-2d` and `vibe-rations invert examples/overthrust-l2/s
 For 3D, the same with `-3d` and `--gpu`, and `--worker` for a second card. `invert` keeps
 only the latest model, so a watcher copied each iteration's `vp.npy` for `vp_error.py`.
 
+## 2026-12-22 — The disk under a free surface and under water, and its coupling in three parametrisations
+
+**Question.** Paper 2 asks what decides how an elastic inversion couples its parameters and
+what error bars it can claim: the target, the survey or the parameters it is described by.
+On the disk the $v_s$–$\rho$ coupling of the Gauss–Newton Hessian was 0.59 from every side,
+0.84 from the top, 0.58 for the VSP and 0.09 for the crosswell (the transmission entry). Every
+one of those surveys had absorbing boundaries, where marine data have a free surface and
+water; and every one was in $v_p$, $v_s$ and $\rho$. How much of the coupling is the
+parametrisation's: in the impedances $(I_p, I_s, \rho)$ or the Lamé parameters
+$(\lambda, \mu, \rho)$, does density come apart?
+
+**Method.** Three pieces of code, then the disk's blocks again.
+(1) *Surveys* (`studies/hessian_study/surveys.rs`, `just surveys <case>`; a module of
+`hessian_study`, so the report's experiments stay current). The four absorbing surveys are
+transmission's configurations to the character (checked, so their runs are its runs bit for
+bit). `surface` is the top survey under a free surface 50 m above its line; `seabed` puts
+255 m of water (1500 m/s, 1000 kg/m³) under the free surface, explosions 10 m down, receivers
+on the first solid node (260 m), the disk's centre at 810 m, 555 m below the seabed. LOH.1
+under water (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`): the posterior
+study's 2D section of LOH.1 under 1025 m (`deep`) or 225 m (`shallow`) of water, explosions
+50 m down, receivers on the first solid node, the rock free. Both keep `pml_sponge = 0`: the
+side layers' plain damping reflects trapped waves (the LOH.1 entry), and every case drains
+without it, run on with no sources: the free surface to $6.5 \times 10^{-8}$ of its peak at
+6 s, the seabed to $2.6 \times 10^{-5}$ (falling by 0.46 every 0.6 s, the water's
+reverberation off a seabed that reflects about two thirds), LOH.1 under 1 km of water to
+$1.0 \times 10^{-3}$ at 20 s and under 225 m to $1.5 \times 10^{-4}$ by 10 s and
+$6.2 \times 10^{-5}$ at 80 s, slowly, but never growing.
+(2) *Noise* (`src/noise.rs`): Gaussian, band-limited by an eighth-order zero-phase
+Butterworth, its rms a level times each component's own in each shot, one SplitMix64 stream
+per shot, component and receiver through `crate::maths`, so the same seed is the same bits on
+every machine and worker.
+(3) *Parametrisations* (`src/parametrisation.rs`): the maps between $(v_p, v_s, \rho)$ and
+either family, with first and second derivatives. A block in a family comes from Born runs of
+that family's own bumps, $J\,\mathrm{diag}(q_0)$ at each node, so it is exact wherever the
+model isn't homogeneous; the full Hessian's adds the change of variables' curvature applied
+to the gradient. At a homogeneous start every node has the same Jacobian $C$, and there the
+Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$ (two shots of
+`top`), so the four absorbing surveys' start blocks convert exactly from the report's data;
+at the truth they don't (the top's $I_s$–$\rho$ at the centre would read $-0.66$ by the
+start's $C$, where it is $-0.38$). The `_psf` cases of `top`, `surface` and `seabed` ran with
+every family on four cloud cores (8 shots each; 28, 24 and 32 minutes); the top's velocity
+blocks are the report's to every printed digit (diagonals to $3.6 \times 10^{-6}$).
+
+**Results.** *The coupling with density at the disk's centre, Gauss–Newton at the start*
+(the speeds' second parameter with $\rho$, then the first's):
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ | $v_p\rho$ | $I_p\rho$ | $\lambda\rho$ |
+|---|---|---|---|---|---|---|
+| top | 0.843 | −0.218 | 0.660 | 0.227 | −0.007 | 0.187 |
+| top under a free surface | 0.849 | −0.119 | 0.707 | 0.234 | −0.017 | 0.189 |
+| seabed | 0.784 | −0.013 | 0.803 | 0.412 | −0.028 | 0.352 |
+| every side | 0.595 | −0.736 | −0.195 | 0.119 | −0.129 | −0.023 |
+| VSP | 0.580 | −0.744 | −0.239 | 0.082 | −0.140 | −0.059 |
+| crosswell | 0.088 | −0.882 | −0.783 | −0.005 | −0.253 | −0.222 |
+
+No parametrisation takes density apart from every survey. The impedances do it for the
+reflection survey (the top's $I_s\rho$ is a quarter of $v_s\rho$, $I_p\rho$ nil) and make
+transmission worse (the crosswell's 0.09 becomes −0.88); the velocities do the opposite; the
+Lamé parameters sit between, as what they hold does: a change of density moves $v_s$ as
+$\rho^0$ at a fixed $v_s$, as $\rho^{-1/2}$ at a fixed $\mu$ and as $\rho^{-1}$ at a fixed
+$I_s$. The top survey's
+other points agree (right: 0.843, −0.246, 0.652; top edge: 0.813, −0.349, 0.558; outside:
+0.850, −0.237, 0.679). The full Hessian at the start moves the top's centre by at most 0.06
+(0.834, −0.207, 0.660), and at the truth the coupling is 0.804, −0.381 and 0.452: the
+impedances still couple least there. A free surface over the top survey changes the coupling
+little. Under water, with explosions in it and receivers on the seabed, $v_p$ couples with
+$\rho$ nearly twice as much as from the top (0.41 against 0.23), the impedances take density
+apart almost entirely at the start ($I_s\rho$ −0.013, $I_p\rho$ −0.028), and the Lamé
+parameters couple it most ($\mu\rho$ 0.80, $\lambda\rho$ 0.35). At the truth the seabed's
+three are 0.754, −0.219 and 0.527, the free surface's 0.756, −0.301 and 0.419: the 20% disk
+moves the impedances' coupling away from zero, and the order stays.
+
+*L-BFGS in each parametrisation* (`top_20_lbfgs_impedances`, `top_20_lbfgs_lame`: 200
+iterations each on two cloud cores, 50 minutes; the velocities' run is the report's
+`disk-top`), scored within 200 m of the centre in $v_p$, $v_s$ and $\rho$ as the disk study
+scores, and in each family's own two parameters (the misfit as a fraction of the start's):
+
+| Unknowns | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | first's error | second's error |
+|---|---|---|---|---|---|---|
+| $v_p, v_s, \rho$ | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | | |
+| $I_p, I_s, \rho$ | $1.1 \times 10^{-3}$ | 0.780 | 0.795 | 0.382 | 0.655 | 0.625 |
+| $\lambda, \mu, \rho$ | $4.5 \times 10^{-3}$ | 1.236 | 1.066 | 0.956 | 0.914 | 0.902 |
+
+The impedances hold density's cross-talk at about 0.39 from iteration 40 on (0.394, 0.388
+and 0.382 at 50, 100 and 200), where the velocities' grows (0.394, 0.430, 0.473) and the Lamé
+parameters' grows fastest (0.735, 0.837, 0.956). Between velocities and impedances the
+cross-talk ranks as the coupling does. But less wrong density doesn't make better speeds: the
+impedances fit the data better and end further from the true $v_p$ and $v_s$, while their own
+parameters come closest (0.655 and 0.625, cosines 0.76 and 0.78). The data fix the
+impedances; how they split into speed and density is still their weak direction. The Lamé run
+is no test of the coupling: the disk's +20% in $v_p$ and −20% in $v_s$ is +204% in $\lambda$
+and −36% in $\mu$, so its relative unknowns have ten times as far to go in $\lambda$, and its
+$v_p$ never turns towards the truth (cosine −0.04). A disk that changes $\lambda$ and $\mu$ by
+20% would test it.
+
+*L-BFGS under a free surface and under water* (`surface_20_lbfgs`, `seabed_20_lbfgs`, the
+velocities, 200 iterations on two cloud cores each, 46 and 60 minutes), scored as above:
+
+| Survey | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | $v_p$ cosine | $v_s$ cosine |
+|---|---|---|---|---|---|---|
+| top | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | 0.74 | 0.70 |
+| top under a free surface | $1.2 \times 10^{-3}$ | 0.640 | 0.640 | 0.341 | 0.77 | 0.77 |
+| seabed | $1.1 \times 10^{-3}$ | 0.587 | 0.694 | 0.412 | 0.81 | 0.72 |
+
+Both do better than the top survey with every side absorbing. The free surface takes a
+quarter off density's cross-talk (0.34 against 0.47), though at the start its coupling is
+the top's (0.849 against 0.843). So the coupling at the centre at the start doesn't predict
+the cross-talk by itself; why the surface helps isn't traced. Under water $v_p$ comes
+closest (0.587), though its coupling with density is largest there (0.41), most likely as
+explosions in water send only P waves down, which convert at the seabed. The cross-talk
+there (0.41) sits between the other two.
+
+*Noise* (`top_20_lbfgs_n10`, `seabed_20_lbfgs_n10`: 10% of each component's rms, white in
+the band, 200 iterations, 50 and 62 minutes). The level is the record's, so what it is next
+to the disk's signal depends on the survey. From the top the noise's energy is 2% of the
+start's misfit (its rms 0.14 of the disk's signal); under water it is 69% (1.5 times the
+signal), as the water's reverberations set each component's rms. From the top the noise
+changes nothing: after 200 iterations $v_p$ 0.675, $v_s$ 0.719 and density's cross-talk
+0.471, as without noise (0.680, 0.715, 0.473), the misfit 4% above the truth's. Under water
+the misfit falls below the truth's at iteration 23, and the model goes on improving well past
+that: $v_p$ is best at iteration 141 (0.704) and $v_s$ at 90 (0.827), then both turn away
+(0.755 and 0.957 at 200) and density's cross-talk reaches 0.69. Stopping where the misfit
+meets the noise (the discrepancy principle) would stop at iteration 23, where $v_p$ and $v_s$
+have barely moved (0.940 and 0.948). Under water, then, when to stop decides the result, and
+the misfit can't say when. Compare surveys at a noise level relative to the target's signal,
+not to the record.
+
+**Decision.** The coupling is the survey's in a given parametrisation, and the
+parametrisation that removes it is the survey's too: report a coupling with the
+parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
+and the Lamé parameters as unknowns (`[inversion] parameters`, the AGENTS note), and the study
+inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`): on the top survey the
+impedances' cross-talk is the least, as their coupling is, and their speeds are not the
+better for it. Judge a parametrisation by the speeds and density it recovers, not by its
+cross-talk alone. Still to run, on gauss and noether once the pod's
+Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
+`crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
+half hours), the posteriors on the free-surface and seabed surveys, the inversions in each
+parametrisation on the other surveys, the other noisy runs (`_n3`, `_n30`, the edges' and the
+free surface's `_n10`, the posteriors' `_final_n*`) and LOH.1 under water.
+
+**Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
+`out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys top_20_lbfgs_impedances` and
+`top_20_lbfgs_lame`, `surface_20_lbfgs`, `seabed_20_lbfgs`, `top_20_lbfgs_n10` and
+`seabed_20_lbfgs_n10` (`history.jsonl` and models beside it; a noisy run's first line holds the
+misfit at the truth); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
+conversions from the report's `blocks.csv` by $C^T B C$ at the start.
+
 ## 2026-12-23 — The Hessian for a change of Q on the cards
 
 **Question.** The kernels for a change of $1/Q$, in the Born run and the Hessian's products
@@ -10440,6 +10590,466 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
 1.6 km and 301 × 301 × 301 nodes of float32 files, each timed with a `MessageChannel` pinging itself, with
 `Emulation.setCPUThrottlingRate` at 4 and 1.
 
+## 2026-12-23 — Newton where the waves scatter many times
+
+**Question.** The disk study (2026-12-01) and the probe after L-BFGS (2026-12-11) found L-BFGS
+ahead of truncated Gauss–Newton and full Newton at equal work. The publishability review asked
+whether that holds only where the target scatters weakly: Métivier et al. [@metivier2013] found
+the opposite on two concrete foundations, 4000 m/s in soil of 300 m/s, seen from all sides,
+where only full Newton converged, L-BFGS and Gauss–Newton stopping in their line searches.
+Their reason: waves scattered back and forth between strong bodies make the full Hessian
+indefinite, which neither L-BFGS's curvature nor Gauss–Newton's can be. So: (1) how far from
+linear were the disk's data, and how far are a target like theirs? (2) At equal work, does full
+Newton beat L-BFGS on such a target?
+
+**Method** (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`, c08af67). The
+disk study's set-up in everything but the target: the Poisson solid, the 1.2 km square at 10 m,
+32 shots on all four sides or 8 on the top, the free circle 400 m in radius, L2 with the
+balancing weights, the illumination preconditioner, the costs of each kind of run (a forward run
+0.2508 of a gradient, a Gauss–Newton product 1.702, a full one 2.878). The target: two disks
+60 m in radius whose centres lie 100 m left and right of the centre, 80 m of background between
+them, faster in $v_p$ and $v_s$ by a fifth (`pair_20`, for the nonlinearity alone), by half
+(`pair_50`) or twice as fast (`pair_100`), $\rho$ unchanged, so that any $\rho$ is cross-talk.
+The inversions may take $v_p$ and $v_s$ to 2.5 times the background. Start and truth share
+$\Delta t$, which the faster truth sets (1.280, 1.287, 1.029 and 0.772 ms for the disk and the
+three pairs). How far from linear, for the disk at 20% and each pair: the Born error
+$\lVert \Delta d - J\Delta m\rVert / \lVert \Delta d\rVert$ over every trace of every shot
+($\Delta m$ the truth less the start, $\Delta d$ their traces' difference, unweighted); the
+misfit along the straight path $m_0 + t a$ from the start ($t = 0$) to the truth ($t = 1$); and
+the curvature along it, $a^T G a$ and $a^T H a$, set beside the path's own: the curvature
+$k^* = 2(f(1) - f_0 - g^T a)$ of the parabola through $f_0$, the slope $g^T a$ and $f(1) = 0$.
+The inversions: each method until its work reaches 250 gradient runs per shot (about the disk
+study's 200 L-BFGS iterations); truncated steps of at most 10 products to a relative residual of
+0.1, as the disk study's.
+
+**Results: how far from linear** (relative to the start's misfit $f_0$; GN and full: the
+curvature along $a$, and in brackets what that quadratic model predicts at the truth, where the
+misfit is 0):
+
+| Target, survey | Born error | $f(0.5)$ | $f(1.2)$ | $k^*$ | GN | full |
+|---|---|---|---|---|---|---|
+| disk 20%, edges | 0.94 | 0.42 | 0.12 | 0.01 | 1.78 (0.88) | −0.73 (−0.37) |
+| disk 20%, top | 0.95 | 0.60 | 0.43 | 0.22 | 1.90 (0.84) | 2.08 (0.93) |
+| pair 20%, edges | 0.57 | 0.22 | 0.03 | 2.48 | 3.09 (0.31) | 2.93 (0.22) |
+| pair 20%, top | 0.63 | 0.29 | 0.05 | 1.29 | 2.08 (0.39) | 0.57 (−0.36) |
+| pair 50%, edges | 1.30 | 0.21 | 0.02 | 2.54 | 5.70 (1.58) | 2.61 (0.03) |
+| pair 50%, top | 0.95 | 0.36 | 0.06 | 0.23 | 2.12 (0.94) | −0.46 (−0.34) |
+| pair 100%, edges | 2.48 | 0.18 | 0.01 | 2.53 | 13.7 (5.59) | 1.41 (−0.56) |
+| pair 100%, top | 1.02 | 0.35 | 0.04 | 0.40 | 2.60 (1.10) | 2.22 (0.91) |
+
+None of the misfits rises along the path: no case is cycle-skipped on the way to its truth. But
+none is near linear either, the disk included: its Born error is 94%, from all sides the misfit
+falls in a straight line ($k^* \approx 0$) and the full Hessian's curvature along the true update
+is negative. The disk was not a weak scatterer for these data: transmitted through 200 m of $v_s$
+20% slow, S arrives 29 ms late, a large part of a period at 10–25 Hz. Gauss–Newton overestimates
+the path's curvature in every case, and from all sides more as the contrast grows: 1.25 times for
+the pair at 20%, 2.2 times at 50% and 5.4 times at 100%, as the Born error grows from 0.57 to 1.30
+and 2.48; the full Hessian has it within 18%, 3% and 45% short. From the top the path is nearly
+straight at 50% and twice the speed, as for the disk, and both models are poor at every
+contrast.
+
+**Results: at equal work, from the top** (the pair at 50%; the misfit relative to the start's,
+the errors of $v_p$ and $v_s$ relative to the target's own, and $\rho$'s cross-talk, all over the
+target's circle; Gauss–Newton's and Newton's last rows at 251 and 259):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.023, 0.956, 0.947, 0.220 | 0.088, 0.982, 0.975, 0.172 | 0.468, 0.992, 0.974, 0.129 |
+| 50 | 0.0095, 0.935, 0.908, 0.251 | 0.018, 0.950, 0.936, 0.223 | 0.313, 1.008, 0.895, 0.249 |
+| 100 | 0.0036, 0.888, 0.831, 0.282 | 0.010, 0.936, 0.916, 0.238 | 0.045, 0.994, 0.900, 0.223 |
+| 150 | 0.0020, 0.852, 0.778, 0.294 | 0.0064, 0.922, 0.894, 0.252 | 0.011, 0.979, 0.879, 0.236 |
+| 250 | 0.00076, 0.790, 0.694, 0.303 | 0.0040, 0.905, 0.860, 0.264 | 0.0057, 0.958, 0.857, 0.247 |
+
+L-BFGS leads at every work, as on the disk: it reaches Gauss–Newton's last misfit at 93 gradient
+runs a shot of 251, and full Newton's at 73 of 259. At those misfits its $\rho$ cross-talk is
+0.277 and 0.266, against their 0.264 and 0.247: the Hessian's steps leave a little less $\rho$
+for the misfit they reach, as on the disk, and much more error in $v_p$. Full Newton's first two
+steps took the indefinite model at its word: the first met negative curvature after six products
+and was cut to the largest change allowed, predicting a fall of 13.1 where the misfit was 4.0 and
+fell by 2.1; the second predicted 7.1 and got 0.62. From the third step on, both truncated
+Newton methods predicted their falls to a few per cent, and every inner solve ran out of its ten
+products with the residual at 0.15–1.1 of the gradient: the step is short of the Newton step,
+and L-BFGS's cheap steps go further for the work. At the end the full Hessian's blocks at the
+disks are Gauss–Newton's to two or three figures; at the start the full one's $v_p$ diagonal was
+2.4 times Gauss–Newton's, all positive.
+
+**Results: at equal work, from all sides** (as above, the pair at 50%; every method's last row
+at 250 gradient runs a shot):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0021, 0.433, 0.322, 0.163 | 0.047, 0.693, 0.461, 0.226 | 1.0, 1.0, 1.0, 0 (no step yet) |
+| 50 | 0.00023, 0.405, 0.300, 0.113 | 0.00063, 0.400, 0.305, 0.122 | 0.081, 0.817, 0.564, 0.434 |
+| 125 | 0.000069, 0.303, 0.290, 0.092 | 0.00012, 0.370, 0.297, 0.107 | 0.00062, 0.386, 0.320, 0.161 |
+| 250 | 0.000013, 0.247, 0.270, 0.083 | 0.000075, 0.331, 0.292, 0.098 | 0.00012, 0.357, 0.308, 0.130 |
+
+L-BFGS leads here too, on every score at the end: it reaches Gauss–Newton's last misfit at about
+120 gradient runs a shot and full Newton's at about 90. Gauss–Newton keeps level with it in the
+model up to about 90, then falls behind. Full Newton's first step, from the start where the
+full Hessian's parabola along the true update had predicted the truth's misfit to 3%, predicted
+a fall of 11.6 where the misfit was 3.03, and got 1.43: the conjugate gradients' direction is not
+the true update, and along it the quadratic model was eight times too deep. The step took
+$\rho$'s cross-talk to 0.41, which the next eight steps worked down to 0.13. Its second step's
+prediction held to 4%, the next three to 15%, and from the seventh on to three figures; every
+inner solve but the second used all ten products. Gauss–Newton's first two steps fell 51% and
+16% further than it predicted (its curvature too large, as the nonlinearity check found), and
+from the third on its predictions held to three figures. At the start
+the full Hessian's blocks at the disks differed from Gauss–Newton's (the $v_p$ diagonal 3.1 times
+larger, $v_s$–$\rho$ coupling 0.27 against 0.58, all diagonals positive); at every method's last
+model they agree to 4% or better.
+
+**Results: at twice the speed, from all sides** (as above, the pair at 100%; each method's
+model at its step nearest the mark: Gauss–Newton's at 27.6, 52.2, 107, 144 and 253 gradient runs
+a shot, full Newton's at 34.2, 64.2, 94.2, 148.5 and 238.6, its steps 24–30 apart):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0074, 0.494, 0.367, 0.189 | 0.18, 0.693, 0.643, 0.219 | 0.21, 0.835, 0.696, 0.143 |
+| 50 | 0.00094, 0.390, 0.315, 0.111 | 0.042, 0.576, 0.492, 0.205 | 0.15, 0.769, 0.645, 0.168 |
+| 100 | 0.00012, 0.322, 0.317, 0.129 | 0.0020, 0.410, 0.346, 0.130 | 0.12, 0.727, 0.614, 0.179 |
+| 150 | 0.000059, 0.292, 0.310, 0.136 | 0.00035, 0.345, 0.331, 0.121 | 0.0050, 0.504, 0.398, 0.186 |
+| 250 | 0.000019, 0.261, 0.295, 0.129 | 0.00010, 0.307, 0.323, 0.127 | 0.00068, 0.372, 0.348, 0.137 |
+
+Where the data are furthest from linear, L-BFGS still leads on the misfit, $v_p$ and $v_s$: it
+reaches Gauss–Newton's last misfit at about 112 gradient runs a shot and full Newton's at about
+56, and its $v_s$ is better than either's last from about 37 on. Gauss–Newton ends with the
+least $\rho$ cross-talk, 0.127 against L-BFGS's 0.129, and at Gauss–Newton's last misfit
+L-BFGS's was 0.131: as at 50%, the Hessian's steps leave a few per cent less $\rho$ for the
+misfit they reach. Where the full Hessian should have helped, it cost. Its first two steps met
+negative curvature after three and eight products and were cut to the largest change allowed,
+predicting falls 8.7 and 6.0 times what they got (25.9 where the misfit was 5.0 and fell by 3.0;
+then 5.7 against 0.94). The next two ran out of their ten products with the residual at
+0.65–0.75 and predicted four to five times too much. Those four steps took 94 gradient runs a
+shot to bring the misfit to 0.12, where L-BFGS was at $1.5 \times 10^{-4}$. The fifth step, its
+inner solve converged in eight products, fell as predicted, by a factor of 6.7; the next three
+fell 8–13% further than predicted, and from the ninth on the predictions held to 2%.
+Gauss–Newton's first three steps fell 52–56% further than it predicted, its curvature too large,
+as the check found; the next four got 72–88% of their predictions, and from the ninth on
+98–100%. Its inner solves converged in three to eight products for five steps, then took all
+ten. At the start the full Hessian's blocks at the disks differed from Gauss–Newton's more than
+at 50% in the coupling and about as much on the diagonal: its $v_p$ diagonal 2.7–2.8 times
+Gauss–Newton's, its $v_s$ and $\rho$ diagonals 0.37–0.50 of it, all positive, and its
+$v_s$–$\rho$ coupling −0.07 and −0.16 against 0.58. At the last models of L-BFGS and
+Gauss–Newton they are Gauss–Newton's to 2%, with $v_s$–$\rho$ coupling of 0.85–0.87 at the
+disks' centres, 0.35 between them and 0.56 outside. At full Newton's own last model (its tenth
+step, at 269 gradient runs a shot) the diagonals agree to 3% and the couplings to 0.02, but for
+the $v_p$ diagonal at the disks' centres, 17–19% above Gauss–Newton's: the misfit there,
+$4.8 \times 10^{-4}$, is nearly five times Gauss–Newton's last and 26 times L-BFGS's, and the
+second-order part grows with the residual.
+
+**Results: at twice the speed, from the top** (each method's model at its step nearest the mark:
+Gauss–Newton's at 31.4, 49.7, 104.5, 141 and 251, full Newton's at 12.8, 39.9, 100, 160 and 250):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.021, 0.979, 0.967, 0.199 | 0.040, 0.977, 0.970, 0.194 | 0.28, 1.000, 0.989, 0.100 |
+| 50 | 0.0093, 0.970, 0.955, 0.224 | 0.019, 0.972, 0.969, 0.202 | 0.16, 1.003, 0.950, 0.186 |
+| 100 | 0.0040, 0.952, 0.917, 0.258 | 0.0088, 0.968, 0.957, 0.222 | 0.034, 0.985, 0.946, 0.229 |
+| 150 | 0.0023, 0.945, 0.890, 0.281 | 0.0071, 0.964, 0.949, 0.228 | 0.0090, 0.979, 0.940, 0.225 |
+| 250 | 0.0010, 0.924, 0.860, 0.302 | 0.0050, 0.960, 0.931, 0.239 | 0.0064, 0.972, 0.932, 0.232 |
+
+As at 50%: L-BFGS reaches Gauss–Newton's last misfit at about 86 gradient runs a shot and full
+Newton's at about 72. The Hessian's methods end with less $\rho$ cross-talk because they moved
+$v_s$ less: at Gauss–Newton's last $v_s$ error, which L-BFGS reaches at about 82, L-BFGS's
+cross-talk is 0.245 against 0.239. From the top the cross-talk follows how far $v_s$ has moved,
+whichever method moves it. Full Newton's first two steps met negative curvature, after four and
+nine products, and the second and third predicted five times what they got. Gauss–Newton's
+predictions held to 10% for seven steps, then fell to 0.33–0.84 of what it predicted: with the
+misfit still at 0.5–0.7% of the start's, the second-order part is not negligible here, and at
+Gauss–Newton's last model the full Hessian's $v_p$ diagonal at the disks differs from its own by
+up to 13%. Yet full Newton, which has that part, ended behind it.
+
+**Decision.** At contrasts of half again and twice the background, the data are as far from
+linear as Métivier et al.'s argument needs: Born errors of 1.3 and 2.5 from all sides, the full
+Hessian indefinite along the way, Gauss–Newton's curvature 2.2 and 5.4 times too large. There
+L-BFGS stays ahead of truncated Gauss–Newton and full Newton at equal work in all four cases, on
+the misfit and on $v_p$ and $v_s$, and every run used its whole budget. The Hessian's methods
+save at most a few per cent of $\rho$ cross-talk for the misfit they reach. The full Hessian's
+indefiniteness, which L-BFGS's curvature cannot follow, cost Newton its first steps rather than
+helping it: truncated conjugate gradients stop where the curvature turns negative, and the cut
+step's quadratic model promised up to eleven times the fall it got. So the negative result of
+2026-12-01 and 2026-12-11 holds for strong multiple scattering at these contrasts: the Hessian
+stays a probe, not an optimiser. Métivier et al.'s foundations were 13 times as fast as the
+soil, from a homogeneous start, where L-BFGS's line search failed. Ours stop at twice, where
+every method ran its whole budget; a pair five to thirteen times as fast would test the regime
+in which they saw Newton win. Not run.
+
+**Reproduce:** `just hessian-contrast nonlinearity_{disk_20,pair_20,pair_50,pair_100}` (20–32
+minutes each on one cloud thread), then `{edges,top}_pair_{50,100}_{lbfgs,gn,newton}`: from the
+top 3.6–3.7 hours each on one thread of noether, from all sides 11.5–15 hours at 50% on noether
+and 17.7–21 hours at 100% on gauss, whose $\Delta t$ is 25% shorter.
+
+## 2026-12-24 — The error bars on the survey lit from every side
+
+**Question.** On the disk's top survey (2026-12-23, "Calibrating the Hessian's error bars")
+the start's error bars held at 30% and 10% noise and came out too narrow at 3%, along the
+directions the data hold nine tenths of, and the entry read that as a matter of how much the
+data hold: trust the start's bars up to about 55 degrees of freedom, and linearise at the
+posterior's mean beyond. Does that hold on the survey with sources and receivers on all four
+sides, whose data hold more degrees of freedom at 30% than the top survey's at 3%?
+
+**Method.** The same study and tests (`studies/posterior_calibration.rs`), its cases
+`edges_30`, `edges_10` and `edges_10_map`, run on gauss: 32 forces, 8 a side 50 m inside the
+layers, alternately vertical and horizontal; 220 two-component receivers, 56 along the top and
+the bottom and 54 down each side; the grid, prior, free region, noise rule and plain misfit of
+the top survey, so $N = 774{,}400$ data. The start's approximation took the survey's cap of 768
+products (30,017 s on six of gauss's threads), kept 752 eigenpairs and left out a trace of 126,
+where the top survey's 384 products left out 0.45. $\sigma^2 c$ is 0.565 and 5.09 at 30% and
+10%, the data's degrees of freedom 184.5 and 230.6. Eight draws a level, all kept (the seed
+holds the survey, so these truths are not the top survey's, and none falls below the
+$v_p/v_s$ floor). `edges_10_map` judges draws 0 to 2 also against an approximation at each
+draw's own mean, of 128 products and 112 eigenpairs, as `top_3_map` did. A draw took 4–8
+minutes at 30%, 10–14 at 10%, and 90 at the mean, 80 of them for its approximation.
+
+**Results** (the mean square of the $t_i$ by the data's share, with the count and the 95% range
+in brackets; then the share of the target's nodes within one standard deviation):
+
+| case | share < 0.1 | 0.1–0.5 | 0.5–0.9 | ≥ 0.9 | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 30% | 0.97 (4136; 0.96–1.04) | **0.79** (400; 0.86–1.14) | 0.93 (432; 0.87–1.13) | 1.04 (1048; 0.91–1.09) | 0.66 | 0.74 | 0.63 |
+| 10% | 0.97 (3848; 0.96–1.04) | **0.62** (288; 0.84–1.16) | **0.71** (400; 0.86–1.14) | 1.00 (1480; 0.93–1.07) | 0.67 | 0.79 | 0.70 |
+| 10%, draws 0–2 | 0.99 (1443; 0.93–1.07) | **0.59** (108; 0.73–1.27) | **0.75** (150; 0.77–1.23) | 1.02 (555; 0.88–1.12) | 0.71 | 0.72 | 0.69 |
+| the same, at each mean | | | | 0.93 (336; 0.85–1.15) | 1.00 | 1.00 | 1.00 |
+
+The ranks behind the bins, from the start's eigenvalues $\mu$: at 30% the data hold nine
+tenths or more of the first 131 directions, half of the first 185, a tenth of the first 235;
+at 10%, of the first 185, 235 and 271. Within two standard deviations lie 94–99% of the
+target's nodes in every case.
+
+(1) **The best-resolved directions' bars hold from the start, at both levels.** 1.04 at 30%
+and 1.00 at 10%, with 184 and 231 degrees of freedom, where the top survey's 105 at 3% gave
+1.36. So the number of degrees of freedom is not what decides when the start's linearisation
+fails. At each draw's own mean they hold too (0.93, against 1.02 from the start on the same
+three draws): here there is no turn to correct. Why the turn that spoilt the top survey at 3%
+doesn't show here is untested. Its $\sigma^2 c$ is a quarter of the top survey's at 3% (5.1
+against 21), so a turn of the same size mixes in a quarter as much, and data from every side
+may hold their best-resolved directions more firmly as the model changes. `start_against_mean`
+could measure the turn only over the mean's 112 directions, fewer than the 185 the data hold
+nine tenths of, so it wasn't run.
+
+(2) **Between, the bars come out too wide: the errors are smaller than claimed.** At 30% the
+directions the data hold a tenth to a half of give 0.79, every draw below 1 (0.52 to 0.91); at
+10% both middle bins do, 0.62 and 0.71, every draw below 1 in both (0.40 to 0.89, 0.59 to
+0.82). At 10% the errors there are 0.79 and 0.84 times the claimed standard deviation, at 30%
+0.89. The further down the spectrum, the further below 1, and at the same claimed curvature
+the more so the larger $\sigma^2 c$: the directions with $\mu$ from 0.2 to 1.8 are the 30% case's 0.1–0.5 bin
+(0.79) and the 10% case's 0.5–0.9 bin (0.71). That is what curvature missing from the
+approximation does. A Nyström approximation is a lower bound on the operator, and along a
+direction where it claims $\mu$ and the data hold $\mu + \delta$ the errors' variance is
+$(1 + \sigma^2 c\mu)/(1 + \sigma^2 c(\mu + \delta))$ of the claim, which falls as
+$\sigma^2 c$ grows. And this approximation does leave curvature out. Its left-out trace times
+$\sigma^2 c$ bounds the degrees of freedom it misses at 71 at 30% and 642 at 10%, against at
+most 9.5 for the top survey's at 3%. Its eigenvalues fall from 16 at rank 131 to 0.025 at rank
+271, the middle bins' span, and come down to its shift, 0.0032, by rank 300, below which they
+say little. The approximation at each mean shows the same in excess: 128 products against 231
+degrees of freedom and a left-out trace near 15,500 (a bound of 77,000 to 81,000), and every
+node's error lies within its claimed standard deviation, the errors 0.12 to 0.24 of it in rms.
+Not tested: the exact curvature $u_i^T L^T G L u_i$ along the middle bins' directions against
+$\mu_i$, a product each (about 40 s of gauss's time), which would show $\delta$ itself.
+
+(3) **Node by node** the target's share within one standard deviation is 0.63–0.79 against
+68.3%. $v_s$'s bars are the widest (rms 0.88 and 0.80 of the claimed standard deviation, 0.74
+and 0.79 within one), most at 10%, as the middle bins are; $v_p$'s and $\rho$'s are about
+right (0.63 to 0.71).
+
+(4) **The mean fits as much of the noise as the posterior says it can.** The misfit at the
+truth exceeds $N$ by 346 on average, within the noise's own scatter ($\pm 1{,}245$), and at the
+mean the residual's excess, counted with the data's degrees of freedom, is the same to within
+24.
+
+**Decision.** The rule of 2026-12-23 changes. The degrees of freedom don't say when the
+start's bars fail: this survey's best-resolved bars hold at 10% with more of them than the top
+survey's data held at 3%, where those bars failed because their directions turned. So the test
+along the eigenvectors decides when to linearise at the mean, and it should run beside any
+posterior quoted. Where the approximation stops short of the
+data's curvature ($\sigma^2 c$ times its left-out trace not small against the degrees of
+freedom), its bars in the middle of the spectrum come out up to 1.27 times too wide in standard
+deviation: conservative, not dangerous, but upper bounds. For paper 2: quote $\sigma^2 c$ times
+the left-out trace beside every posterior, and take more products where it isn't small. Still
+to run: the exact curvature along the middle directions, and a start approximation of more
+products (1,536, about 17 hours on gauss) to see the middle bins come to 1.
+
+**Reproduce.** `just posterior-calibration edges_30` (8 h 20 min for the start's approximation
+on six of gauss's threads, kept in `out/posterior-calibration/start-edges-r768/`, then 4–8
+minutes a draw), then `edges_10` (10–14 minutes a draw) and
+`CALIBRATION_DRAWS=3 just posterior-calibration edges_10_map` (about 90 minutes a draw). The
+ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from any draw's
+`c`.
+
+## 2026-12-24 — The surveys on the cards: error bars under a free surface and under water, every survey in three parametrisations, and noise by level
+
+**Question.** The 2026-12-22 entry on these surveys left the runs that need a card or a day: the posteriors under a
+free surface and under water, the blocks and inversions in each parametrisation on the other
+surveys, noise at more levels and on the other surveys, and LOH.1 under water. Four questions.
+Do the free surface and the water cost the disk its error bars, and do the posterior's
+correlations follow the blocks? Do the three parametrisations rank alike on every survey? What
+does noise do at each level and on each survey? And what do an ocean-bottom survey's error bars
+look like on LOH.1, against the land survey's?
+
+**Method.** The study's code as that entry left it (`0eab992`), built once on gauss into
+one binary (sha256 `bf2ef1f7…`) and copied to noether. Three lanes took jobs one at a time:
+gauss's card, noether's card and two of gauss's threads, each giving way to other work on the
+machines. First, a check: noether's card ran `top_20_lbfgs_impedances` and gave the cloud CPU's
+history and models bit for bit (`check_impedances_bits`). The posteriors are the disk study's
+(`studies/hessian_posterior.rs`): 384 products of the Gauss–Newton Hessian under a prior of 10%
+smoothed over 80 m, at assumed noise of 1, 3, 10, 30 and 100% of each component's rms; LOH.1's
+are `loh1_posterior`'s, 768 products under 10% smoothed over 300 m. The noisy inversions take
+noise at a level of each component's rms, white in the band, from fixed seeds. Times on a card:
+an iteration of L-BFGS 6.5 s from the top, 65 s from every side; a posterior on the disk 1.3 to
+1.6 hours (11 and 13.5 s a product); the well surveys' blocks 21 and 24 minutes, every side's
+4 hours; LOH.1 under 225 m of water 7.3 hours (34 s a product). A Lamé inversion from every
+side took 4 hours on noether's card, a 2% disk under water 47 minutes on two of gauss's threads.
+
+**Results.** *The blocks on the other surveys.* At the start the cards give that entry's conversions
+exactly. At the truth, the coupling with density at the disk's centre:
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ |
+|---|---|---|---|
+| every side | 0.607 | −0.802 | −0.285 |
+| VSP | 0.628 | −0.804 | −0.275 |
+| crosswell | 0.143 | −0.919 | −0.764 |
+
+The 20% disk moves each by at most 0.09, and the order stays: the impedances couple most on
+all three, the Lamé parameters least from every side and in the VSP, the velocities least in
+the crosswell. Every side's block at the disk's right edge is its block at the top edge, to
+four figures in every parametrisation, as a quarter turn takes the survey and the disk into
+themselves. Its full block at the centre at the start has negative diagonals in $v_s$ (−0.237
+against Gauss–Newton's +0.309) and $\rho$ (−0.075 against +0.130): there the second-order part
+outweighs Gauss–Newton's.
+
+*The parametrisations on every survey* (L-BFGS, 200 iterations, 20% disk; $v_p$ error, $v_s$
+error and $\rho$ cross-talk within 200 m of the centre):
+
+| Survey | velocities | impedances | Lamé parameters |
+|---|---|---|---|
+| top | 0.680, 0.715, 0.473 | 0.780, 0.795, 0.382 | 1.236, 1.066, 0.956 |
+| top under a free surface | 0.640, 0.640, 0.341 | 0.768, 0.709, 0.340 | 1.253, 1.102, 1.007 |
+| seabed | 0.587, 0.694, 0.412 | 0.711, 0.776, 0.385 | 1.286, 1.146, 1.062 |
+| every side | 0.233, 0.150, 0.050 | 0.265, 0.160, 0.024 | 0.367, 0.188, 0.592 |
+
+The impedances cost the speeds on every survey ($v_p$ 14–21% worse, $v_s$ 7–12%). They cut
+density's cross-talk by 52% from every side, 19% from the top, 7% under water and not at all
+under a free surface, and that order isn't their coupling's: from every side they couple with
+density more than the velocities do (−0.74 against 0.60) and halve its cross-talk, under water
+they hardly couple at all (−0.01 against 0.78) and take 7% off. The 22 Dec entry's reading
+from the top, that the cross-talk ranks as the coupling does, holds on that survey alone; with
+the free surface's case there, the coupling at the centre at the start doesn't predict the
+cross-talk. The Lamé parameters turn away from the truth
+on the three reflection surveys (no error ever 2% below the start's), and converge from every
+side only slowly: $v_p$ reaches 1.64 at iteration 10 and density's cross-talk 1.30 at 50 before
+both fall, the misfit $3.6 \times 10^{-4}$ of the start's where the velocities' is
+$2.4 \times 10^{-6}$. That still says more about relative unknowns than about the coupling: the
+disk is +204% in $\lambda$.
+
+*A 2% disk* (the velocities, 200 iterations): $v_p$ error 0.748 from the top, 0.634 under a
+free surface, 0.723 under water and 0.245 from every side; $v_s$ 0.669, 0.540, 0.732 and 0.179;
+density's cross-talk 0.152, 0.152, 0.124 and 0.035, a third to a half of the 20% disk's on the
+reflection surveys and 0.7 of it from every side. The weak disk's speeds are no better
+recovered than the strong one's in 200 iterations (from the top and under water worse), so
+what is left at 20% is not its nonlinearity.
+
+*The posteriors at the start.* At the same assumed noise, the free surface and the water cost
+the disk most of what the top survey keeps:
+
+| Level | top | top under a free surface | seabed |
+|---|---|---|---|
+| largest eigenvalue (whitened) | 2120 | 3.09 | 8.17 |
+| degrees of freedom at 1% | 282 | 195 | 221 |
+| at 10% | 221 | 111 | 136 |
+| at 100% | 144 | 30 | 45 |
+| $v_s\rho$ correlation at the disk, 1% | −0.66 | −0.59 | −0.39 |
+| at 10% | −0.55 | −0.27 | −0.10 |
+
+The level is a fraction of each component's rms, and that rms is set by different waves: the
+direct and reflected waves from the top, the surface waves under a free surface, the water's
+reverberations under water. Next to the disk's own signal, 10% is noise of 0.14 of the signal's
+rms from the top, 3.6 times it under a free surface and 1.5 times under water (from the noisy
+runs' misfits at the truth). The surface's loss is that and no more: the noise's energy grows
+630 times against the top's and the largest eigenvalue falls 690 times. Under water it falls
+260 times for 110 times the noise: the water costs the disk more than its noise level does.
+The posterior's correlation between $v_s$ and $\rho$ is weaker under water at every level
+(−0.39 at 1% against the top's −0.66), where the blocks' coupling at the centre is nearly the
+top's (0.78 against 0.84): the posterior's correlations are the prior's as much as the data's
+wherever the data say little.
+
+*The posteriors at L-BFGS's model after 200 iterations* say how wrong the model still is only
+where the survey sees little. From the top the model's error is 30 times the error bar ($z$ rms
+29.7 for $v_p$ at 10%), and 10% noise in the data changes nothing (`top_final_n10`: 29.5 and 264
+degrees of freedom against 264). Under a free surface $z$ is 2.9 for $v_p$ and 0.9 for $\rho$,
+under water 5.7 and 1.5. The error left is the unconverged inversion's, not the noise's, and a
+linearised posterior can't see it. At the final models density comes apart in the posterior
+($|$correlation$|$ < 0.15). From every side, where 200 iterations do converge, the bars after a
+noisy inversion (`edges_final_n10`, 10% noise, 768 products) are the noise-free run's to three
+figures: at 10%, 286 degrees of freedom and error bars of 0.0107, 0.0049 and 0.021 in $v_p$,
+$v_s$ and $\rho$ at the target, as in the report's `posterior-edges-final`. The model's errors
+grew with the noise it fitted, and $z$ with them: 27.6, 44.8 and 7.3 rms against 21.5, 32.3 and
+2.4. The bars follow the model, which the noise barely moves, and say nothing of what the model
+has fitted. After an inversion that fitted the noise early (`surface_final_n10`, below) they
+mean nothing at all ($z$ 23 for $v_p$).
+
+*Noise by level.* From the top, 3, 10 and 30% leave the inversion where it was without noise:
+after 200 iterations $v_p$ 0.674, 0.675 and 0.676, $v_s$ 0.715, 0.719 and 0.734, density's
+cross-talk 0.472, 0.471 and 0.484 (none: 0.680, 0.715, 0.473), though at 30% the noise is 16%
+of the start's misfit and the misfit falls below the truth's at about iteration 100. Every side
+at 10% (noise 8.4% of the start's misfit) reaches the truth's misfit by about iteration 20 and
+goes on improving: $v_p$ is best at iteration 123 (0.263) and $v_s$ at 98 (0.181), against 0.233
+and 0.150 without noise, and after 200 they are 0.290 and 0.212 with density's cross-talk 0.149,
+three times the noise-free run's. Under a free surface 10% is 93% of the start's misfit: the
+misfit is below the truth's from about iteration 10, $v_p$ best at 41 (0.883), and after 200
+iterations the disk is gone under what was fitted ($v_p$ 1.625, $v_s$ 1.681, cross-talk 1.535).
+Under water (2026-12-22) the noise was 69% and $v_p$ was best at iteration 141. Every
+side at 3% (noise 0.8% of the start's misfit) is the noise-free run: $v_p$ 0.231, $v_s$ 0.153
+and cross-talk 0.066 after 200 iterations, still improving. At 30% (45% of the start's misfit)
+$v_s$ is best at iteration 30 (0.211) and $v_p$ at 54 (0.298), and from there the model is lost
+to the noise: 0.688, 0.477 and 0.401 after 200, while the misfit falls by another 0.1%. So noise
+hurts once the inversion has fitted what the target makes, and every iteration after that fits
+noise. From every side L-BFGS gets there in 20 to 100 iterations, so 10% costs a little after
+iteration 100 and 30% most of the result; from the top 200 iterations don't get there, so even
+30% (16% of the start's misfit) changes nothing; under a free surface the target makes less
+than a tenth of the misfit and the noise wins from iteration 10. The fraction of the start's
+misfit that is noise says how soon; whether 200 iterations have reached it says whether it
+matters.
+
+*LOH.1 under 225 m of water* (`loh1_seabed::shallow`, the posterior at the true model): the
+land survey's shots and receivers, 29,463 unknowns, a record 0.5 s longer (12.5% more data).
+Degrees of freedom at 1, 3, 10, 30 and 100% are 713, 652, 564, 465 and 327, against 617, 539,
+450, 358 and 238 on land, 15–37% more. Below the seabed the error bars are about half the land
+survey's in the rock's top kilometre (at 10%: $v_p$ 0.39–0.53, $v_s$ 0.52–0.64, $\rho$ 0.48–0.84
+of land's, depth for depth below the rock's top) and 0.6–0.8 of them deeper; 30% gives the same.
+The correlations follow land's within about 0.1 from 275 m down; at the seabed $v_p$ and $v_s$
+correlate positively (+0.15 and +0.30 at 25 and 75 m, land −0.26 and −0.11) and $v_s$ and $\rho$
+more strongly (−0.31 against −0.15). The same relative noise is a different noise: on land
+vertical forces on the free surface make Rayleigh waves that set each component's rms, as under
+the disk's free surface; under water the explosions send P waves alone. Not traced further.
+Under 1025 m of water (`loh1_seabed::deep`, a record of 5.5 s, 22% more data than under 225 m;
+9.2 hours, 43 s a product) the degrees of freedom are 731, 682, 602, 506 and 368. Depth for
+depth below the seabed, $v_p$'s error bars are 0.78–0.86 of the shallow case's from 200 m down,
+$v_s$'s 0.89–1.00 and $\rho$'s 0.91–1.07, about what the longer record buys (0.90 for 22% more
+data), a little more for $v_p$; the correlations follow the shallow case's within about 0.1,
+the $v_s\rho$ correlation at the seabed −0.43. The depth of the water changes the error bars
+little; being under water at all halves them.
+
+**Decision.** Compare surveys at noise relative to the target's own signal, not to the record:
+at the same fraction of the record's rms the free surface's surface waves and the water's
+reverberations make the noise 26 and 11 times the top survey's next to the disk. Report the
+fraction of the start's misfit that is noise with every noisy inversion, and stop by a rule,
+not a count: an inversion that converges goes on to fit the noise, at 30% from every side from
+iteration 30 to 54 on. The impedances buy
+less cross-talk with worse speeds on every survey, by amounts their coupling at the start
+doesn't predict, and the Lamé parameters need unknowns other than relative changes. A linearised posterior after an unconverged inversion understates the
+error by the inversion's own: read error bars at a model only once the inversion has converged.
+The bars after a converged noisy inversion are the noise-free one's, so they don't show the
+noise it fitted either.
+
+**Reproduce:** from the root, with `POSTERIOR_DEVICE=cuda` for a card: `just surveys <case>`
+for `vsp_psf`, `crosswell_psf`, `edges_psf`; `surface_start`, `seabed_start`,
+`surface_final`, `seabed_final`, `top_final_n10`, `seabed_final_n10`, `surface_final_n10`,
+`edges_final_n10` (`posterior.json`); `<survey>_20_lbfgs_impedances` and `_lame` for `edges`,
+`surface`, `seabed`; `surface_2_lbfgs`, `seabed_2_lbfgs`; `top_20_lbfgs_n3`, `_n30`,
+`edges_20_lbfgs_n3`, `_n10`, `_n30`, `surface_20_lbfgs_n10`; `just loh1-seabed shallow` and `deep`
+(`out/loh1-seabed/<case>/`, profiles by depth as `loh1_posterior`'s). The land survey's numbers
+are the report's `posterior-loh1`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -10577,6 +11187,13 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
+- **Newton at Métivier et al.'s contrast.** Two disks half again and twice as fast as the
+  background scatter enough to make the full Hessian indefinite and Gauss–Newton's curvature
+  five times too large, and still L-BFGS led at equal work (2026-12-23, "Newton where the
+  waves scatter many times"). Open: a pair five to thirteen times as fast, from a homogeneous
+  start, where Métivier et al. [@metivier2013] saw L-BFGS's line search fail and full Newton
+  converge; and whether a truncated Newton that follows the negative curvature, rather than
+  stopping at it, would use what the full Hessian knows there.
 - **LOH.1's limit, and the plain damping's default.** Settled by a second reference
   (2026-12-08): the organisers' file is about 2 ms late and 1.2–1.9% small with a signal
   before the arrival, SW4 converges to Axitra's traces, and the solver does once a
