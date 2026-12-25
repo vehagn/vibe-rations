@@ -479,3 +479,29 @@ which writes nothing for the report. The other tests are main's."""
 checked = """verification/identities, the one experiment that depends on it, was rerun on 23 Dec \
 2026 at e671dac: every file the committed one byte for byte apart from provenance.json."""
 
+
+[[change]]
+path = "src"
+before = "4ec459193d4fa3a4f309f12df63c592a32cabfc9"
+after = "2bbc4e456b0cfb2839d1e497f8970744da569773"
+commit = "d1ba6a8f38e3154699dcf3ae31c3ce26e077b43b"
+what = """PR 57, joined to main (the merge of main, at PR 56, into its branch): ocean-bottom \
+receiver gathers turned into shots by reciprocity (`vibe-rations gathers`: src/gathers.rs, \
+SEG-Y in src/segy.rs, the command in src/main.rs and src/cli.rs, src/maths.rs's exports), \
+and `extrude` reading Seismic Unix files, averaging Qp and Qs, and giving a hard seabed's \
+nodes the rock's averages where the mixed ones would be unphysical (src/section.rs, whose \
+SEG-Y reading now goes through src/segy.rs). Nothing that a run, a gradient, a Hessian \
+product or an inversion computes changed; Marmousi2's model files come out as they did. The \
+branch had recorded the same change from b739da86 (src at 60a0ae2f, commit aa608fe), which \
+main's entry for paper 2's change (PR 56) also starts from: that entry gave way to main's. \
+The two sides touch different files of src but src/lib.rs, where each adds its modules."""
+checked = """On 25 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+d1ba6a8, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. The whole test suite passed at the merge (634 tests, the web crate's among them), \
+the physics suite with PR 57's test. The branch's change alone was checked the same way from main's earlier src on 24 Dec \
+2026 at aa608fe and on 23 Dec 2026 at e671dac, with the same result."""
