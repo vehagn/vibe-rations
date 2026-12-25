@@ -10552,6 +10552,180 @@ minutes a draw), then `edges_10` (10–14 minutes a draw) and
 ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from any draw's
 `c`.
 
+## 2026-12-24 — The surveys on the cards: error bars under a free surface and under water, every survey in three parametrisations, and noise by level
+
+**Question.** The 2026-12-22 entry on these surveys left the runs that need a card or a day: the posteriors under a
+free surface and under water, the blocks and inversions in each parametrisation on the other
+surveys, noise at more levels and on the other surveys, and LOH.1 under water. Four questions.
+Do the free surface and the water cost the disk its error bars, and do the posterior's
+correlations follow the blocks? Do the three parametrisations rank alike on every survey? What
+does noise do at each level and on each survey? And what do an ocean-bottom survey's error bars
+look like on LOH.1, against the land survey's?
+
+**Method.** The study's code as that entry left it (`0eab992`), built once on gauss into
+one binary (sha256 `bf2ef1f7…`) and copied to noether. Three lanes took jobs one at a time:
+gauss's card, noether's card and two of gauss's threads, each giving way to other work on the
+machines. First, a check: noether's card ran `top_20_lbfgs_impedances` and gave the cloud CPU's
+history and models bit for bit (`check_impedances_bits`). The posteriors are the disk study's
+(`studies/hessian_posterior.rs`): 384 products of the Gauss–Newton Hessian under a prior of 10%
+smoothed over 80 m, at assumed noise of 1, 3, 10, 30 and 100% of each component's rms; LOH.1's
+are `loh1_posterior`'s, 768 products under 10% smoothed over 300 m. The noisy inversions take
+noise at a level of each component's rms, white in the band, from fixed seeds. Times on a card:
+an iteration of L-BFGS 6.5 s from the top, 65 s from every side; a posterior on the disk 1.3 to
+1.6 hours (11 and 13.5 s a product); the well surveys' blocks 21 and 24 minutes, every side's
+4 hours; LOH.1 under 225 m of water 7.3 hours (34 s a product). A Lamé inversion from every
+side took 4 hours on noether's card, a 2% disk under water 47 minutes on two of gauss's threads.
+
+**Results.** *The blocks on the other surveys.* At the start the cards give that entry's conversions
+exactly. At the truth, the coupling with density at the disk's centre:
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ |
+|---|---|---|---|
+| every side | 0.607 | −0.802 | −0.285 |
+| VSP | 0.628 | −0.804 | −0.275 |
+| crosswell | 0.143 | −0.919 | −0.764 |
+
+The 20% disk moves each by at most 0.09, and the order stays: the impedances couple most on
+all three, the Lamé parameters least from every side and in the VSP, the velocities least in
+the crosswell. Every side's block at the disk's right edge is its block at the top edge, to
+four figures in every parametrisation, as a quarter turn takes the survey and the disk into
+themselves. Its full block at the centre at the start has negative diagonals in $v_s$ (−0.237
+against Gauss–Newton's +0.309) and $\rho$ (−0.075 against +0.130): there the second-order part
+outweighs Gauss–Newton's.
+
+*The parametrisations on every survey* (L-BFGS, 200 iterations, 20% disk; $v_p$ error, $v_s$
+error and $\rho$ cross-talk within 200 m of the centre):
+
+| Survey | velocities | impedances | Lamé parameters |
+|---|---|---|---|
+| top | 0.680, 0.715, 0.473 | 0.780, 0.795, 0.382 | 1.236, 1.066, 0.956 |
+| top under a free surface | 0.640, 0.640, 0.341 | 0.768, 0.709, 0.340 | 1.253, 1.102, 1.007 |
+| seabed | 0.587, 0.694, 0.412 | 0.711, 0.776, 0.385 | 1.286, 1.146, 1.062 |
+| every side | 0.233, 0.150, 0.050 | 0.265, 0.160, 0.024 | 0.367, 0.188, 0.592 |
+
+The impedances cost the speeds on every survey ($v_p$ 14–21% worse, $v_s$ 7–12%). They cut
+density's cross-talk by 52% from every side, 19% from the top, 7% under water and not at all
+under a free surface, and that order isn't their coupling's: from every side they couple with
+density more than the velocities do (−0.74 against 0.60) and halve its cross-talk, under water
+they hardly couple at all (−0.01 against 0.78) and take 7% off. The 22 Dec entry's reading
+from the top, that the cross-talk ranks as the coupling does, holds on that survey alone; with
+the free surface's case there, the coupling at the centre at the start doesn't predict the
+cross-talk. The Lamé parameters turn away from the truth
+on the three reflection surveys (no error ever 2% below the start's), and converge from every
+side only slowly: $v_p$ reaches 1.64 at iteration 10 and density's cross-talk 1.30 at 50 before
+both fall, the misfit $3.6 \times 10^{-4}$ of the start's where the velocities' is
+$2.4 \times 10^{-6}$. That still says more about relative unknowns than about the coupling: the
+disk is +204% in $\lambda$.
+
+*A 2% disk* (the velocities, 200 iterations): $v_p$ error 0.748 from the top, 0.634 under a
+free surface, 0.723 under water and 0.245 from every side; $v_s$ 0.669, 0.540, 0.732 and 0.179;
+density's cross-talk 0.152, 0.152, 0.124 and 0.035, a third to a half of the 20% disk's on the
+reflection surveys and 0.7 of it from every side. The weak disk's speeds are no better
+recovered than the strong one's in 200 iterations (from the top and under water worse), so
+what is left at 20% is not its nonlinearity.
+
+*The posteriors at the start.* At the same assumed noise, the free surface and the water cost
+the disk most of what the top survey keeps:
+
+| Level | top | top under a free surface | seabed |
+|---|---|---|---|
+| largest eigenvalue (whitened) | 2120 | 3.09 | 8.17 |
+| degrees of freedom at 1% | 282 | 195 | 221 |
+| at 10% | 221 | 111 | 136 |
+| at 100% | 144 | 30 | 45 |
+| $v_s\rho$ correlation at the disk, 1% | −0.66 | −0.59 | −0.39 |
+| at 10% | −0.55 | −0.27 | −0.10 |
+
+The level is a fraction of each component's rms, and that rms is set by different waves: the
+direct and reflected waves from the top, the surface waves under a free surface, the water's
+reverberations under water. Next to the disk's own signal, 10% is noise of 0.14 of the signal's
+rms from the top, 3.6 times it under a free surface and 1.5 times under water (from the noisy
+runs' misfits at the truth). The surface's loss is that and no more: the noise's energy grows
+630 times against the top's and the largest eigenvalue falls 690 times. Under water it falls
+260 times for 110 times the noise: the water costs the disk more than its noise level does.
+The posterior's correlation between $v_s$ and $\rho$ is weaker under water at every level
+(−0.39 at 1% against the top's −0.66), where the blocks' coupling at the centre is nearly the
+top's (0.78 against 0.84): the posterior's correlations are the prior's as much as the data's
+wherever the data say little.
+
+*The posteriors at L-BFGS's model after 200 iterations* say how wrong the model still is only
+where the survey sees little. From the top the model's error is 30 times the error bar ($z$ rms
+29.7 for $v_p$ at 10%), and 10% noise in the data changes nothing (`top_final_n10`: 29.5 and 264
+degrees of freedom against 264). Under a free surface $z$ is 2.9 for $v_p$ and 0.9 for $\rho$,
+under water 5.7 and 1.5. The error left is the unconverged inversion's, not the noise's, and a
+linearised posterior can't see it. At the final models density comes apart in the posterior
+($|$correlation$|$ < 0.15). From every side, where 200 iterations do converge, the bars after a
+noisy inversion (`edges_final_n10`, 10% noise, 768 products) are the noise-free run's to three
+figures: at 10%, 286 degrees of freedom and error bars of 0.0107, 0.0049 and 0.021 in $v_p$,
+$v_s$ and $\rho$ at the target, as in the report's `posterior-edges-final`. The model's errors
+grew with the noise it fitted, and $z$ with them: 27.6, 44.8 and 7.3 rms against 21.5, 32.3 and
+2.4. The bars follow the model, which the noise barely moves, and say nothing of what the model
+has fitted. After an inversion that fitted the noise early (`surface_final_n10`, below) they
+mean nothing at all ($z$ 23 for $v_p$).
+
+*Noise by level.* From the top, 3, 10 and 30% leave the inversion where it was without noise:
+after 200 iterations $v_p$ 0.674, 0.675 and 0.676, $v_s$ 0.715, 0.719 and 0.734, density's
+cross-talk 0.472, 0.471 and 0.484 (none: 0.680, 0.715, 0.473), though at 30% the noise is 16%
+of the start's misfit and the misfit falls below the truth's at about iteration 100. Every side
+at 10% (noise 8.4% of the start's misfit) reaches the truth's misfit by about iteration 20 and
+goes on improving: $v_p$ is best at iteration 123 (0.263) and $v_s$ at 98 (0.181), against 0.233
+and 0.150 without noise, and after 200 they are 0.290 and 0.212 with density's cross-talk 0.149,
+three times the noise-free run's. Under a free surface 10% is 93% of the start's misfit: the
+misfit is below the truth's from about iteration 10, $v_p$ best at 41 (0.883), and after 200
+iterations the disk is gone under what was fitted ($v_p$ 1.625, $v_s$ 1.681, cross-talk 1.535).
+Under water (2026-12-22) the noise was 69% and $v_p$ was best at iteration 141. Every
+side at 3% (noise 0.8% of the start's misfit) is the noise-free run: $v_p$ 0.231, $v_s$ 0.153
+and cross-talk 0.066 after 200 iterations, still improving. At 30% (45% of the start's misfit)
+$v_s$ is best at iteration 30 (0.211) and $v_p$ at 54 (0.298), and from there the model is lost
+to the noise: 0.688, 0.477 and 0.401 after 200, while the misfit falls by another 0.1%. So noise
+hurts once the inversion has fitted what the target makes, and every iteration after that fits
+noise. From every side L-BFGS gets there in 20 to 100 iterations, so 10% costs a little after
+iteration 100 and 30% most of the result; from the top 200 iterations don't get there, so even
+30% (16% of the start's misfit) changes nothing; under a free surface the target makes less
+than a tenth of the misfit and the noise wins from iteration 10. The fraction of the start's
+misfit that is noise says how soon; whether 200 iterations have reached it says whether it
+matters.
+
+*LOH.1 under 225 m of water* (`loh1_seabed::shallow`, the posterior at the true model): the
+land survey's shots and receivers, 29,463 unknowns, a record 0.5 s longer (12.5% more data).
+Degrees of freedom at 1, 3, 10, 30 and 100% are 713, 652, 564, 465 and 327, against 617, 539,
+450, 358 and 238 on land, 15–37% more. Below the seabed the error bars are about half the land
+survey's in the rock's top kilometre (at 10%: $v_p$ 0.39–0.53, $v_s$ 0.52–0.64, $\rho$ 0.48–0.84
+of land's, depth for depth below the rock's top) and 0.6–0.8 of them deeper; 30% gives the same.
+The correlations follow land's within about 0.1 from 275 m down; at the seabed $v_p$ and $v_s$
+correlate positively (+0.15 and +0.30 at 25 and 75 m, land −0.26 and −0.11) and $v_s$ and $\rho$
+more strongly (−0.31 against −0.15). The same relative noise is a different noise: on land
+vertical forces on the free surface make Rayleigh waves that set each component's rms, as under
+the disk's free surface; under water the explosions send P waves alone. Not traced further.
+Under 1025 m of water (`loh1_seabed::deep`, a record of 5.5 s, 22% more data than under 225 m;
+9.2 hours, 43 s a product) the degrees of freedom are 731, 682, 602, 506 and 368. Depth for
+depth below the seabed, $v_p$'s error bars are 0.78–0.86 of the shallow case's from 200 m down,
+$v_s$'s 0.89–1.00 and $\rho$'s 0.91–1.07, about what the longer record buys (0.90 for 22% more
+data), a little more for $v_p$; the correlations follow the shallow case's within about 0.1,
+the $v_s\rho$ correlation at the seabed −0.43. The depth of the water changes the error bars
+little; being under water at all halves them.
+
+**Decision.** Compare surveys at noise relative to the target's own signal, not to the record:
+at the same fraction of the record's rms the free surface's surface waves and the water's
+reverberations make the noise 26 and 11 times the top survey's next to the disk. Report the
+fraction of the start's misfit that is noise with every noisy inversion, and stop by a rule,
+not a count: an inversion that converges goes on to fit the noise, at 30% from every side from
+iteration 30 to 54 on. The impedances buy
+less cross-talk with worse speeds on every survey, by amounts their coupling at the start
+doesn't predict, and the Lamé parameters need unknowns other than relative changes. A linearised posterior after an unconverged inversion understates the
+error by the inversion's own: read error bars at a model only once the inversion has converged.
+The bars after a converged noisy inversion are the noise-free one's, so they don't show the
+noise it fitted either.
+
+**Reproduce:** from the root, with `POSTERIOR_DEVICE=cuda` for a card: `just surveys <case>`
+for `vsp_psf`, `crosswell_psf`, `edges_psf`; `surface_start`, `seabed_start`,
+`surface_final`, `seabed_final`, `top_final_n10`, `seabed_final_n10`, `surface_final_n10`,
+`edges_final_n10` (`posterior.json`); `<survey>_20_lbfgs_impedances` and `_lame` for `edges`,
+`surface`, `seabed`; `surface_2_lbfgs`, `seabed_2_lbfgs`; `top_20_lbfgs_n3`, `_n30`,
+`edges_20_lbfgs_n3`, `_n10`, `_n30`, `surface_20_lbfgs_n10`; `just loh1-seabed shallow` and `deep`
+(`out/loh1-seabed/<case>/`, profiles by depth as `loh1_posterior`'s). The land survey's numbers
+are the report's `posterior-loh1`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
