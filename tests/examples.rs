@@ -1,7 +1,7 @@
-//! Every configuration in `examples/` and `examples/marmousi2/` parses and sets up, without
-//! warnings, as its plan (`memory::preview`) says. Marmousi2's model files are made by `just
-//! marmousi2`, not kept in the repository: until they are, the configurations that need them
-//! are only parsed.
+//! Every configuration in `examples/`, `examples/marmousi2/` and `examples/go_3d_obs/` parses
+//! and sets up, without warnings, as its plan (`memory::preview`) says. Marmousi2's model files
+//! are made by `just marmousi2` and GO_3D_OBS's by `just go-3d-obs`, not kept in the
+//! repository: until they are, the configurations that need them are only parsed.
 
 use std::fs;
 use std::path::Path;
@@ -12,8 +12,9 @@ use vibe_rations::memory;
 use vibe_rations::model::Files;
 use vibe_rations::simulation::Simulation;
 
-/// Checks every configuration in `dir`; returns how many there were and how many set up.
-fn check(dir: &Path) -> (usize, usize) {
+/// Checks every configuration in `dir`, whose model files the recipe `just` names makes;
+/// returns how many there were and how many set up.
+fn check(dir: &Path, just: &str) -> (usize, usize) {
     let (mut seen, mut set_up) = (0, 0);
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -28,7 +29,7 @@ fn check(dir: &Path) -> (usize, usize) {
                 .any(|f| !dir.join(f).exists())
         {
             eprintln!(
-                "{}: no model files; `just marmousi2` makes them",
+                "{}: no model files; `just {just}` makes them",
                 path.display()
             );
             continue;
@@ -104,7 +105,7 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
 #[test]
 fn every_example_sets_up_cleanly() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let (seen, set_up) = check(&dir);
+    let (seen, set_up) = check(&dir, "marmousi2");
     // The explosions, the layered ones and the sphere inversion need no files, the three
     // Marmousi2 ones do.
     assert!(seen >= 8 && set_up >= 5, "{seen} examples, {set_up} set up");
@@ -157,7 +158,13 @@ fn every_example_says_what_to_look_for() {
 #[test]
 fn the_marmousi2_examples_parse_and_set_up_once_made() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/marmousi2");
-    assert_eq!(check(&dir).0, 27);
+    assert_eq!(check(&dir, "marmousi2").0, 27);
+}
+
+#[test]
+fn the_go_3d_obs_examples_parse_and_set_up_once_made() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/go_3d_obs");
+    assert_eq!(check(&dir, "go-3d-obs").0, 4);
 }
 
 /// Marmousi2's 2D section run on well past its 4 s drains and stays drained (ignored: about

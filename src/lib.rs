@@ -18,6 +18,7 @@ pub mod cpml;
 pub mod cuda;
 pub mod fd;
 pub mod fft;
+pub mod gathers;
 pub mod gradient;
 pub mod grid;
 pub mod hessian;
@@ -36,6 +37,7 @@ pub mod receiver;
 pub mod remote;
 pub(crate) mod replay;
 pub mod section;
+pub mod segy;
 #[cfg(feature = "cli")]
 pub mod server;
 pub mod shots;

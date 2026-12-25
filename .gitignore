@@ -10,6 +10,7 @@ __pycache__/
 # Downloaded models (`just marmousi2`), and the model files made from them
 /data
 /examples/marmousi2/*/
+/examples/go_3d_obs/*/
 /examples/marmousi-l2/15m/
 /examples/marmousi-l2/15m-smooth/
 /examples/overthrust-l2/*/

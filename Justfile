@@ -405,6 +405,13 @@ gradient config observed *args:
 invert config *args:
     cargo run --release -- invert {{ config }} {{ args }}
 
+# Turns SEG-Y receiver gathers (an ocean-bottom seismometer's, a trace a shot) into an
+# inversion's shots by reciprocity, each OBS a source and the shots receivers of pressure, as
+# the manifest says, e.g. `just gathers obs/gathers.toml --out out/obs`
+[group("simulate")]
+gathers manifest *args:
+    cargo run --release -- gathers {{ manifest }} {{ args }}
+
 # Fetches Marmousi2 (Martin, Wiley & Marfurt 2006; vp, vs and density as SEG-Y, 467 MB) into
 # data/marmousi2 unless it is there, checks it, and makes the model files examples/marmousi2
 # and the Marmousi2 examples use: sections of the whole model at 25 and 50 m, and of its
@@ -413,6 +420,15 @@ invert config *args:
 marmousi2:
     examples/marmousi2/fetch.sh
     examples/marmousi2/convert.sh
+
+# Fetches GO_3D_OBS's 2D samples (Górszczyk & Operto 2021; five inlines of vp, vs, rho, Qp and
+# Qs as Seismic Unix files, 842 MB, CC BY-NC-SA 4.0: never committed) into data/go_3d_obs
+# unless they are there, checks them, and makes the model files of its central inline that
+# examples/go_3d_obs uses (examples/go_3d_obs/convert.sh lists them)
+[group("simulate")]
+go-3d-obs:
+    examples/go_3d_obs/fetch.sh
+    examples/go_3d_obs/convert.sh
 
 # A Marmousi2 inversion study (after `just marmousi2`; studies/marmousi2_study.rs): `misfit_by_arrival`,
 # `misfit_by_mute`, `l2`, `l2_checkpointed`, `frequency_stages`, `time_shifts_then_l2`,

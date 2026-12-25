@@ -9361,6 +9361,140 @@ built. Gullfaks's 2D sections go on a CPU, not a card.
 VIBE_RATIONS_REPORT_RAW=out/section-posterior-dense just section-posterior gullfaks_1500`,
 and likewise `gullfaks_750` and `gullfaks_2250` (10–21 h each on a CPU).
 
+## 2026-12-22 — Ocean-bottom receiver gathers by reciprocity
+
+**Question.** Paper 3 inverts ocean-bottom data: an OBS line records thousands of airgun
+shots at tens of seismometers, delivered as receiver gathers (a SEG-Y file an OBS and
+component, a trace a shot), as JAMSTEC's database and the group's Japan Trench line
+[@kakhkhorov2024] have them. An inversion steps a run a shot and needs the same receivers
+for every shot, so each OBS must become a source and every airgun shot a receiver of
+pressure [@aki2002, §2.3]. How exactly does the solver's discrete scheme keep reciprocity
+for the two pairs a gather needs (a hydrophone's pressure against an explosion, a
+geophone's velocity against a force), where must the OBS sit for it to hold, and can a
+reader take a gather through SEG-Y to an inversion's shot without losing it?
+
+**Method.** In the solver's conventions (z down, $p = -\operatorname{tr}\sigma/3$), with
+the airgun an explosion of moment rate $w$ at $A$ and the OBS at $B$: the hydrophone's
+$p_B = (K_B/K_A)\, p_A$ of an explosion $w$ at $B$, and a geophone's $v_i(B) = -p_A/K_A$ of
+a force $w$ along $i$ at $B$. Pairs of 2D runs on 201 × 81 nodes at 10 m (and 401 × 161 at
+5 m), water ($v_p$ 1500 m/s, $\rho$ 1030) to 300 m over rock (2500, 1200, 2100), a free
+surface, 1.2 s: the airgun at $x$ = 600 m, 10 m (or 100 m) deep, the OBS at $x$ = 1400 m,
+5 m above the seabed between nodes (295 m) or 20 m into the rock on a node (320 m). The
+velocities a run records at sample $m$ are of time $(m + \tfrac12)\Delta t$, the pressure of
+$(m + 1)\Delta t$ (the stresses'), so the geophone's pair is compared after an exact shift
+of half a sample (by FFT), over the first 0.8 of the record. Then end to end
+(`receiver_gathers_become_the_reciprocal_runs_shots`): five airgun shots run the field's
+way round, recorded every 2 ms by an OBS 50 m above the seabed, written as two SEG-Y
+gathers (positions in centimetres along a line at an angle on the map, shuffled), read by
+`vibe-rations gathers`'s code and resampled to the reciprocal run's 0.5 ms steps, against
+that run.
+
+**Results.** *The pairs in the scheme.* The geophone's holds wherever the OBS is: within
+$1.2$–$1.5 \times 10^{-5}$ of the peak at 295 m on 10 m (with and without the time-dispersion
+transform, the airgun at 10 or 100 m), $2.6 \times 10^{-5}$ on 5 m, $3.4 \times 10^{-5}$ at
+320 m. (A first comparison that aligned the half step by averaging two samples gave
+$3.1 \times 10^{-3}$ and $4.2 \times 10^{-4}$, falling with the step: the averaging's error,
+not the scheme's.) The hydrophone's holds where the bulk modulus is the same over the nodes
+each explosion spreads over: at 320 m on a node the best scale is 3.9236, $K_B/K_A$ of rock
+over water to five figures, and the traces agree to $1.1 \times 10^{-6}$; at 295 m between
+nodes the best scale is 0.676 and the traces still differ by 11.6% of the peak, as the
+explosion at $B$ spreads over water and rock (the seabed's nodes cell-averaged). *End to
+end*, first 5% for the farthest shot: its arrival came at 0.95 s of a 1 s record and the
+field's record ended there too, so the interpolation's kernel was cut short over the last
+16 samples; field records that run on past the run's, as a field's do, ended that. Then the
+traces agreed to $3.4 \times 10^{-5}$ (hydrophone) and $2.7 \times 10^{-5}$ (geophone), at a
+scale of 1.00002 for every trace: the resampling's ripple. A sinc under a Hann window
+reaching 16 samples changes a 10 Hz Ricker taken from 2 ms to 0.5 ms by $-3.5 \times
+10^{-5}$ in amplitude, the window's sidelobes reaching the pass band; under a Kaiser window
+the change is $3.2 \times 10^{-5}$ at $\beta = 8$, $3.1 \times 10^{-6}$ at 10, $7 \times
+10^{-8}$ at 12 and $-6 \times 10^{-8}$ at 14, the pass band narrowing from about 0.8 to 0.72
+of the cut-off. With $\beta = 12$ and each output divided by its weights' sum (a constant
+then passes exactly) the end-to-end traces agree to $1.6 \times 10^{-6}$ and $2.8 \times
+10^{-6}$ of the peak. With the time-dispersion transform on they agree to $2.5$–$5.2 \times
+10^{-4}$ for the four shots arriving before 0.8 s and 5–10% for the one at 0.95 s: in 2D the
+un-warp spreads a record's cut end over it [@koene2018], and the two runs end at different
+times.
+
+**Decision.** `vibe-rations gathers` (`src/gathers.rs`, on `src/segy.rs`) turns receiver
+gathers into shots this way: a hydrophone's gather an explosion at its OBS, a vertical
+geophone's a force down, a radial one's a force along the line, every airgun shot a receiver
+of pressure, the constants and the airgun's signature left to each source's wavelet. Points
+go on the line by their geodesic distances on WGS 84 [@vincenty1975]; traces are sampled at
+the run's times with the Kaiser window at $\beta = 12$. It warns when a hydrophone's OBS lies
+between nodes: give it a node in the water. Not done, and needed before field data:
+`live.npy` marks the shots a gather lacks or has dead, but the misfit doesn't read it, so
+L2 would fit zeros there; a source that is pressure's own transpose (a volume injection)
+would let a hydrophone sit on the seabed; the wavelet is still a Ricker or a Gaussian, not
+estimated from the data; and an inversion holds every shot's observed traces, 10.5 GiB for
+75 OBS of 2,500 shots, 60 s at 4 ms.
+
+**Reproduce.** `cargo test --release --test physics receiver_gathers -- --nocapture` (the
+end to end, 10 s), `cargo test --release --lib gathers` (the geodesic against Vincenty's
+Flinders Peak–Buninyong line, places along and across a line, coordinate units, the
+interpolator), `cargo test --release --test cli gathers` (the command). The pairs: run
+the configuration above with an explosion at the airgun recording `vz` and `p` at the OBS,
+then a force down and an explosion at the OBS recording `p` at the airgun.
+
+## 2026-12-22 — GO_3D_OBS: an ocean-bottom line to stand in for field data
+
+**Question.** Until the Japan Trench data come, can GO_3D_OBS [@gorszczyk2021] stand in for
+them, and what does a 2D ocean-bottom line through it cost the solver?
+
+**Method.** Its 2D samples (five inlines 25 km apart of $v_p$, $v_s$, $\rho$, $Q_p$ and $Q_s$,
+Seismic Unix files, 842 MB, their SHA-256 the authors' own) read by `extrude`, which now
+takes Seismic Unix files and the quality factors. The central inline (2001, $y = 50$ km),
+175 km along dip and 30 km deep at 25 m, averaged onto 50 m nodes and kept at 25 m. A line
+the field's way turned round: 29 OBS 6 km apart, as on the Japan Trench line
+[@kakhkhorov2024], each an explosion on the last node of water above the seabed, and 856
+airgun shots 200 m apart, 10 m down (our assumption), as receivers of pressure; a Ricker of
+0.8 Hz (1.6 Hz at 25 m), 60 s, the time error removed, the bottom layer's $\alpha$ at
+5 Hz; at 50 m the time step (2.6 ms), the layers' speed and the operator's band pinned alike
+in the true model and the start, so their traces share their sampling. Sized with `plan` and `memory --invert`; one OBS, over the trench under 7.9 km of
+water, run for 60 s at 50 m with $Q$ on four cloud cores.
+
+**Results.** *Averaging*: the first 50 m extrusion was refused, a node at the seabed coming
+out at $v_p$ 1581 m/s and $v_s$ 1369 m/s, a negative $\lambda$. The seabed is hard ($v_s/v_p$
+0.43 in the rock under the water): with a third of its cell water, the water's compliance
+lowers the node's P modulus while its S modulus is the rock's alone. 25 of the inline's
+2.1 M nodes are so; they now take the rock's averages alone, and only they, so Marmousi2's
+soft seabed and its files are unchanged. $1/Q$ is averaged with the compliances as weights,
+the loss of the harmonic mean of the complex moduli to first order and the solver's rule at
+an interface. No sample of GO_3D_OBS lets its bulk modulus amplify (the least margin
+$1/Q_p - \frac43 (v_s/v_p)^2/Q_s$ is $1.7 \times 10^{-3}$), but 1537 averaged nodes did,
+the water's $Q$ of 10000 diluting a seabed node's P loss while its S loss is the rock's;
+their $1/Q_p$ is raised to the shear part. At 50 m $v_s$ runs from 474 m/s, $Q_s$ from 11.5;
+at 25 m from 445 m/s and 10.8. *Cost*, 29 shots and 856 receivers, 60 s:
+
+| Grid | Highest frequency | $Q$ | Steps | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
+|---|---|---|---|---|---|---|---|---|
+| 50 m | 2.0 Hz | no | 23,077 | $4.9 \times 10^{10}$ | 2.5 GiB rebuilt | 0.75 GiB rebuilt | 5.1 GiB | 7.1 GiB |
+| 50 m | 2.0 Hz | yes | 23,077 | $4.9 \times 10^{10}$ | 23 GiB | 12 GiB | 26 GiB | 12 GiB |
+| 25 m | 4.0 Hz | no | 45,172 | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
+| 25 m | 4.0 Hz | yes | 45,305 | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
+
+The gradients' memory is the true model's, the inversions' at 50 m `line.toml`'s smoothed
+start's (a few percent apart). With the time error kept (the earlier sizing's layered
+stand-in) a run took 2.7 times the steps. *The run*, before the time step was pinned
+(2.66 ms, 22,566 steps): 571 s at 83 Mcell/s; the peak $|v|$ fell from $2.9 \times 10^{-4}$ m/s at
+5 s to $1.4 \times 10^{-5}$ at 58 s, with nothing growing in the layers.
+
+**Decision.** `just go-3d-obs` fetches and converts it (`examples/go_3d_obs/`, the data and
+model files git-ignored: CC BY-NC-SA 4.0); `line-true.toml` makes the stand-in's data,
+`line.toml` inverts them for $v_p$ and $v_s$ with $Q$ held; `elastic-true.toml` and
+`elastic.toml` are the same without $Q$. At 50 m an elastic stand-in fits the GTX 1080s
+(7.1 GiB replayed, 0.75 rebuilt); one with $Q$ fits only gauss's memory, on its CPU. The
+elastic stand-in goes first, on the cards, the run with $Q$ after (the coordinator's pick,
+22 Dec). Not chosen yet: the start (smoothed over 2 km, $v_s$ under the seabed starts at
+1116 m/s against 474, so the slow sediments' waves will skip cycles), mutes, stages, the
+misfit, and holding the water's $v_p$ below a seabed that isn't flat (`fixed_above` is a
+depth).
+
+**Reproduce.** `just go-3d-obs` (about 3 minutes after the download), then `vibe-rations
+plan` and `vibe-rations memory --invert` on the two configurations; the 25 m rows with
+`points = [7001, 1, 1201]`, `spacing = 25.0`, `pml_width = 40`, 25m/'s files and a 1.6 Hz
+Ricker, the elastic rows without `qp` and `qs`. The run: `line-true.toml` with the OBS at
+123 km alone.
+
 ## 2026-12-22 — The line search's first trial as the gradient run
 
 **Question.** An iteration of an inversion is a line search and the gradient where it ends.

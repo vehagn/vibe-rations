@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
 use vibe_rations::cli::{
-    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GpuDriver, GpusArgs, GradientArgs, InvertArgs,
-    MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
+    CheckArgs, Cli, Command, ExtrudeArgs, GathersArgs, Gpu, GpuDriver, GpusArgs, GradientArgs,
+    InvertArgs, MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
 };
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -19,7 +19,7 @@ use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::slabs::Split;
 use vibe_rations::speed::{self, Speed};
-use vibe_rations::{machine, memory, remote, section, server, simd};
+use vibe_rations::{gathers, machine, memory, remote, section, server, simd};
 
 fn main() -> ExitCode {
     match run() {
@@ -56,6 +56,7 @@ fn run() -> Result<()> {
         Command::Remote(args) => remote(args),
         Command::Memory(args) => memory(args),
         Command::Extrude(args) => extrude(args),
+        Command::Gathers(args) => gathers(args),
         Command::Worker(args) => worker(args),
         Command::Invert(args) => invert(args),
         Command::Gradient(args) => gradient(args),
@@ -456,11 +457,93 @@ fn memory(args: MemoryArgs) -> Result<()> {
 }
 
 /// Makes model files from a 2D section in SEG-Y files.
+/// Receiver gathers to an inversion's shots (crate::gathers).
+fn gathers(args: GathersArgs) -> Result<()> {
+    let GathersArgs { manifest, out } = args;
+    let m = gathers::Manifest::load(&manifest)?;
+    let base = base(&manifest);
+    let survey = gathers::survey(&m, base)?;
+    let (n, samples) = (survey.shots.len(), survey.times.len());
+    let interval = survey
+        .times
+        .get(1)
+        .map_or(survey.dt, |t| t - survey.times[0]);
+    eprintln!(
+        "{} gathers, {n} shots along {:.1} km of line; the OBS up to {:.0} m from it, the shots \
+         up to {:.0} m",
+        survey.stations.len(),
+        survey.line.length / 1e3,
+        survey
+            .stations
+            .iter()
+            .fold(0.0, |m: f64, s| m.max(s.across.abs())),
+        survey
+            .shots
+            .iter()
+            .fold(0.0, |m: f64, s| m.max(s.across.abs())),
+    );
+    let spread = survey.shots.iter().fold(0.0, |m: f64, s| m.max(s.spread));
+    if spread > 1.0 {
+        eprintln!("warning: the gathers put one shot up to {spread:.1} m apart");
+    }
+    let bytes = 4 * n as u64 * samples as u64;
+    eprintln!(
+        "{samples} samples {:.3} ms apart (dt {:.4} ms): {} a shot, {} for all {} \
+         (an inversion holds them all)",
+        interval * 1e3,
+        survey.dt * 1e3,
+        memory::human(bytes),
+        memory::human(bytes * survey.stations.len() as u64),
+        survey.stations.len()
+    );
+    for w in &survey.warnings {
+        eprintln!("warning: {w}");
+    }
+    let observed = out.join("observed");
+    let mut dead = Vec::with_capacity(survey.stations.len());
+    for (g, station) in survey.stations.iter().enumerate() {
+        let shot = gathers::shot(&m, base, &survey, g)?;
+        gathers::write_shot(&observed.join(shot_dir(g)), &survey, &shot)?;
+        let live = shot.live.iter().filter(|&&l| l > 0.0).count();
+        eprintln!(
+            "{}: {} {} at x {:.0} m, z {:.0} m: {live} of {n} shots{}{}",
+            shot_dir(g),
+            station.name,
+            station.component.name(),
+            station.position[0],
+            station.position[2],
+            match shot.dead {
+                0 => String::new(),
+                d => format!(", {d} dead or silent"),
+            },
+            match station.repeated {
+                0 => String::new(),
+                r => format!(", {r} repeated"),
+            },
+        );
+        dead.push(shot.dead);
+    }
+    std::fs::write(out.join("survey.toml"), &survey.toml)
+        .with_context(|| format!("writing {}", out.join("survey.toml").display()))?;
+    let (sources, receivers) = gathers::tables(&survey, &dead);
+    std::fs::write(out.join("sources.csv"), sources)?;
+    std::fs::write(out.join("receivers.csv"), receivers)?;
+    eprintln!(
+        "wrote {}: append survey.toml to {} and set [inversion] observed to {}",
+        out.display(),
+        base.join(&m.config).display(),
+        observed.display()
+    );
+    Ok(())
+}
+
 fn extrude(args: ExtrudeArgs) -> Result<()> {
     let ExtrudeArgs {
         vp,
         vs,
         rho,
+        qp,
+        qs,
         input_spacing,
         spacing,
         ny,
@@ -493,11 +576,20 @@ fn extrude(args: ExtrudeArgs) -> Result<()> {
         max_poisson,
     };
     let [vp, vs, rho] = [&vp, &vs, &rho].map(|p| section::read_segy(p));
-    let m = section::extrude(&vp?, &vs?, &rho?, &e)?;
+    let [qp, qs] = [&qp, &qs].map(|p| p.as_deref().map(section::read_segy).transpose());
+    let (qp, qs) = (qp?, qs?);
+    let m = section::extrude_with_q(&vp?, &vs?, &rho?, qp.as_ref(), qs.as_ref(), &e)?;
     std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
     let [nx, _, nz] = m.n;
+    let mut names = vec!["vp", "vs", "rho"];
     for (name, values) in [("vp", &m.vp), ("vs", &m.vs), ("rho", &m.rho)] {
         npy::write(&out.join(format!("{name}.npy")), &m.shape, values)?;
+    }
+    for (name, values) in [("qp", &m.qp), ("qs", &m.qs)] {
+        if let Some(values) = values {
+            npy::write(&out.join(format!("{name}.npy")), &m.shape, values)?;
+            names.push(name);
+        }
     }
     let (what, ny) = match ny {
         Some(ny) => (format!("{nx} × {ny} × {nz} nodes"), ny.to_string()),
@@ -511,17 +603,43 @@ fn extrude(args: ExtrudeArgs) -> Result<()> {
         let lo = it.clone().fold(f32::INFINITY, f32::min);
         format!("{lo:.0}–{:.0}", it.fold(0.0, f32::max))
     };
+    // Quality factors where finite, qs where solid.
+    let quality = |q: &Option<Vec<f32>>, name: &str| match q {
+        Some(q) => {
+            let solid = name == "qs";
+            let it = q
+                .iter()
+                .zip(&m.vs)
+                .filter(|&(q, &v)| q.is_finite() && (!solid || v > 0.0));
+            let lo = it.clone().map(|(&q, _)| q).fold(f32::INFINITY, f32::min);
+            let hi = it.map(|(&q, _)| q).fold(0.0, f32::max);
+            format!(", {name} {lo:.1}–{hi:.1}")
+        }
+        None => String::new(),
+    };
+    let raised = match m.qp_raised {
+        0 => String::new(),
+        r => format!(" ({r} nodes' qp lowered so that their bulk modulus doesn't amplify)"),
+    };
     println!(
-        "wrote {}/{{vp,vs,rho}}.npy: {what} {spacing} m apart\n\
-         vp {} m/s, vs {} m/s where solid ({} of {} nodes in a y plane fluid), \
-         rho {} kg/m³\n\
+        "wrote {}/{{{}}}.npy: {what} {spacing} m apart\n\
+         vp {} m/s, vs {} m/s where solid ({} of {} nodes in a y plane fluid{}), \
+         rho {} kg/m³{}{}{}\n\
          [grid]\npoints = [{nx}, {ny}, {nz}]\nspacing = {spacing:?}",
         out.display(),
+        names.join(","),
         range(&m.vp, false),
         range(&m.vs, true),
         m.fluid_nodes,
         nx * nz,
+        match m.hard_seabed_nodes {
+            0 => String::new(),
+            h => format!("; {h} solid ones holding fluid took the solid's averages alone"),
+        },
         range(&m.rho, false),
+        quality(&m.qp, "qp"),
+        quality(&m.qs, "qs"),
+        raised,
     );
     Ok(())
 }
