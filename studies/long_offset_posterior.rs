@@ -80,6 +80,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use serde_json::json;
 use vibe_rations::config::{Config, WaveletConfig};
+use vibe_rations::grid::Grid;
 use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::npy;
@@ -664,6 +665,144 @@ fn write_map(dir: &Path, name: &str, prior: &Prior, v: &[f64]) {
     npy::write(&dir.join(name), &[prior.nz, prior.nx], &field).unwrap();
 }
 
+/// The Gauss–Newton blocks at the points whose units are made (the module's doc), each with
+/// its coupling, its asymmetry and its share of the prior at 10% noise; `weight` gives c at a
+/// noise level.
+fn point_blocks(
+    dir: &Path,
+    grid: Grid,
+    survey_nodes: &[usize],
+    weight: impl Fn(f64) -> f64,
+) -> Vec<serde_json::Value> {
+    let (nx, nz) = (grid.n[0], grid.n[2]);
+    let n = 3 * nx * nz;
+    let position = |i: usize| {
+        let node = survey_nodes[i];
+        let p = grid.position([node % nx, 0, node / nx]);
+        (p[0], p[2])
+    };
+    let nearest = |x: f64, z: f64| {
+        (0..survey_nodes.len())
+            .min_by(|&a, &b| {
+                let d = |i: usize| {
+                    let (px, pz) = position(i);
+                    (px - x).hypot(pz - z)
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap()
+    };
+    let mut points = Vec::new();
+    for (k, &(x, z)) in POINTS.iter().enumerate() {
+        let path = dir.join(format!("point-{k}.bin"));
+        if !path.exists() {
+            continue;
+        }
+        let columns = read_vectors(&path, n);
+        let i = nearest(x, z);
+        let index = |p: usize| p * nx * nz + survey_nodes[i];
+        let block: Vec<Vec<f64>> = (0..3)
+            .map(|a| (0..3).map(|b| columns[a][index(b)]).collect())
+            .collect();
+        let coupling: Vec<Vec<f64>> = (0..3)
+            .map(|a| {
+                (0..3)
+                    .map(|b| 0.5 * (block[a][b] + block[b][a]) / (block[a][a] * block[b][b]).sqrt())
+                    .collect()
+            })
+            .collect();
+        let (px, pz) = position(i);
+        points.push(json!({
+            "point": k, "at": [px, pz], "block": block, "coupling": coupling,
+            "asymmetry": PAIRS.iter().map(|&(a, b)| (block[a][b] - block[b][a]).abs()
+                / (block[a][a] * block[b][b]).sqrt()).fold(0.0f64, f64::max),
+            "resolved_at_10": (0..3).map(|a| PRIOR_STD * PRIOR_STD * weight(0.1) * block[a][a])
+                .collect::<Vec<_>>(),
+        }));
+    }
+    points
+}
+
+/// The blocks at the points alone, from the point units made so far, before any block of
+/// directions is: `points.json` in each survey's directory, and a table of the couplings and
+/// of what every offset adds to the near ones' curvature (seconds, no runs).
+#[test]
+#[ignore = "a study: `just long-offset-posterior points`, after the point units of `products`"]
+fn points() {
+    // Each survey's blocks' diagonals by point.
+    type Diagonals = Vec<(usize, [f64; 3])>;
+    let mut diagonals: Vec<(String, Diagonals)> = Vec::new();
+    for name in surveys() {
+        let dir = survey_dir(&name);
+        let (cfg, _) = configuration(&name);
+        let grid = Simulation::grid(&cfg).unwrap();
+        let setup: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("setup.json")).unwrap()).unwrap();
+        let survey_nodes: Vec<usize> = setup["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as usize)
+            .collect();
+        let (rms, samples) = (
+            setup["rms"].as_f64().unwrap(),
+            setup["samples"].as_u64().unwrap() as usize,
+        );
+        let band = band(&cfg);
+        let weight = |eta: f64| {
+            let s = eta * rms;
+            2.0 * band * duration() / (samples as f64 * s * s)
+        };
+        let points = point_blocks(&dir, grid, &survey_nodes, weight);
+        fs::write(
+            dir.join("points.json"),
+            serde_json::to_string_pretty(&json!({ "points": points })).unwrap(),
+        )
+        .unwrap();
+        println!(
+            "{name}: point, at (m), coupling vp-vs vp-rho vs-rho, at 10% noise data/prior vp vs rho, asymmetry"
+        );
+        let mut diagonal = Vec::new();
+        for p in &points {
+            let c = &p["coupling"];
+            let r = &p["resolved_at_10"];
+            let at = &p["at"];
+            println!(
+                "  {} ({:.0}, {:.0})  {:+.3} {:+.3} {:+.3}  {:.3e} {:.3e} {:.3e}  {:.1e}",
+                p["point"],
+                at[0].as_f64().unwrap(),
+                at[1].as_f64().unwrap(),
+                c[0][1].as_f64().unwrap(),
+                c[0][2].as_f64().unwrap(),
+                c[1][2].as_f64().unwrap(),
+                r[0].as_f64().unwrap(),
+                r[1].as_f64().unwrap(),
+                r[2].as_f64().unwrap(),
+                p["asymmetry"].as_f64().unwrap()
+            );
+            let b = &p["block"];
+            diagonal.push((
+                p["point"].as_u64().unwrap() as usize,
+                std::array::from_fn(|a| b[a][a].as_f64().unwrap()),
+            ));
+        }
+        diagonals.push((name, diagonal));
+    }
+    if let [(a, of_a), (b, of_b)] = &diagonals[..] {
+        println!("{a} over {b}, the blocks' diagonals (the same noise level): point vp vs rho");
+        for (k, x) in of_a {
+            if let Some((_, y)) = of_b.iter().find(|(j, _)| j == k) {
+                println!(
+                    "  {k}  {:.3} {:.3} {:.3}",
+                    x[0] / y[0],
+                    x[1] / y[1],
+                    x[2] / y[2]
+                );
+            }
+        }
+    }
+}
+
 /// Reads what the units of each survey named left, and writes its posterior (the module's
 /// doc).
 #[test]
@@ -765,35 +904,7 @@ fn assemble_one(name: &str) {
         2.0 * band * duration() / (samples as f64 * s * s)
     };
 
-    // The points' blocks.
-    let mut points = Vec::new();
-    for (k, &(x, z)) in POINTS.iter().enumerate() {
-        let path = dir.join(format!("point-{k}.bin"));
-        if !path.exists() {
-            continue;
-        }
-        let columns = read_vectors(&path, n);
-        let i = nearest(x, z);
-        let index = |p: usize| p * prior.nx * prior.nz + survey_nodes[i];
-        let block: Vec<Vec<f64>> = (0..3)
-            .map(|a| (0..3).map(|b| columns[a][index(b)]).collect())
-            .collect();
-        let coupling: Vec<Vec<f64>> = (0..3)
-            .map(|a| {
-                (0..3)
-                    .map(|b| 0.5 * (block[a][b] + block[b][a]) / (block[a][a] * block[b][b]).sqrt())
-                    .collect()
-            })
-            .collect();
-        let (px, pz) = position(i);
-        points.push(json!({
-            "point": k, "at": [px, pz], "block": block, "coupling": coupling,
-            "asymmetry": PAIRS.iter().map(|&(a, b)| (block[a][b] - block[b][a]).abs()
-                / (block[a][a] * block[b][b]).sqrt()).fold(0.0f64, f64::max),
-            "resolved_at_10": (0..3).map(|a| PRIOR_STD * PRIOR_STD * weight(0.1) * block[a][a])
-                .collect::<Vec<_>>(),
-        }));
-    }
+    let points = point_blocks(&dir, model.grid, &survey_nodes, weight);
 
     let mut eigen = File::create(dir.join("eigenvalues.csv")).unwrap();
     writeln!(eigen, "rank,value").unwrap();
