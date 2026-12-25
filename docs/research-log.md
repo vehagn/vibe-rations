@@ -10382,8 +10382,51 @@ linearly with depth ($v_p$ 1500 to 2500, $v_s$ 1000 to 1600 m/s) at 1.5–6 Hz: 
   `the_ladders_stages_mutes_and_lines` holds the ladder's stages, its mutes' weights and its
   line fit; the Marmousi2 files aren't in the cloud, so the study itself hasn't run here.
 
-**Results.** Pending: queued on gauss and noether on 2026-12-24, after paper 3's OBS inversion
-and paper 2's two jobs. This entry gains them when the runs end.
+**Results.** Run on gauss from 2026-12-24, its CPU at nice 10 (ten threads) while the cards
+finished other threads' work.
+
+- *The Overthrust's data.* The 50 observed shots took 6.5 minutes on gauss's CPU, 264 Mcell/s
+  for this 2D grid, where the cloud's four cores gave 170 and the plan above assumed 120.
+  `first_breaks.py` kept 9,682 of 9,900 picks and fitted $t = |x|/4140\ \text{m/s} + 0.335$ s.
+  The first breaks lie up to 0.25 s before the line at short and the longest offsets, and
+  after it from 4 to 16 km, by 0.12–0.22 s at the median from 6 to 12 km and 1.37 s at worst,
+  where the first stage's $\tau$ of 0.67 s keeps 0.13 of the arrival: a straight line is a
+  coarse stand-in for the paper's picks. The start is 9.6% from the truth (RMS of
+  $\delta m/m$). The inversion itself waits for the cards; the undamped control is held until
+  it is asked for.
+- *Marmousi2 in 2D* (each variant 3.1–5.0 hours on gauss's CPU). The error ratio against each
+  variant's own start, by depth band (500–750, 750–1000, 1000–1500, 1500–2500 and
+  2500–3125 m), over the whole section:
+
+  | variant | $v_p$ | $v_s$ |
+  |---|---|---|
+  | `floored` (ladder, damped) | 0.490, 0.423, 0.708, 1.031, 1.011 | 0.412, 0.724, 0.855, 1.020, 1.021 |
+  | `floored-ladder` (ladder, undamped) | 0.666, 0.540, 0.882, 1.021, 1.009 | 0.546, 0.740, 0.996, 1.059, 1.044 |
+  | `floored-all` (every offset, undamped) | 0.572, 0.429, 0.646, 1.030, 1.018 | 0.550, 0.808, 1.062, 1.102, 1.096 |
+  | `1km` (ladder, damped, our problem) | 0.557, 0.601, 0.716, 1.106, 1.025 | 0.848, 0.978, 1.061, 1.007, 1.029 |
+
+  The three floored variants start from the same model, RMS relative error 0.083, 0.108,
+  0.149, 0.291 and 0.367 in $v_p$ by band, 0.106, 0.148, 0.207, 0.247 and 0.295 in $v_s$;
+  `floored` ends at 0.044, 0.050, 0.100, 0.303, 0.374 and 0.044, 0.107, 0.175, 0.245, 0.299.
+  **The damping does most of the work, not the ladder:** the damped ladder has the least
+  $v_s$ error at every depth and the least $v_p$ error above 750 m, and the same ladder
+  undamped is worse than it everywhere above 1500 m. **Petrov & Newman's failure doesn't
+  happen here:** every offset at once made the west's top worse in its first stage ($v_p$ 2.38
+  times the start's error at 500–750 m, as its misfit fell to 44% of the start's, about where
+  theirs stalled) but recovered (0.955 there at the end), and its $v_p$ at 750–1500 m matches
+  the damped ladder's; its $v_s$ ends worst of the three below 750 m. **No variant improves
+  anything below 1500 m**: the ratios stay at or above 1, the cosines with the true update
+  mostly negative. From our own 1 km start the ladder and damping don't cycle-skip, where
+  every offset with L2 did ($v_p$ 1.299, 1.192, 1.181 in the 2D screen), but they do no
+  better than near offsets alone (0.581, 0.599, 0.685) and worse than a traveltime stage
+  first (0.370, 0.380, 0.483) or a start from tomography (0.374, 0.305, 0.409); those were
+  20 iterations with a 7 s record, which the 14 s rerun left a little worse, so the
+  comparison is rough. $v_s$ barely moves and turns away at 1000–1500 m (1.061, cosine
+  −0.31). So time damping alone doesn't turn our long-offset Marmousi2 around: where the
+  start is far off, the deep part isn't reached at all, and $v_s$ under the soft seabed still
+  goes its own way.
+
+The Overthrust's results follow when its inversion ends.
 
 **Reproduce:** `examples/overthrust-l2/fetch.sh`, `python3
 examples/overthrust-elastic/make_model.py` (numpy, h5py), `vibe-rations run --shots
