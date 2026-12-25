@@ -123,6 +123,14 @@ hessian-disk name:
 hessian-probe name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact disk_probe::{{ name }}
 
+# Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
+# Métivier et al.'s foundations, into out/hessian-contrast (`just hessian-contrast
+# edges_pair_100_newton`; `nonlinearity_pair_100` measures how far the data are from linear).
+# The test's header lists the cases. Minutes to hours each.
+[group("check")]
+hessian-contrast name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact contrast::{{ name }}
+
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the

@@ -25,6 +25,10 @@
 //! free surface and under water, an ocean-bottom survey, beside transmission's four surveys;
 //! `loh1_seabed` (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`):
 //! `loh1_posterior`'s error bars on LOH.1 put under water.
+//!
+//! `contrast` (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`): the same
+//! comparison on two fast disks that scatter waves back and forth, after Métivier et al.'s
+//! (2013) foundations, and how far their data are from linear in the model.
 
 use std::path::Path;
 use std::time::Instant;
@@ -499,3 +503,9 @@ mod surveys;
 /// (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`).
 #[path = "hessian_study/loh1_seabed.rs"]
 mod loh1_seabed;
+
+/// Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
+/// Métivier et al.'s (2013) foundations, with how far their data are from linear
+/// (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`).
+#[path = "hessian_study/contrast.rs"]
+mod contrast;
