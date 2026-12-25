@@ -21,6 +21,11 @@
 //! Newton steps after L-BFGS's on the disk of `studies/hessian_disk.rs`, against more L-BFGS
 //! at the same work, to see whether ρ's cross-talk comes apart.
 //!
+//! `surveys` (`studies/hessian_study/surveys.rs`, `just surveys <case>`): the same disk under a
+//! free surface and under water, an ocean-bottom survey, beside transmission's four surveys;
+//! `loh1_seabed` (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`):
+//! `loh1_posterior`'s error bars on LOH.1 put under water.
+//!
 //! `contrast` (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`): the same
 //! comparison on two fast disks that scatter waves back and forth, after Métivier et al.'s
 //! (2013) foundations, and how far their data are from linear in the model.
@@ -488,6 +493,16 @@ fn gauss_newton_diagonal() {
 
 #[path = "hessian_study/disk_probe.rs"]
 mod disk_probe;
+
+/// The disk under a free surface and under water, beside transmission's surveys
+/// (`studies/hessian_study/surveys.rs`, `just surveys <case>`).
+#[path = "hessian_study/surveys.rs"]
+mod surveys;
+
+/// `loh1_posterior`'s error bars on LOH.1 under water, an ocean-bottom survey
+/// (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`).
+#[path = "hessian_study/loh1_seabed.rs"]
+mod loh1_seabed;
 
 /// Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
 /// Métivier et al.'s (2013) foundations, with how far their data are from linear

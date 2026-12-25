@@ -33,6 +33,8 @@ opens a shell there instead.
 | `just posterior-calibration <name>` | Whether those error bars cover the errors they claim to: truths drawn from the prior, seeded noise, the posterior's mean, its errors against the bars, into `out/posterior-calibration` | an hour for the top survey's first case (eight on gauss for the one with sources on every side), minutes a draw after |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
+| `just surveys <name>` | The same disk under every survey, a free surface and water (`seabed`) among them: L-BFGS (in vp, vs and ρ, the impedances or the Lamé parameters), blocks in all three, posteriors, noisy data, into `out/surveys` | minutes to hours a case |
+| `just loh1-seabed <name>` | LOH.1's 2D section under 1 km or 225 m of water, sources in it and receivers on the seabed: the posterior at the true model, into `out/loh1-seabed` | hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -103,6 +105,10 @@ src/
   misfit.rs      misfits and their exact derivatives: L2, time shifts, phase, envelopes,
                  optimal transport along time, AWI's matching filters; zero-phase low-pass,
                  mutes and windows
+  noise.rs       seeded noise for synthetic data: Gaussian, white or band-limited, its rms a
+                 level times each component's own, one stream per shot, component and receiver
+  parametrisation.rs  vp, vs and ρ and the impedances or the Lamé parameters, each from the
+                 other, with first and second derivatives: the inversion's other unknowns
   fft.rs         a radix-2 FFT (twiddles from `crate::maths`): the Hilbert transform,
                  correlations and convolutions the misfits take
   config.rs      the TOML configuration (serde, deny_unknown_fields); default_courant
@@ -325,7 +331,12 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`);
                  `hessian_study/transmission.rs` (a module of `hessian_study`, so that the
                  report's disk experiments stay current) puts the same disk between wells:
-                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`)
+                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`);
+                 `hessian_study/surveys.rs` adds a free surface over the top survey and an
+                 ocean-bottom survey under 255 m of water, blocks in three parametrisations,
+                 inversions in each and noisy data (ignored; `just surveys <name>`), and
+                 `hessian_study/loh1_seabed.rs` puts `loh1_posterior`'s section under water
+                 (ignored; `just loh1-seabed <name>`)
   hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
                  from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
                  prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
@@ -760,6 +771,28 @@ doesn't show.
   and where L-BFGS is set against Newton's steps at the same work the count errs against
   L-BFGS, which came out ahead. Left as they are: the report's disk experiments depend on
   those files. A new study should take `Inversion::speed`'s `forward_runs`.
+
+- **The impedances and the Lamé parameters as unknowns** (`[inversion] parameters = ["ip",
+  "is", "rho"]` or `["lambda", "mu", "rho"]`, ρ optional; `src/parametrisation.rs`,
+  `Inversion::family`, `speeds_at`, `project_family`, `add_curvature`; paper 2, 2026-12-22).
+  (1) **The model stays vp, vs and ρ**: a family's unknowns are the relative changes
+  $y = q/q_0 - 1$ of its parameters at each node, so the gradient is
+  $\mathrm{diag}(q_0) J^T$ of the velocities' with $J = \partial v/\partial q$ at the model
+  (not at the start), and the full product adds $\sum_i g_i \partial^2 v_i/\partial y
+  \partial y$ (`add_curvature`): without it the product was $2.9 \times 10^{-2}$ from the
+  gradient's differences, with it $4.1 \times 10^{-6}$. Every family branch returns before
+  the velocities' code, which is untouched, so vp, vs and ρ invert as they did, bit for bit.
+  (2) **Bounds stay in vp, vs and ρ** (`Parameter::held_as`); the projection rewrites a
+  node's unknowns only where a bound moves its model, since `pinned_unknowns` compares
+  them exactly.
+  (3) **Both of a family's speeds, or neither** (`check_settings`), so that every model the
+  projection makes has unknowns; and no quality factor beside them (`project_losses` reads
+  vp and vs from their unknowns). (4) `Model::values` gives nothing for them (the model
+  doesn't hold them), `Parameter::from_name` doesn't know them (the page's pictures are of
+  vp, vs and ρ), and `gradient_of(Parameter::Vp)` is None in such an inversion. (5) The
+  Hessian study's blocks in each family (`studies/hessian_study/surveys.rs`, the `_psf`
+  cases) are made the same way, from Born runs of each family's bumps; at the homogeneous
+  start the Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`

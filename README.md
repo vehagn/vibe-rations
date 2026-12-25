@@ -409,7 +409,7 @@ surface.
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`; a volume is written as `.npy` alone), `clip` (the PNGs' colour limit; by default each snapshot's 99.5th percentile of its magnitudes) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`, and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`; `ip`, `is` or `lambda`, `mu` in place of `vp`, `vs`; and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho`, `qp`, `qs` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
@@ -540,6 +540,19 @@ same misfits, steps and models bit for bit. Shortened, it cost a gradient run wh
 forward run would have done, and the searches after it start with a forward run again until
 such a step is taken whole. A stage's first step, the gradient scaled to `initial_step`, is
 a guess and is tried with a forward run.
+
+The unknowns are each parameter's relative change, $m/m_0 - 1$, at its free nodes. In place
+of $v_p$ and $v_s$ they can be the impedances, $I_p = \rho v_p$ and $I_s = \rho v_s$
+(`parameters = ["ip", "is", "rho"]`), or the Lamé parameters (`["lambda", "mu", "rho"]`),
+with $\rho$ or without it. The model is still $v_p$, $v_s$ and $\rho$, changed at each node
+as the parametrisation says, and the gradient and the Hessian's products are taken through
+that change of variables, the full products with its second derivatives applied to the
+gradient (`src/parametrisation.rs`). The misfit is the same function of the model, but
+L-BFGS takes other steps: its first guess at the Hessian is a multiple of the identity in
+whichever unknowns it is given. The bounds stay in $v_p$, $v_s$ and $\rho$ (`vp_range`,
+`vs_range`, `rho_range`, and $\lambda \ge 0$), and `[inversion.scale]` takes `ip`, `is`,
+`lambda` and `mu`. One parametrisation at a time, both of its speeds, and the quality
+factors only beside $v_p$, $v_s$ and $\rho$.
 
 The misfit is `l2` by default: half the squared differences, each component weighted by
 1/(its observed energy) with `balance`. `traveltime` measures each trace's cross-correlation

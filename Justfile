@@ -163,6 +163,18 @@ posterior-calibration name:
 transmission name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact transmission::{{ name }}
 
+# The same disk under a free surface and under water (an ocean-bottom survey), beside the
+# surveys above, into out/surveys (`surface_psf`, `seabed_start`, `seabed_ring`, ...)
+[group("check")]
+surveys name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact surveys::{{ name }}
+
+# LOH.1's error bars under water, an ocean-bottom survey, into out/loh1-seabed: `deep` (1 km of
+# water), `shallow` (200 m), and `deep_ring`, `shallow_ring` (a 20 s run, to see it drain)
+[group("check")]
+loh1-seabed name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact loh1_seabed::{{ name }}
+
 # Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
 # section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
 [group("check")]
