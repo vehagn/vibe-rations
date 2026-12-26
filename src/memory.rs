@@ -682,8 +682,8 @@ pub fn estimate_gradient_in(cfg: &Config, files: Files, strategy: Strategy) -> R
 /// The memory an inversion of `cfg` (`invert`) would need ([`Plan::inversion_memory`]),
 /// worked out like [`estimate`]. Each source is a shot, run with the time step all of them
 /// set. Unknowns are counted at every node outside the layers, below `fixed_above` and above
-/// `fixed_below`; vs isn't inverted where it starts at zero, so with fluids in the model this
-/// is a little more than the inversion needs.
+/// `fixed_below`; vs isn't inverted where it starts at zero, nor is anything with
+/// `fixed_fluids`, so with fluids in the model this is a little more than the inversion needs.
 pub fn estimate_inversion(cfg: &Config, base: &Path) -> Result<Memory> {
     estimate_inversion_in(cfg, Files::Dir(base))
 }
@@ -746,6 +746,7 @@ fn inversion_memory(
         unknowns: unknowns(cfg, &grid, settings),
         memory: settings.memory,
         precondition: settings.precondition
+            || settings.source_taper.is_some()
             || settings
                 .parameters
                 .iter()
@@ -2241,6 +2242,8 @@ mod tests {
         let replayed = "reconstruct = false";
         let shallow = "fixed_below = 120.0";
         let hessian = "hessian_probes = 1\nhessian_smoothing = 15.0";
+        // A preconditioner of the sources' taper alone.
+        let tapered = "precondition = false\nsource_taper = 40.0";
         // And with the quality factors among the unknowns, whose gradient is summed too.
         let quality = "parameters = [\"vp\", \"vs\", \"qp\", \"qs\"]";
         for (stages, q) in [
@@ -2252,6 +2255,7 @@ mod tests {
             (replayed, false),
             (shallow, false),
             (hessian, false),
+            (tapered, false),
             ("", true),
             (receivers, true),
             (quality, true),
