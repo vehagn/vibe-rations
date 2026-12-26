@@ -36,29 +36,40 @@ first call takes a few minutes, whereas later calls start at once.
 
 A recipe of the \file{Justfile} runs inside the container as \code{just in <recipe>}.
 If you prefer a shell in the container, \code{just dev} opens one, and the same recipes are
-then called without \code{in}. Inside the container the program is the binary
-\code{vibe-rations} in the build directory, or \code{cargo run --release --} before it is
-built. We write it as \code{vibe-rations} in the commands below.
+then called without \code{in}. In that shell the two commands below build the program and
+put it on the path.
+\begin{lstlisting}[style=shell]
+cargo build --release
+export PATH=$CARGO_TARGET_DIR/release:$PATH
+\end{lstlisting}
+We then call it as \code{vibe-rations}, as the commands below do.
 
 The program has one subcommand per task, and \cref{tab:usage:commands} lists them.
 
 \begin{table}[htb]
   \centering
-  \caption{The subcommands of \vr. Each takes a configuration file, except \code{extrude},
-    \code{serve}, and \code{remote}.}
+    \caption{The subcommands of \vr. Each takes a configuration file, except \code{extrude},
+    \code{gathers}, \code{worker}, \code{serve}, and \code{remote}.}
   \label{tab:usage:commands}
   \begin{tabularx}{\linewidth}{@{}lX@{}}
     \toprule
     Subcommand & What it does\\
     \midrule
+        \code{plan} & Plans a run from the configuration alone, however large: its grid, time
+      step, accuracy, warnings, and the memory of each way to run it.\\
     \code{check} & Sets a run up without running it, and prints its grid, time step,
       sampling, and memory.\\
     \code{memory} & Itemises the memory a run needs, from the configuration alone.\\
     \code{run} & Runs a simulation and writes its traces, gathers, and snapshots.\\
-    \code{gradient} & Computes the gradient of a misfit to observed traces with respect to
-      $\vp$, $\vs$, and $\rho$.\\
+        \code{gradient} & Computes the gradient of a misfit to observed traces with respect to
+      $\vp$, $\vs$, and $\rho$, and to $1/Q_p$ and $1/Q_s$ where the model attenuates.\\
     \code{invert} & Inverts observed traces for the model with L-BFGS.\\
-    \code{extrude} & Makes model files from a 2D section stored as SEG-Y.\\
+    \code{worker} & Takes shots of an inversion which runs elsewhere
+      (\code{invert --worker}).\\
+    \code{extrude} & Makes model files from a 2D section stored as SEG-Y or Seismic Unix
+      files.\\
+    \code{gathers} & Turns ocean-bottom receiver gathers into an inversion's shots by
+      reciprocity.\\
     \code{serve}, \code{remote} & Run simulations on another machine and look after them.\\
     \bottomrule
   \end{tabularx}
@@ -233,8 +244,10 @@ key is an error, so a misspelt setting does not pass silently.
       (\cref{sec:attenuation:medium}).\\
     \code{[attenuation]} & The number of relaxation mechanisms, the band over which they
       hold $Q$, and the frequency which the model's speeds belong to.\\
-    \code{[[model.sphere]]} & A sphere painted over the layers.\\
-    \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead.\\
+        \code{[[model.sphere]]} & A sphere painted over the layers, which attenuates with
+      \code{qp} or \code{qs} as a layer does.\\
+    \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead, and
+      of $Q_p$ and $Q_s$ where it attenuates.\\
     \code{[[source]]} & A source by its position, its wavelet, and its mechanism, which is an
       explosion, a moment tensor, a double couple, or a force.\\
     \code{[receivers]} & The recorded components, and the receivers as lines and points.\\
@@ -250,8 +263,10 @@ key is an error, so a misspelt setting does not pass silently.
 Sources and receivers do not have to sit on grid nodes. A position between nodes is
 interpolated with weights as long as the stencil (\cref{sec:numerics:points}), so we place
 them where the survey has them. The wavelet is the moment rate of a moment-tensor source and the
-force of a force source. A Ricker wavelet peaks at one, which makes its amplitude a peak
-rate. A Gaussian has unit area instead, so its amplitude is the final moment.
+force of a force source. A Ricker wavelet peaks at one, which makes a moment tensor's
+size its peak moment rate and a force's size its peak force. A Gaussian has unit area
+instead, so a moment tensor's size is the moment it releases and a force's is its
+impulse.
 
 There are three ways to describe the model, and they combine. Horizontal layers suit
 simple tests, and spheres add an anomaly to them. For anything else, \code{[model.files]}
@@ -327,16 +342,18 @@ the absorbing layers. Without these settings, part of the difference between the
 would come from the operators, which says nothing about the model.
 
 We copy the two files to a working directory, here \code{work}, and make the observed traces
-by running
+with the two commands below.
 \begin{lstlisting}[style=shell]
+mkdir -p work && cp report/experiments/usage/inversion/*.toml work/
 vibe-rations run work/truth.toml --out work/observed
 \end{lstlisting}
-which fires both sources at once. Next, we ask for the gradient at the starting model with
+The run fires both sources at once. Next, we ask for the gradient at the starting model with
 \begin{lstlisting}[style=shell]
 vibe-rations gradient work/start.toml --observed work/observed --out work/gradient
 \end{lstlisting}
 which ends by printing the three lines below.
 \lstinputlisting[style=output,firstline=9,lastline=11]{\data/usage/inversion/gradient.txt}
+
 The run goes forward once, and then steps the adjoint wavefield back while it replays the
 forward one from checkpoints (\cref{sec:numerics:reverse}). It holds
 \valqty[round-mode=places,round-precision=0]{usage/inversion/gradient_memory_mib}{MiB} at
@@ -435,7 +452,9 @@ vibe-rations invert work/start.toml --out work/inverted
 which ends by printing the lines below.
 \lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=10,lastline=16]%
 {\data/usage/inversion/invert.txt}
-After every iteration, \code{invert} writes the model as \code{vp.npy}, \code{vs.npy}, and
+Its starting misfit is not the gradient's above, for two reasons. The inversion takes each
+shot alone, and by default it weighs each component of each shot by the inverse of its
+observed energy, the balanced misfit of \cref{sec:theory:inverse}. After every iteration, \code{invert} writes the model as \code{vp.npy}, \code{vs.npy}, and
 \code{rho.npy}, ready for \code{[model.files]}, and the log \code{inversion.json}.
 
 The misfit should fall with every iteration, and the top left panel of
@@ -555,7 +574,8 @@ set the 2D run up and compare its cost with the 3D run's, before we compare thei
 
 Nothing varies along $y$, so a source is a line along $y$ and its strength is per metre of
 that line. The file \file{report/experiments/usage/plane/explosion.toml} is the first run's
-survey with one node across $y$, where only the grid and the $y$ coordinates differ. We see
+survey with one node across $y$. Besides the grid and the $y$ coordinates, it differs only
+in writing no snapshot. We see
 the difference in the first three lines of what \code{check} prints for it.
 \lstinputlisting[style=output,lastline=3]{\data/usage/plane/check.txt}
 
@@ -628,8 +648,8 @@ vibe-rations invert <config> --gpu --cpu \
 
 The other machine needs only the same build, since the configuration and the model travel
 with each job. The models and the misfits are those of one worker, bit for bit
-(\cref{sec:numerics:backends}). In the research log's trial of five shots, a second card on
-another machine made the inversion 1.71 times faster.
+(\cref{sec:numerics:backends}). In the research log's trial of five shots, of 2026-11-30, a
+second card on another machine made the inversion 1.71 times faster.
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
@@ -675,8 +695,8 @@ run.
 
 Two settings cost accuracy without any message. The first is the plain damping which the
 solver adds to its side layers under a free surface, i.e.\ \code{pml_sponge} under
-\code{[boundary]} (\cref{sec:numerics:cpml}). Where a stiff layer traps surface waves along
-the sides, this damping sends part of them back. On the layered test of
+\code{[boundary]} (\cref{sec:numerics:cpml}). Where a soft layer near the surface traps surface
+waves, this damping sends part of them back from the sides. On the layered test of
 \cref{sec:benchmarks:loh1} it raises the radial envelope misfit from
 \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_em_r}{\percent} to
 \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/sponge50_em_r}{\percent}. We
@@ -688,6 +708,7 @@ than the window which is compared, and in the same test one second more is enoug
 
 When a result looks wrong and no message explains it, the snapshots are the quickest check.
 A wave that returns from the edge of the grid points to the absorbing layers, whereas a
-ragged wavefront points to the sampling. Note that the tests of \cref{sec:verification} can
-be rerun at any time with \code{just in physics}, which says whether the solver itself still
-agrees with the closed-form solutions.
+ragged wavefront points to the sampling. Note that the physics tests can be rerun at any time
+with \code{just in physics}. In about three minutes they say whether the solver itself still
+agrees with the closed-form solutions. The studies behind \cref{sec:verification} run with
+\code{just in verification}, in about an hour.

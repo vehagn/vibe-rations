@@ -41,9 +41,12 @@ needs \lm{replayed_over_run_50} times the run at \qty{50}{m} and
 
 The grids of this section are the box of \file{examples/marmousi2/whole.toml}, which is
 \qtyproduct{17 x 5 x 3.5}{km}, with layers 16 nodes wide and a single shot. We plan it at
-spacings from \qty{50}{m} to \qty{6.25}{m}, with the time step in proportion, so the number
-of steps doubles each time the spacing halves. A layered model stands in for the model
-files, which change nothing in the plan but the time step, given here. \code{vibe-rations
+spacings from \qty{50}{m} to \qty{6.25}{m}. The time step is the example's \qty{2}{ms} at
+\qty{25}{m}, in proportion to the spacing, so the \lmi{steps_25} steps at \qty{25}{m} double
+each time the spacing halves.
+
+A layered model stands in for the model files. They would
+change nothing in the plan but the time step, which we set ourselves. \code{vibe-rations
 plan} counts what each way of running needs without allocating it, and tests compare its
 count with what a run holds (\cref{sec:numerics:reverse}).
 
@@ -130,7 +133,7 @@ adds whatever holds the forward field until the adjoint run needs it.
 
 With checkpoints, the forward field is held as \lmi{checkpoints_checkpoints} states, one
 every \lmi{checkpoints_every} steps, and the velocities of one segment of that many steps.
-The interval \eqref{eq:numerics:interval} balances the two, so each grows as the square root
+The interval of \eqref{eq:numerics:interval} balances the two, so each grows as the square root
 of the number of steps. Together they are \lm{part_checkpoints_checkpoints} and
 \lm{part_checkpoints_segment}~GiB, which is nine tenths of the gradient. The rest grows only
 with the grid.
@@ -208,8 +211,9 @@ At eighth order its gradient is off by up to \num{4e-3} of its largest value
 (\cref{sec:benchmarks:reconstruction}), so we keep it for comparison only.
 
 \paragraph{Where each is used.} \Cref{tab:large:ways} lists what each kind of run does
-today. The rule is that an inversion on one CPU rebuilds, and everything that must give the
-same bits wherever it runs replays. A gradient on a GPU replays too unless asked to rebuild,
+today. By default an inversion on one CPU rebuilds, and everything that must give the same bits
+wherever it runs replays. Told to rebuild, every worker of a spread inversion rebuilds, so the
+bits still agree. A gradient on a GPU replays too unless asked to rebuild,
 so the replayed segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a
 replayed gradient on the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
 
@@ -224,11 +228,12 @@ replayed gradient on the whole Marmousi2 model at \qty{25}{m} does not fit a GTX
     \midrule
     \code{gradient} & replayed; \code{--reconstruct} rebuilds, \code{--surface} for comparison
       & exact by default \\
-    \code{invert} on a CPU & rebuilt (\code{reconstruct = false} replays) & less than half the
-      memory, the same models to $10^{-5}$ of the update \\
+    \code{invert} on a CPU & rebuilt (\code{reconstruct = false} replays) & about half the
+      memory or less, the same models to $10^{-5}$ of the update \\
     \code{gradient --gpu}, \code{invert --gpu} & replayed; \code{--reconstruct} or
       \code{reconstruct = true} rebuilds & the replay came first on the GPU and stays exact \\
-    shots on several workers & replayed & every worker's gradient is then the same bits \\
+        shots on several workers & replayed (\code{reconstruct = true} rebuilds on every worker)
+      & every worker's gradient is then the same bits \\
     Hessian products & replayed, always & the rebuilt field's drift makes them asymmetric \\
     Hessian entries between nodes & replayed, keeping the chosen nodes & one gradient run,
       then a Born run per column \\
@@ -248,7 +253,9 @@ needs \lm{card_rebuilt_25}~GiB at \qty{25}{m}, which fits a GTX 1080
 On a GTX 1080 the rebuilt gradient of Marmousi2's central part is the CPU's rebuilt one bit
 for bit, through CUDA and through OpenCL. It took 1.22 times the replay's time, for 0.30
 times its memory on the card. The whole model's gradient rebuilt on one card in 5~min
-\qty{20}{s}, with \qty{6.0}{GiB} there, where a replay needs \qty{23.2}{GiB}. The research
+\qty{20}{s}, with \qty{6.0}{GiB} there, where a replay needs \qty{23.2}{GiB}. The
+\qty{0.2}{GiB} over the plan is most likely the driver's own context, which the plan does not
+count. The research
 log records these runs in its entry of 2026-12-10.
 
 \subsection{Spreading the shots}
@@ -302,9 +309,11 @@ Six fields are differentiated across a cut along $x$, namely the three velocitie
 stresses $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$. A stencil of half-length $L$ reads
 $L$ planes on one side of a derivative and $L$ on the other. One slab therefore needs $L$
 of its neighbour's planes of a field, and the neighbour needs $L - 1$ of the first slab's.
+
 The prototype sends $L$ each way, which is simpler. At order \lmi{order} that is
 \lmi{halo_planes} planes of six fields in single precision, or \lmi{halo_bytes_per_node}
-bytes each way for every node of the cut, against \lmi{halo_bytes_least} at the least.
+bytes each way for every node of the cut. Sending only what each side reads, $L$ planes one
+way and $L - 1$ the other, would take \lmi{halo_bytes_least} bytes on average.
 
 The grid's longest axis has the fewest nodes across it, so we cut along $x$.
 \Cref{tab:large:halo} sets the copies a step against the time a GTX 1080 takes to step half
@@ -369,7 +378,7 @@ In one process the split was slower. On \file{examples/layered.toml} the undivid
 \qty{13.4}{s} on four threads and three slabs \qty{19.1}{s}, of which the swaps took
 \qty{1.25}{s}. The rest is most likely the slabs' shorter rows, since $x$ is the fastest
 axis of the arrays, but we have not traced it. A cut along $y$ keeps the rows whole, though
-on this box its cut is over three times larger. The research log has the details in its
+on the Marmousi2 grids of \cref{tab:large:halo} it cuts over three times as many nodes. The research log has the details in its
 entry of 2026-12-10.
 
 The prototype has no snapshots, gradients, GPU or second machine yet. A gradient will add

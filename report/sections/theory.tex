@@ -30,9 +30,10 @@ and $\partial_t$ both mean a time derivative. \Cref{tab:theory:notation} lists t
 
 \begin{table}[tbp]
 \centering\small
-\caption{Symbols used in \cref{sec:theory,sec:numerics}. A tilde marks the adjoint
-  counterpart of a field, and $\delta$ marks its first-order change for a change of the
-  model.}
+\caption{Symbols used in \cref{sec:theory,sec:numerics}. On a field a tilde marks its
+  adjoint counterpart, and $\delta$ its first-order change for a change of the model. On a
+  wavenumber or a frequency a tilde marks what the grid makes of it
+  (\cref{sec:numerics:dispersion}).}
 \label{tab:theory:notation}
 \begin{tabular}{@{}lll@{}}
 \toprule
@@ -194,7 +195,12 @@ reads
   \label{eq:theory:moment}
 \end{equation}
 where $s(t)$ is now the moment \emph{rate} in \unit{\per\second}. Its integral over time is
-one for a source which releases the moment $\tens M$ in total. To see that this is the
+one for a source which releases the moment $\tens M$ in total.
+
+In the solver the wavelet decides these units. A Gaussian has unit area, as above, so
+$\tens M$ is the moment released and $\vect F$ an impulse in \unit{\newton\second}. A Ricker
+wavelet is dimensionless and peaks at one. Then $\tens M$ is the peak moment rate in
+\unit{\newton\metre\per\second} and $\vect F$ the peak force in newtons. To see that this is the
 classical equivalent body force $f_i = -M_{ij}\,\partial_j\delta(\vect x - \vect x_s)$, we
 write $\tens\sigma = \tens\sigma^{\text H} - \tens m$, with $\tens\sigma^{\text H}$ the
 stress of Hooke's law \eqref{eq:theory:hooke}, and take the divergence in
@@ -308,7 +314,7 @@ since a skew-adjoint operator gives $\langle\vect w, \mathcal D\vect w\rangle = 
 energy is constant once the source is silent. A free surface or a rigid wall reflects
 everything, and only absorbing layers remove energy. A scheme whose discrete $\mathcal D$ is
 exactly skew-adjoint has a conserved discrete energy, and it cannot blow up below its
-stability limit (\cref{sec:numerics:freesurface}).
+stability limit (\cref{sec:numerics:dispersion,sec:numerics:freesurface}).
 
 \paragraph{Time reversal.} Let $\mathcal J(\vect v, \tens\sigma) = (\vect v, -\tens\sigma)$
 flip the sign of the stress. Since $\mathcal D$ only connects velocities to stresses, we
@@ -366,7 +372,8 @@ decay as $r^{-1/2}$ where those of a point source decay as $r^{-1}$.
 
 The second difference is that a 2D wave has a tail, since contributions keep arriving from
 ever farther along the line. Where the 3D response to an impulse is an impulse, the 2D
-response decays as $(t^2 - r^2/c^2)^{-1/2}$ behind the front and never quite ends.
+response decays as $(t^2 - r^2/c^2)^{-1/2}$ behind the front, with $c$ the wave's speed,
+and never quite ends.
 
 \subsection{Inverse problem}
 \label{sec:theory:inverse}
@@ -384,8 +391,10 @@ the simplest measure of the mismatch is the least-squares misfit
   \qquad \vect r = \vect d_{\text{syn}}(\vect m) - \vect d ,
   \label{eq:theory:misfit}
 \end{equation}
-summed over sources, receivers, and time samples. Other misfits compare travel times
-\citep{luo1991} or phases \citep{fichtner2008}. All that the theory below needs is that
+summed over sources, receivers, and time samples. By default an inversion weighs each
+component of each shot by the inverse of its observed energy, so that pressure and the
+velocities, and loud and quiet shots, count alike. We call this the \emph{balanced} misfit.
+Other misfits compare travel times \citep{luo1991} or phases \citep{fichtner2008}. All that the theory below needs is that
 $\chi$ is a differentiable function of the simulated samples.
 
 The model has three values at every grid node, which is millions of unknowns, and each
@@ -541,9 +550,10 @@ discrete sums of the solver approximate (\cref{sec:numerics:gradient}). A kernel
 where both fields are large at matching times. It is singular at the sources and the
 receivers, where one of the fields is.
 
-\paragraph{From moduli to velocities.} The inversion works with $\vp$, $\vs$, and $\rho$,
-which the data determine better than they determine the moduli
-\citep{tarantola1986,kohn2012}. Since $\lambda = \rho\,(\vp^2 - 2\vs^2)$ and $\mu =
+\paragraph{From moduli to velocities.} The inversion works with $\vp$, $\vs$, and $\rho$ by
+default, which the data determine better than they determine the moduli
+\citep{tarantola1986,kohn2012}. \Cref{sec:hessian:surveys} tries the impedances and the moduli
+as unknowns instead, and \cref{sec:attenuation:quality} adds the quality factors. Since $\lambda = \rho\,(\vp^2 - 2\vs^2)$ and $\mu =
 \rho\,\vs^2$, the chain rule gives
 \begin{equation}
   K_{\vp} = 2\rho\,\vp\,K_\lambda , \qquad
@@ -698,7 +708,8 @@ full product four, against two for a gradient.
 \centering\small
 \caption{What each quantity costs, in simulations of the whole grid per source. Each adjoint
   run also needs the forward field in reverse order of time, and each second adjoint run
-  needs the Born field as well (\cref{sec:numerics:reverse}). Note that only the gradient by
+  needs the Born field as well. The solver replays both from checkpoints
+  (\cref{sec:numerics:reverse,sec:numerics:hessian}). Note that only the gradient by
   differences has a count which depends on the number of unknowns.}
 \label{tab:theory:cost}
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.4cm}@{}}
@@ -907,7 +918,7 @@ reliable.
 
 The two Gauss--Newton parts are mirror images of each other. They do not depend on the
 residual, so they cannot tell the two places apart. Their curvature along the change,
-$\delta\vect m^T\tens G\,\delta\vect m$, is the same to four digits.
+$\delta\vect m\T\tens G\,\delta\vect m$, is the same to four digits.
 
 The second-order parts differ. Inside the disc the second-order part is
 \valqty[round-mode=places,round-precision=0]{theory/contributions/inside_second_order_percent}{\percent} of
