@@ -1,0 +1,158 @@
+"""Writes this directory's configurations, the replication of Brossier, Operto & Virieux
+(2009), "Seismic imaging of complex onshore structures by 2D elastic frequency-domain
+full-waveform inversion" (Geophysics 74(6), WCC105): `python3 make_configs.py --line V D`,
+where the line t = |offset| / V + D (m/s, s) is where every stage's time damping begins,
+fitted to the observed traces' first breaks by first_breaks.py. Without --line it writes
+true.toml alone, which the observed traces come from.
+
+What the paper leaves open, or what we do otherwise, is chosen here and said so in the files'
+headers (and in the research log's entry):
+
+- Every fourth of their 199 shots (400 m apart), to make it affordable; the receivers are
+  all theirs.
+- Their frequencies (1.7, 2.5, 3.5 Hz together, then 3.5, 4.7, 7.2 Hz) become two low-pass
+  bands with corners at 3.5 and 7.2 Hz, which also hold everything below: our filter has no
+  high-pass, and a Ricker holds a third of its 1.7 Hz amplitude at 1 Hz.
+- Their damping exp(-gamma (t - t0)) from each trace's first-arrival time t0, with gamma
+  1.5, 1, 0.5, 0.1 and 0.033 per second, becomes an exponential mute after one straight line
+  for every trace, with time constants 1/gamma. They also ran each damping once more with a
+  gain growing as the offset squared; we don't.
+- L-BFGS with 5 pairs on vp and vs, as theirs, but preconditioned by the illumination, not
+  their pseudo-Hessian's diagonal, and with no smoothing of the update; 10 iterations a
+  stage, where theirs ran up to 45 or until the misfit fell by less than 5e-5.
+"""
+import os
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+PML = 16
+H = 25.0
+NX, NZ = 801, 187
+F0 = 4.0  # Hz: about 0.4 of the peak at 1.7 Hz and 0.35 at 7.2 Hz
+SHOT_EVERY = 4
+GROUPS = [3.5, 7.2]  # Hz, the bands' corners
+DAMPING = [1.5, 1.0, 0.5, 0.1, 0.033]  # per second, the paper's
+ITERATIONS = 10
+
+HEADER = """# Brossier, Operto & Virieux (2009), Geophysics 74(6), WCC105: 2D elastic inversion of the
+# SEG/EAGE Overthrust with a free surface and offsets to 20 km, replicated (the research log,
+# "A long-offset inversion that worked, replicated"). A dip section 20 km along x and 4.675 km
+# down at 25 m (make_model.py: y = 10 km, vs = vp / 1.71, density uniform); explosions 25 m
+# deep every 400 m (every fourth of their 199, 100 m apart), 198 receivers of vx and vz on the
+# surface every 100 m, a 4 Hz Ricker, 20 s (surface waves at about 1.2 km/s cross the 20 km).
+# make_configs.py writes this file; what it leaves open or does otherwise is said there.
+"""
+
+
+def grid():
+    return f"""[grid]
+points = [{NX + 2 * PML}, 1, {NZ + PML}]  # {NX} x {NZ} at {H:g} m, 16-node layers at the sides and bottom
+spacing = {H}
+
+[time]
+duration = 20.0
+dt = 0.00185  # held for truth and start alike: about 0.85 of the limit at 6000 m/s
+
+[boundary]
+free_surface = true
+pml_width = {PML}
+pml_vp_max = 6000.0
+pml_sponge = 0.0  # vp/vs is 1.71: the plain damping would reflect the surface waves
+
+[scheme]
+order = 8
+optimised_for = 5.0  # held for truth and start: vs from 2178 / 1.71 m/s at 2.5 x 4 Hz on 25 m
+"""
+
+
+def survey():
+    left = PML * H
+    xs = [left + 100.0 + 100.0 * SHOT_EVERY * i for i in range(199 // SHOT_EVERY + 1)]
+    sources = "\n".join(
+        f'[[source]]\nposition = [{x:.1f}, 0.0, 25.0]\nexplosion = 1e9\n'
+        f'wavelet = {{ kind = "ricker", frequency = {F0} }}\n'
+        for x in xs if x <= left + 19900.0)
+    return sources + f"""
+[receivers]
+components = ["vx", "vz"]
+
+[[receivers.line]]  # 198 on the free surface, every 100 m, midway between their shots
+from = [{left + 150.0:.1f}, 0.0, 0.0]
+to = [{left + 19850.0:.1f}, 0.0, 0.0]
+count = 198
+"""
+
+
+def stages(line, damped):
+    v, d = line
+    out = []
+    for corner in GROUPS:
+        for gamma in DAMPING if damped else [None]:
+            text = f"\n[[inversion.stage]]  # below {corner} Hz"
+            if gamma is None:
+                text += ", undamped"
+                iterations = 2 * ITERATIONS if corner == GROUPS[0] else ITERATIONS
+            else:
+                text += f", damped by {gamma} per second after the line"
+                iterations = ITERATIONS
+            text += f"\nmax_frequency = {corner}\niterations = {iterations}\n"
+            if gamma is not None:
+                text += (f"\n[[inversion.stage.mute]]\nkeep = \"before\"\nvelocity = {v:.1f}\n"
+                         f"delay = {d:.3f}\ntaper = {1.0 / gamma:.3f}\nshape = \"exponential\"\n")
+            out.append(text)
+    return "".join(out)
+
+
+def inversion(line, damped):
+    return """
+[inversion]
+observed = "../../out/overthrust-elastic/observed"  # relative to this file
+parameters = ["vp", "vs"]
+memory = 5
+# Replayed from checkpoints, as on a GPU, so the CPU, the cards and workers on other machines
+# all give the same models bit for bit.
+reconstruct = false
+""" + stages(line, damped)
+
+
+def files(directory):
+    return f"""
+[model.files]
+vp = "{directory}/vp.npy"
+vs = "{directory}/vs.npy"
+rho = "{directory}/rho.npy"
+"""
+
+
+def output(name):
+    return f"""
+[output]
+dir = "out/overthrust-elastic/{name}"
+record_every = 4  # 7.4 ms, ten samples a period at 13.5 Hz
+"""
+
+
+def write(name, text):
+    with open(os.path.join(here, name), "w") as f:
+        f.write(text)
+    print("wrote", name)
+
+
+write("true.toml", HEADER + """# The truth, for the observed traces:
+#   vibe-rations run --shots examples/overthrust-elastic/true.toml --out out/overthrust-elastic/observed
+""" + grid() + files("25m") + "\n" + survey() + output("true"))
+
+if "--line" in sys.argv:
+    i = sys.argv.index("--line")
+    line = (float(sys.argv[i + 1]), float(sys.argv[i + 2]))
+    common = grid() + files("25m-start") + "\n" + survey()
+    write("start.toml", HEADER + f"""# The replication: from the truth smoothed over 500 m, two bands, each with five stages of
+# time damping relaxed from 1.5 to 0.033 per second after the line t = |x| / {line[0]:.0f} m/s
+# + {line[1]:.3f} s, fitted to the first breaks (first_breaks.py):
+#   vibe-rations invert examples/overthrust-elastic/start.toml
+#   python3 examples/overthrust-elastic/scores.py out/overthrust-elastic/start
+""" + common + output("start") + inversion(line, True))
+    write("start-undamped.toml", HEADER + """# The paper's first control: the same without time damping, which did not converge for them
+# ("even at the lowest frequencies", the surface waves taking the gradient).
+#   vibe-rations invert examples/overthrust-elastic/start-undamped.toml
+""" + common + output("start-undamped") + inversion(line, False))

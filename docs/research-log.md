@@ -11050,6 +11050,191 @@ for `vsp_psf`, `crosswell_psf`, `edges_psf`; `surface_start`, `seabed_start`,
 (`out/loh1-seabed/<case>/`, profiles by depth as `loh1_posterior`'s). The land survey's numbers
 are the report's `posterior-loh1`.
 
+## 2026-12-24 — A long-offset inversion that worked, replicated
+
+**Question.** None of our remedies made the long-offset Marmousi2 survey work (2026-12-13,
+"Marmousi2: remedies for cycle skipping at long offsets", and the 2D screen after it). Every
+published long-offset success we found used something our runs lacked: time damping from the
+first arrivals, a lowest frequency low for its start, and often an offset ladder. Does this
+solver and inversion reproduce a published elastic long-offset inversion that worked? If it
+does, the Marmousi2 failure belongs to the problem (the soft seabed, the start, the
+frequencies); if it doesn't, to us. And does time damping turn our own 2D Marmousi2 around?
+
+**Literature** (a search of 2026-12-24; the Claude Doc "A long-offset FWI case to
+replicate" has the candidates and why the others weren't taken). Brossier, Operto & Virieux
+invert a 20 × 4.65 km dip section of the SEG/EAGE Overthrust in 2D, elastic, with a free
+surface: $v_s = v_p/1.71$, density uniform and known; 199 explosions 25 m deep every 100 m,
+198 two-component receivers on the surface; the start the truth smoothed by a 500 m Gaussian
+[@brossier2009]. Two frequency groups, 1.7–3.5 and 3.5–7.2 Hz, each through five damping
+factors from the first arrivals, 1.5, 1, 0.5, 0.1 and 0.033 per second ($\tau$ 0.67 to
+30 s), each once plain and once with a gain growing as offset squared; L-BFGS with five pairs,
+a diagonal pseudo-Hessian and a smoothed update, up to 45 iterations a step. Their best ends
+at a misfit of 0.146 with model errors of 0.0503 ($v_p$) and 0.0539 ($v_s$). Raw data without
+damping didn't converge, and starting at 3.5 Hz left $v_s$ in a local minimum. Virieux and
+Operto describe the same groups and damping [@virieux2009]. Petrov & Newman invert elastic
+Marmousi-2 (invariant along $y$, $v_s$ below 1000 m/s raised to 1000) from a start growing
+linearly with depth ($v_p$ 1500 to 2500, $v_s$ 1000 to 1600 m/s) at 1.5–6 Hz: every offset to
+9 km at once stalled at 40% of the misfit, and a ladder of 5, 6.2, 7.5 and 9 km, damped at 3,
+2, 1 and 0.5 per second, then once more at 9 km, reached under 4% [@petrov2017].
+
+**Method.**
+
+- *The Overthrust* (`examples/overthrust-elastic`). `make_model.py` cuts SLIM's copy of the
+  model [@aminzadeh1997overthrust] along $x$ at $y$ = 10 km (the paper doesn't say where),
+  801 × 187 at 25 m without the water, density 1000 kg/m³, and smooths the start by a
+  Gaussian of 500 m standard deviation (`extrude --smooth`'s convention; the paper's isn't
+  given). `true.toml`: every fourth shot (50, 400 m apart, the same offsets), a 4 Hz Ricker
+  (1.7 and 7.2 Hz at about 0.4 of its peak), the 198 receivers of $v_x$ and $v_z$, 20 s (surface
+  waves at about 1.2 km/s cross 20 km), $\Delta t$ 1.85 ms, `pml_sponge = 0` (the sponge
+  reflects trapped surface waves, LOH.1's note), order 8, with $\Delta t$, `pml_vp_max` and
+  `optimised_for` held for truth and start alike. `first_breaks.py` picks the observed first
+  breaks and fits one line $t = |x|/v + d$ no more than 0.25 s after any of them, the one
+  whose largest lead on a first break is least; `make_configs.py --line v d` then writes
+  `start.toml`, ten stages of ten iterations (low-pass to 3.5 Hz, then 7.2 Hz, each through
+  the five damping factors as exponential mutes after the line), and `start-undamped.toml`,
+  the control (20 iterations to 3.5 Hz, then 10 to 7.2 Hz, nothing damped). `scores.py` gives
+  the mean of $|\delta m|/m$, the RMS of $\delta m/m$ and $\lVert\delta m\rVert/\lVert m\rVert$
+  inside the layers, by depth band too: the copy of the paper we read garbled its equation 12.
+  **What differs from theirs:** our bands hold everything below their corner, theirs a few
+  frequencies within it, and nothing here is high-passed, so the control that starts at
+  3.5 Hz needs a filter the code lacks and isn't run; damping from one straight line, not
+  from each trace's pick; no gain with offset; the illumination as preconditioner, not their
+  pseudo-Hessian, and no smoothing of the update; ten iterations a stage, where they allowed
+  45; the time domain, not the frequency domain.
+- *Marmousi2* (`studies/marmousi2_study.rs`, `long_offset_2d_ladder`). The long-offset survey
+  cut to 2D with a 14 s record (9 shots 2 km apart, 641 receivers, offsets to 16 km), Petrov &
+  Newman's ladder and damping as stage mutes (a mute that spares the rung's offsets, an
+  exponential one after a line fitted to the observed first breaks within the rung, as for
+  the Overthrust), three iterations a stage. Four variants: `floored`, theirs as far as they
+  say ($v_s$ floored at 1000 m/s and $v_p$ at 1.5 times that where it was slower, their
+  linear start below our water, a 3 Hz Ricker for their band, low-pass stages to 1.5, 3 and
+  6 Hz on every rung: 15 stages, 45 iterations); `floored-ladder`, the same undamped (as our
+  `long-offset-1km-grow` was); `floored-all`, every offset to 9 km at once, undamped, 15
+  iterations to each corner (their failure); and `1km`, the ladder and damping alone on our
+  own problem (the survey's truth and 1.2 Hz Ricker, the 1 km start, to 1.5 Hz then as
+  recorded: 10 stages, 30 iterations). Each prints `region_table` against its own start and
+  the RMS relative error by depth band against its truth, so that variants from different
+  starts compare.
+- *Checked in the cloud.* The Overthrust's plan: 169,099 nodes, 10,811 steps, 5.1 points per
+  wavelength, no warnings; a gradient 827 MiB, the inversion 1.24 GiB, `invert --gpu`
+  494 MiB a shot. On a stand-in section (speeds growing with depth, the same grid and survey)
+  two shots ran at 170 Mcell/s on four cores; the peak $|v|$ fell from $1.0 \times 10^{-7}$ to
+  $9.1 \times 10^{-8}$ over the 20 s, so the free surface holds without the sponge; the picker
+  kept 396 of 396 picks; and one iteration of each damped band took the misfit to 89% and
+  91% of its start, 66 s a gradient shot. An iteration over 50 shots should take about 26
+  minutes on gauss's CPU and both cards together, the hundred about 44 hours.
+  `the_ladders_stages_mutes_and_lines` holds the ladder's stages, its mutes' weights and its
+  line fit; the Marmousi2 files aren't in the cloud, so the study itself hasn't run here.
+
+**Results.** Run on gauss from 2026-12-24: the data and the Marmousi2 variants on its CPU at
+nice 10 (ten threads) while the cards finished other threads' work, then the Overthrust's
+inversion on both cards and the CPU.
+
+- *The Overthrust's data.* The 50 observed shots took 6.5 minutes on gauss's CPU, 264 Mcell/s
+  for this 2D grid, where the cloud's four cores gave 170 and the plan above assumed 120.
+  `first_breaks.py` kept 9,682 of 9,900 picks and fitted $t = |x|/4140\ \text{m/s} + 0.335$ s.
+  The first breaks lie up to 0.25 s before the line at short and the longest offsets, and
+  after it from 4 to 16 km, by 0.12–0.22 s at the median from 6 to 12 km and 1.37 s at worst,
+  where the first stage's $\tau$ of 0.67 s keeps 0.13 of the arrival: a straight line is a
+  coarse stand-in for the paper's picks. The start is 9.6% from the truth (RMS of
+  $\delta m/m$).
+- *The Overthrust's inversion* (`start.toml`, 2026-12-25 23:40 to 2026-12-26 08:50 UTC:
+  9 h 10 min). `invert --gpu --cpu` with gauss's and noether's GTX 1080s and gauss's CPU, built
+  from 75de070 with another thread's c6d6cfa (a source's terms added a GPU thread per target,
+  the same bits); the library's six real-card tests passed on both cards before it began. A
+  gradient shot took 12.1–13.1 s on either card and 50–54 s on the CPU, so a round of 50 shots
+  went 23, 22 and 5 and took about 270 s. An iteration averaged 330 s, about 630 s where a
+  stage began (the new misfit's gradient, then a trial by forward runs): 9 h against the
+  44 hours estimated above. 93 of the 100 iterations took the full step at the first trial, the
+  other seven two or three trials. Each stage measures its misfit under its own corner and
+  damping, so the misfits compare only within a stage:
+
+  | stage | corner | damping (1/s) | misfit, start → end |
+  |---|---|---|---|
+  | 1 | 3.5 Hz | 1.5 | 10.68 → 1.350 (12.6%) |
+  | 2 | 3.5 Hz | 1 | 1.943 → 0.546 (28.1%) |
+  | 3 | 3.5 Hz | 0.5 | 0.853 → 0.439 (51.5%) |
+  | 4 | 3.5 Hz | 0.1 | 0.789 → 0.497 (63.0%) |
+  | 5 | 3.5 Hz | 0.033 | 0.541 → 0.441 (81.5%) |
+  | 6 | 7.2 Hz | 1.5 | 1.474 → 0.375 (25.4%) |
+  | 7 | 7.2 Hz | 1 | 0.488 → 0.221 (45.2%) |
+  | 8 | 7.2 Hz | 0.5 | 0.362 → 0.251 (69.5%) |
+  | 9 | 7.2 Hz | 0.1 | 0.553 → 0.379 (68.6%) |
+  | 10 | 7.2 Hz | 0.033 | 0.425 → 0.331 (77.7%) |
+
+  The model's error against the truth (`scores.py`, inside the layers):
+
+  | | start | iteration 50 (3.5 Hz done) | iteration 100 |
+  |---|---|---|---|
+  | $v_p$: mean of $\lvert\delta m\rvert/m$, RMS of $\delta m/m$ | 0.0806, 0.0964 | 0.0725, 0.0869 | 0.0637, 0.0780 |
+  | $v_s$: the same | 0.0806, 0.0964 | 0.0582, 0.0713 | 0.0473, 0.0601 |
+  | $v_p$ RMS at 0–1.5, 1.5–3, 3–4.675 km | 0.113, 0.107, 0.066 | 0.091, 0.102, 0.065 | 0.072, 0.097, 0.063 |
+  | $v_s$ RMS at the same depths | 0.113, 0.107, 0.066 | 0.061, 0.092, 0.058 | 0.046, 0.078, 0.053 |
+
+  **It worked as theirs did, in kind:** every stage lowered its misfit, none turned the model
+  away, and every depth band ended nearer the truth for both speeds, from a start 9.6% off.
+  Brossier et al.'s best ended at 0.0503 ($v_p$) and 0.0539 ($v_s$). On the mean of
+  $\lvert\delta m\rvert/m$ our $v_s$ is below theirs and our $v_p$ above; on the RMS both are
+  above. The copy we read garbled their equation 12, and we have no start error of theirs to
+  set beside ours. **$v_s$ is recovered better than $v_p$, and $v_p$ barely moves below
+  1.5 km** (0.107 to 0.097 at 1.5–3 km, 0.066 to 0.063 below), most likely because surface
+  waves dominate these records and see $v_s$ near the top (not measured). Of what differs from
+  the paper, its gain growing as offset squared weights the diving waves that reach $v_p$ at
+  depth, and its stages ran up to 45 iterations against our ten. Our last stage still cut its
+  misfit by 1.6–4.2 points of its start in each of its last three iterations, and both errors
+  were still falling, if slowly, at iteration 100. Which difference holds $v_p$ back is
+  untested.
+- *Marmousi2 in 2D* (each variant 3.1–5.0 hours on gauss's CPU). The error ratio against each
+  variant's own start, by depth band (500–750, 750–1000, 1000–1500, 1500–2500 and
+  2500–3125 m), over the whole section:
+
+  | variant | $v_p$ | $v_s$ |
+  |---|---|---|
+  | `floored` (ladder, damped) | 0.490, 0.423, 0.708, 1.031, 1.011 | 0.412, 0.724, 0.855, 1.020, 1.021 |
+  | `floored-ladder` (ladder, undamped) | 0.666, 0.540, 0.882, 1.021, 1.009 | 0.546, 0.740, 0.996, 1.059, 1.044 |
+  | `floored-all` (every offset, undamped) | 0.572, 0.429, 0.646, 1.030, 1.018 | 0.550, 0.808, 1.062, 1.102, 1.096 |
+  | `1km` (ladder, damped, our problem) | 0.557, 0.601, 0.716, 1.106, 1.025 | 0.848, 0.978, 1.061, 1.007, 1.029 |
+
+  The three floored variants start from the same model, RMS relative error 0.083, 0.108,
+  0.149, 0.291 and 0.367 in $v_p$ by band, 0.106, 0.148, 0.207, 0.247 and 0.295 in $v_s$;
+  `floored` ends at 0.044, 0.050, 0.100, 0.303, 0.374 and 0.044, 0.107, 0.175, 0.245, 0.299.
+  **The damping does most of the work, not the ladder:** the damped ladder has the least
+  $v_s$ error at every depth and the least $v_p$ error above 750 m, and the same ladder
+  undamped is worse than it everywhere above 1500 m. **Petrov & Newman's failure doesn't
+  happen here:** every offset at once made the west's top worse in its first stage ($v_p$ 2.38
+  times the start's error at 500–750 m, as its misfit fell to 44% of the start's, about where
+  theirs stalled) but recovered (0.955 there at the end), and its $v_p$ at 750–1500 m matches
+  the damped ladder's; its $v_s$ ends worst of the three below 750 m. **No variant improves
+  anything below 1500 m**: the ratios stay at or above 1, the cosines with the true update
+  mostly negative. From our own 1 km start the ladder and damping don't cycle-skip, where
+  every offset with L2 did ($v_p$ 1.299, 1.192, 1.181 in the 2D screen), but they do no
+  better than near offsets alone (0.581, 0.599, 0.685) and worse than a traveltime stage
+  first (0.370, 0.380, 0.483) or a start from tomography (0.374, 0.305, 0.409); those were
+  20 iterations with a 7 s record, which the 14 s rerun left a little worse, so the
+  comparison is rough. $v_s$ barely moves and turns away at 1000–1500 m (1.061, cosine
+  −0.31). So time damping alone doesn't turn our long-offset Marmousi2 around: where the
+  start is far off, the deep part isn't reached at all, and $v_s$ under the soft seabed still
+  goes its own way.
+
+**Decision.** The solver and the inversion reproduce a published elastic long-offset
+inversion in kind, so the long-offset Marmousi2 failure is most likely the problem's (its
+soft seabed, a start far off), not the code's. Time damping from the first arrivals is the
+remedy to try first on long offsets; an offset ladder adds little to it. Not run: the
+undamped control (`start-undamped.toml`, 30 iterations, about 3 hours on the cards at this
+pace), which would show whether this problem, like the paper's, needs the damping; and a
+gain with offset (not in the code) and longer stages, which would test the gap in $v_p$ at
+depth.
+
+**Reproduce:** `examples/overthrust-l2/fetch.sh`, `python3
+examples/overthrust-elastic/make_model.py` (numpy, h5py), `vibe-rations run --shots
+examples/overthrust-elastic/true.toml --out out/overthrust-elastic/observed`, `python3
+examples/overthrust-elastic/first_breaks.py`, `python3
+examples/overthrust-elastic/make_configs.py --line <v> <d>` as it prints, `vibe-rations invert --gpu --cpu --worker "ssh <host> vibe-rations worker --gpu"
+examples/overthrust-elastic/start.toml` (a watcher copying each iteration's `vp.npy` and
+`vs.npy` for `scores.py`, since `invert` keeps only the latest). Marmousi2: `just marmousi2`,
+then `LADDER=<variants> just marmousi2-study long_offset_2d_ladder`
+(`LONG_OFFSET_2D_DEVICE=cuda` for a card).
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
