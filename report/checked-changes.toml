@@ -505,3 +505,25 @@ provenance.json and the line of usage/explosion/memory.txt that gives the machin
 memory. The whole test suite passed at the merge (634 tests, the web crate's among them), \
 the physics suite with PR 57's test. The branch's change alone was checked the same way from main's earlier src on 24 Dec \
 2026 at aa608fe and on 23 Dec 2026 at e671dac, with the same result."""
+
+[[change]]
+path = "src"
+before = "2bbc4e456b0cfb2839d1e497f8970744da569773"
+after = "eabb74f1a422dcd656ab5434d438e5940c12f662"
+commit = "7e806f8d5957678c162755097fd7df8a9cf55659"
+what = """Two options of the inversion, both off unless written: `[inversion] fixed_fluids` \
+holds the model wherever the start is fluid (src/inversion.rs's `free_nodes`), and \
+`source_taper` multiplies the preconditioner by sin²(πd/2r) within r of each source \
+(`Inversion::taper`, a change of variables as `scale`'s factors are), with the two fields in \
+src/config.rs and the memory plan counting a preconditioner the taper makes \
+(src/memory.rs). Without them the unknowns, the preconditioner and every step are what they \
+were."""
+checked = """On 26 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) and \
+usage/inversion, the tutorial's gradient and inversion, were run at 7e806f8 (src as after): \
+every file was the committed one byte for byte apart from provenance.json and the line of \
+usage/explosion/memory.txt that gives the machine's free memory. The whole test suite passed \
+there, the two options' tests among them."""

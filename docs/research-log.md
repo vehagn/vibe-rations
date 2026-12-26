@@ -11050,6 +11050,87 @@ for `vsp_psf`, `crosswell_psf`, `edges_psf`; `surface_start`, `seabed_start`,
 (`out/loh1-seabed/<case>/`, profiles by depth as `loh1_posterior`'s). The land survey's numbers
 are the report's `posterior-loh1`.
 
+## 2026-12-25 — GO_3D_OBS: the elastic stand-in's first inversion, its steps capped at the OBS
+
+**Question.** From the start smoothed over 2 km, does L2 recover the GO_3D_OBS line's $v_p$
+and $v_s$ from its 29 OBS (2026-12-22, "GO_3D_OBS: an ocean-bottom line to stand in for field
+data"), and what does an inversion cost on the two cards?
+
+**Method.** `examples/go_3d_obs/elastic.toml` (`50m-smooth/`, 3501 × 601 nodes at 50 m,
+3,607,836 unknowns) against the traces `elastic-true.toml` records (`run --shots --gpu` on
+gauss's card: 48 s stepping a shot at about 1,000 Mcell/s, 37 minutes for the 29 with their
+files). `invert --gpu --worker "ssh noether … worker --gpu"`, each card taking the next shot
+when free; $v_p$ and $v_s$ free below 1900 m, $\rho$ held; 10 iterations of L2 on the traces
+as recorded (a 0.8 Hz Ricker, up to 2 Hz); the illumination's preconditioner (water level
+$10^{-3}$); `initial_step` 0.02, `max_step` 0.1, five pairs. The build was main at 71efcb5
+with the long-offset thread's change to the `inject` kernel (c6d6cfa, a GPU thread per
+target where one thread added every term; not on main yet): the adjoint's 856 pressure
+residuals are 12,840 terms a step, which one thread would have added in about 10 ms against a
+2 ms step. The model was then set against the truth by depth below the seabed
+(`examples/go_3d_obs/compare_depth.py`): outside the absorbing layers and below 1900 m, each
+band's rms relative error of the start and of the result, their ratio, and the cosine between
+the update and the true update, both relative to the start.
+
+**Results.** *Memory.* Replaying checkpoints, the first shot ran out of a card's memory as it
+allocated a padded field of 8.5 MB: the plan was 7.05 GiB of the card's 8, 6.8 GB of it a
+segment's 795 copies of one field (cause not traced). Rebuilt from the band (`reconstruct =
+true`, now in the example) the plan is 766 MiB and the card held 968, the rest the driver's
+context; the inversion counted 4.7 GiB at its peak (5.5 GB resident on gauss), noether's
+worker 2.2 GB. *Time.* 14.5 hours for the
+start's gradient and 10 iterations (52,371 s; 1,799 forward runs' work at 1,668 Mcell/s for
+the two cards). A round of gradients took 77–78 minutes, gauss's card 324–331 s a shot for 14
+of them and noether's 305–319 s for 15: gauss's host was shared with another thread's CPU
+lane. Every step was taken whole at its first trial, so iterations 2 to 10 were one gradient
+round each; the first, a stage's first, tried its guess with a round of forward runs (870 s).
+*Misfit*: 99.7, 97.6, 94.9, 91.5, 87.0, 81.2, 77.7, 75.8, 74.4 and 73.5% of the start's.
+*The model barely moved*:
+
+| Below the seabed | $v_p$ start | $v_p$ ratio | $v_p$ cosine | $v_s$ start | $v_s$ ratio | $v_s$ cosine |
+|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.995 | +0.19 | 1.277 | 1.001 | −0.10 |
+| 250–500 m | 0.438 | 0.995 | +0.56 | 0.977 | 0.999 | +0.04 |
+| 500–1000 m | 0.344 | 0.997 | +0.41 | 0.727 | 0.994 | +0.33 |
+| 1000–2000 m | 0.180 | 1.001 | −0.05 | 0.312 | 0.990 | +0.44 |
+| 2000–4000 m | 0.083 | 1.002 | −0.21 | 0.127 | 0.997 | +0.05 |
+| 4000–8000 m | 0.055 | 1.003 | −0.23 | 0.068 | 1.002 | −0.11 |
+| 8–16 km | 0.045 | 1.001 | −0.11 | 0.059 | 0.998 | +0.13 |
+| 16 km on | 0.024 | 1.001 | −0.17 | 0.028 | 1.000 | −0.06 |
+| All rock | 0.106 | 0.997 | +0.09 | 0.209 | 0.997 | +0.16 |
+
+"Start" is the start's rms relative error, "ratio" the result's over the start's. The start's
+error is under the seabed, where the smoothing gives the slow sediments the speeds of the rock
+below: the true update averages −33% in $v_p$ and −51% in $v_s$ over the first 250 m. The
+update points the right way in $v_p$ down to 1 km and in $v_s$ from 500 m to 2 km, but moves
+the model by 0.03–0.05% on average; 0.1% of the nodes moved by more than 1% in $v_p$, 1.0% in
+$v_s$. *The steps were capped.* `max_step` holds a step's largest change to 0.1 of a value's
+start, and `largest_change` reports it relative to the value as it stood: iterations 2 to 5
+gave 0.098, 0.089, 0.082 and 0.076, a node rising by 0.1 of its start a step from +2%
+($0.1/1.02$ to $0.1/1.32$), and 7 to 10 gave 0.116 to 0.165, which a node falling by 0.1 of
+its start a step towards half of it fits. The nodes that moved most are at the OBS: the water's $v_p$
+at the OBS at 141 km rose from 1491 to 2378 m/s, the true 1491 (`fixed_above` is a depth, and
+the water reaches 2–8 km down: 4.4% of the water's nodes moved by more than 1%); the rock 50 m
+under the OBS at 165 km went from 3993 to 2018 m/s (true 2093) and its $v_s$ from 2173 to 1427
+(true 671); and under the OBS at 147 km $v_s$ rose from 1974 to 2118 m/s, where the truth is
+643.
+
+**Decision.** The run is a failure mode, kept as one: a misfit that fell by a quarter while the
+model stayed where it began, because the step's scale was set by a few nodes at the OBS, where
+the gradient grows without bound, and the other 3.6 million moved by what was left. Two
+options, off by default: `[inversion] fixed_fluids` holds every node where the start is fluid,
+whatever the seabed's depth, and `source_taper = r` multiplies the preconditioner by
+$\sin^2(\pi d / 2r)$ within $r$ of each source, a change of variables as `scale`'s factors are
+(the inversion's unit tests hold both, and the memory plan counts the preconditioner a taper
+alone makes). The rerun holds the water and tapers over 1 km, with the start as it is (the
+coordinator's pick, 25 Dec), on the cards after the long-offset threads' runs. Not known yet:
+whether a capped step was all that held the model, or whether the sediments' S waves, twice
+too fast in the start, skip cycles once the step is free.
+
+**Reproduce.** `just go-3d-obs`; `vibe-rations run --shots --gpu examples/go_3d_obs/elastic-true.toml`
+(its traces into `out/go_3d_obs/elastic-observed`); `vibe-rations invert --gpu --worker "ssh
+noether vibe-rations worker --gpu" examples/go_3d_obs/elastic.toml` without the two new
+options; then `python3 -I examples/go_3d_obs/compare_depth.py examples/go_3d_obs/50m
+examples/go_3d_obs/50m-smooth out/go_3d_obs/elastic 3501 601 50 20 1900`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
