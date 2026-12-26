@@ -8,11 +8,33 @@ use tiny_http::Request;
 use super::http::Error;
 use crate::memory;
 
+/// The most a configuration sent alone may be (a new run's, an estimate's), held in memory
+/// while it is read. The largest example is 3 KiB, and a receiver listed by itself about 60
+/// bytes, so a quarter of a million fit.
+pub const CONFIG_LIMIT: u64 = 16 << 20;
+
+/// A configuration sent as the body, UTF-8 TOML. Refused (413) over [`CONFIG_LIMIT`], before
+/// reading it when the client says how long it is, as [`plan_body`] refuses a plan.
 pub(super) fn body_text(request: &mut Request) -> Result<String, Error> {
-    let mut text = String::new();
-    io::Read::read_to_string(request.as_reader(), &mut text)
-        .map_err(|e| Error(400, format!("reading the request: {e}")))?;
-    Ok(text)
+    if let Some(len) = request.body_length()
+        && len as u64 > CONFIG_LIMIT
+    {
+        return Err(too_large(Some(len as u64), CONFIG_LIMIT, CONFIG_TAKES));
+    }
+    read_text(request.as_reader(), CONFIG_LIMIT)
+}
+
+/// What a configuration's limit is, after "the request is … over the …".
+const CONFIG_TAKES: &str = "a configuration may be";
+
+/// [`body_text`]'s reading, of at most `limit` bytes.
+fn read_text(body: impl io::Read, limit: u64) -> Result<String, Error> {
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut body.take(limit + 1), &mut bytes).map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large(None, limit, CONFIG_TAKES));
+    }
+    String::from_utf8(bytes).map_err(|_| Error(400, "the configuration isn't UTF-8".into()))
 }
 
 /// A file by its name, as [`Files::Memory`] holds them.
@@ -40,7 +62,7 @@ pub(super) fn plan_body(request: &mut Request) -> Result<(String, Vec<Named>), E
     if let Some(len) = request.body_length()
         && len as u64 > PLAN_LIMIT
     {
-        return Err(too_large(Some(len as u64), PLAN_LIMIT));
+        return Err(too_large(Some(len as u64), PLAN_LIMIT, PLAN_TAKES));
     }
     read_plan(request.as_reader(), boundary.as_deref(), PLAN_LIMIT)
 }
@@ -63,7 +85,7 @@ fn read_plan(
     };
     // Over the limit, the form was cut short: that is the error to give.
     if body.get_ref().limit() == 0 {
-        return Err(too_large(None, limit));
+        return Err(too_large(None, limit, PLAN_TAKES));
     }
     let mut config = None;
     let mut files = Vec::new();
@@ -87,8 +109,14 @@ fn unreadable(e: io::Error) -> Error {
     Error(400, format!("reading the request: {e}"))
 }
 
-/// 413: a request over `limit` bytes, `len` of them if the client said.
-fn too_large(len: Option<u64>, limit: u64) -> Error {
+/// What a plan's limit is, after "the request is … over the …".
+const PLAN_TAKES: &str = "a plan takes: it holds the configuration and its model files in \
+                          memory; plan a larger model where its files are, with `vibe-rations \
+                          plan`";
+
+/// 413: a request over `limit` bytes, `len` of them if the client said; `takes` says what
+/// the limit is.
+fn too_large(len: Option<u64>, limit: u64, takes: &str) -> Error {
     let size = match len {
         Some(len) => {
             let [len, limit] = memory::human_pair(len, limit);
@@ -96,13 +124,7 @@ fn too_large(len: Option<u64>, limit: u64) -> Error {
         }
         None => format!("over the {}", memory::human(limit)),
     };
-    Error(
-        413,
-        format!(
-            "the request is {size} a plan takes: it holds the configuration and its model \
-             files in memory; plan a larger model where its files are, with `vibe-rations plan`"
-        ),
-    )
+    Error(413, format!("the request is {size} {takes}"))
 }
 
 /// The boundary of a `multipart/form-data` content type; none for another type.
@@ -274,6 +296,29 @@ mod tests {
         );
     }
 
+    /// A configuration alone: read up to its limit, refused (413) a byte over it whether or
+    /// not the client said how long it is, and (400) if it isn't UTF-8.
+    #[test]
+    fn reads_a_configuration_up_to_its_limit() {
+        assert_eq!(read_text(&b"[grid]"[..], 6).unwrap(), "[grid]");
+        let Error(code, message) = read_text(&b"[grid]\n"[..], 6).unwrap_err();
+        assert_eq!(code, 413);
+        assert!(
+            message.starts_with("the request is over the 6 B a configuration may be"),
+            "{message}"
+        );
+        let Error(code, message) = read_text(&b"\xff[grid]"[..], 7).unwrap_err();
+        assert_eq!(
+            (code, message.as_str()),
+            (400, "the configuration isn't UTF-8")
+        );
+        let Error(_, message) = too_large(Some(2 * CONFIG_LIMIT), CONFIG_LIMIT, CONFIG_TAKES);
+        assert_eq!(
+            message,
+            "the request is 32 MiB, over the 16 MiB a configuration may be"
+        );
+    }
+
     /// A plan request: its TOML alone, or a form of the TOML and its files; refused if it is
     /// over the limit however it arrives, if the TOML isn't UTF-8, and if the form hasn't one
     /// part named config.
@@ -315,7 +360,7 @@ mod tests {
             code(read_plan(&form(&[("config", b"\xff")])[..], Some("b"), len)),
             Err(400)
         );
-        let Error(_, message) = too_large(Some(3 << 30), PLAN_LIMIT);
+        let Error(_, message) = too_large(Some(3 << 30), PLAN_LIMIT, PLAN_TAKES);
         assert!(
             message.starts_with("the request is 3.00 GiB, over the 1.00 GiB"),
             "{message}"

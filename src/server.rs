@@ -36,7 +36,8 @@
 //!                                         few of each kind on each device, in 2D and
 //!                                         in 3D (machine::Ran), kept in
 //!                                         DATA/speeds.json
-//! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
+//! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory);
+//!                                         413 over CONFIG_LIMIT, 16 MiB
 //! POST   /api/plan                        body: TOML, or multipart/form-data with the TOML in
 //!                                         a part named config and each model file in a part
 //!                                         named as the TOML names it → its plan, allocating
@@ -44,10 +45,11 @@
 //!                                         413 over PLAN_LIMIT, 1 GiB
 //! GET    /api/runs                        every run's status, newest first
 //! POST   /api/runs?name=N&kind=K&key=Y    body: TOML → a new run (K: run, the default, or
-//!                                         inversion); `needs` lists files to upload. With
-//!                                         a key of the client's (1 to 64 letters, digits,
-//!                                         - or _), the run that key made while it is kept,
-//!                                         as it is: sent again, no second run
+//!                                         inversion); `needs` lists files to upload; 413
+//!                                         over CONFIG_LIMIT. With a key of the client's (1
+//!                                         to 64 letters, digits, - or _), the run that key
+//!                                         made while it is kept, as it is: sent again, no
+//!                                         second run
 //! GET    /api/runs/ID                     its status
 //! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml),
 //!                                         its length declared (Content-Length; 411
@@ -135,7 +137,7 @@ use http::{
 };
 use status::now;
 
-pub use form::PLAN_LIMIT;
+pub use form::{CONFIG_LIMIT, PLAN_LIMIT};
 pub use status::{Forget, Kind, Phase, Status};
 
 /// The file an inversion's true model comes in.
