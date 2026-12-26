@@ -4,7 +4,11 @@
 # checkpoints the plan puts 7.05 GiB on a card, of which 6.8 GB is a segment's 795 copies of
 # one padded field, and on the GTX 1080s that ran out of memory at its first shot
 # (25 Dec 2026; not traced: the driver rounding each allocation up is a guess). See
-# `vibe-rations memory --invert`.
+# `vibe-rations memory --invert`. The water is held whatever its depth, and the update tapered
+# to nothing within 1 km of each OBS: without them, its first inversion's steps were capped
+# by `max_step` at a few nodes at the OBS, the water's vp at one among them, and in ten
+# iterations the misfit fell to 73.5% while the model stayed 0.997 as far from the truth as
+# it started (the research log, 2026-12-25).
 [grid]
 points = [3501, 1, 601]
 spacing = 50.0
@@ -192,3 +196,5 @@ observed = "../../out/go_3d_obs/elastic-observed"  # relative to this file
 parameters = ["vp", "vs"]
 iterations = 10
 fixed_above = 1900.0  # the water down to the shallowest seabed
+fixed_fluids = true  # and the rest of the water, down to the seabed wherever it lies
+source_taper = 1000.0  # the update tapered to nothing at each OBS, over 1 km

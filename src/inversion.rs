@@ -5,7 +5,8 @@
 //! node, so that vp, vs and ρ share a scale; the gradient with respect to x is m₀ ∂χ/∂m. Free
 //! nodes are those outside the absorbing layers, where the gradient is exact, below
 //! `fixed_above` and above `fixed_below`; vs stays zero where it starts at zero, so fluids stay
-//! fluid.
+//! fluid, and with `fixed_fluids` they stay as they start. `source_taper` tapers the update
+//! to nothing at the sources.
 //!
 //! In a model that attenuates the quality factors can be unknowns too (`qp`, `qs`), as the
 //! change of 1/Q itself, x = 1/Q - 1/Q₀: 1/Q is the imaginary part of a modulus over its real
@@ -759,6 +760,12 @@ pub(crate) fn check_settings(
         ensure!(
             bottom > top,
             "fixed_below ({bottom} m) must lie below fixed_above ({top} m), or nothing is free"
+        );
+    }
+    if let Some(r) = settings.source_taper {
+        ensure!(
+            r.is_finite() && r > 0.0,
+            "source_taper must be a positive distance in metres, not {r}"
         );
     }
     for &p in &settings.parameters {
@@ -1554,9 +1561,69 @@ impl Inversion {
     /// limits are unchanged, so a factor is a change of variables for its parameter (the
     /// pairs would stay valid if the factors changed; they are fixed for the inversion). Only
     /// their ratios matter: γ and the first step's scaling to `initial_step` absorb a common
-    /// factor.
+    /// factor. With `source_taper` each also takes its node's taper ([`Inversion::taper`]),
+    /// another such factor, which does matter.
     fn preconditioner_for(&self, illumination: &[f64]) -> Option<Vec<f64>> {
-        let unit = self.scale.iter().all(|&w| w == 1.0);
+        let mut p = self.untapered_preconditioner(illumination);
+        if let (Some(p), Some(r)) = (p.as_mut(), self.settings.source_taper) {
+            self.taper(p, r);
+        }
+        p
+    }
+
+    /// Multiplies each unknown's `p` by sin²(π d / 2r) for each source whose distance d from
+    /// its node is less than `r`, a position several shots share counted once. Only the
+    /// nodes within `r` of a source are visited.
+    fn taper(&self, p: &mut [f64], r: f64) {
+        let mut sources: Vec<[f64; 3]> = Vec::new();
+        for shot in &self.shots {
+            for source in &shot.config.sources {
+                if !sources.contains(&source.position) {
+                    sources.push(source.position);
+                }
+            }
+        }
+        let g = self.start.grid;
+        // The nodes along an axis within `r` of `c`; the sources lie on the grid.
+        let span = |c: f64, a: usize| {
+            let lo = ((c - r) / g.h[a]).ceil().max(0.0);
+            let hi = ((c + r) / g.h[a]).floor().min((g.n[a] - 1) as f64);
+            (lo as usize)..=(hi as usize)
+        };
+        let parts: Vec<(&[usize], usize)> = self
+            .parts()
+            .map(|(_, nodes, range)| (nodes, range.start))
+            .collect();
+        for s in &sources {
+            for k in span(s[2], 2) {
+                for j in span(s[1], 1) {
+                    for i in span(s[0], 0) {
+                        let d = [i, j, k]
+                            .iter()
+                            .enumerate()
+                            .map(|(a, &n)| (n as f64 * g.h[a] - s[a]).powi(2))
+                            .sum::<f64>()
+                            .sqrt();
+                        if d >= r {
+                            continue;
+                        }
+                        let t = maths::sin(std::f64::consts::FRAC_PI_2 * d / r).powi(2);
+                        let n = g.interior_idx(i, j, k);
+                        // Each parameter's free nodes are in the nodes' order.
+                        for (nodes, start) in &parts {
+                            if let Ok(at) = nodes.binary_search(&n) {
+                                p[start + at] *= t;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Inversion::preconditioner_for`] without the taper.
+    fn untapered_preconditioner(&self, illumination: &[f64]) -> Option<Vec<f64>> {
+        let unit = self.scale.iter().all(|&w| w == 1.0) && self.settings.source_taper.is_none();
         // Each unknown's parameter factor and what it is divided by: the diagonal, or the
         // source side of its node's illumination times, if it was estimated, the receivers'.
         let both = |n: usize| illumination[n] * self.receiver_side.as_ref().map_or(1.0, |r| r[n]);
@@ -2302,7 +2369,8 @@ fn set_up_shots(
 }
 
 /// The nodes each of `settings`'s parameters may change at, outside the layers of `solver`
-/// (set up on `start`) and between the fixed depths; vs and Qs not where `start` is fluid.
+/// (set up on `start`) and between the fixed depths; vs and Qs not where `start` is fluid,
+/// and nothing there with `fixed_fluids`.
 fn free_nodes(
     settings: &InversionConfig,
     start: &Model,
@@ -2326,7 +2394,8 @@ fn free_nodes(
                     let n = g.interior_idx(i, j, k);
                     // Shear, and what it loses, only where there is some.
                     let shear = p.slot() == Some(1) || p == Parameter::Qs;
-                    if !solver.in_layers([i, j, k]) && !(shear && start.vs[n] == 0.0) {
+                    let held = start.vs[n] == 0.0 && (shear || settings.fixed_fluids);
+                    if !solver.in_layers([i, j, k]) && !held {
                         nodes.push(n);
                     }
                 }
@@ -3287,6 +3356,107 @@ mod tests {
         let m = inv.model_at(&x);
         assert!(m.vs[..16 * 16 * 3].iter().all(|&v| v == 0.0));
         m.validate().unwrap();
+    }
+
+    /// With `fixed_fluids` nothing changes in the water, however deep, and the rock's
+    /// unknowns are those it had.
+    #[test]
+    fn fixed_fluids_hold_the_water() {
+        let water = "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+                     [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0";
+        let parameters = r#"parameters = ["vs", "vp", "rho"]"#;
+        let free = setup(&survey(water, parameters)).unwrap();
+        let cfg = survey(water, &format!("{parameters}\nfixed_fluids = true"));
+        let inv = setup(&cfg).unwrap();
+        let interior = 8 * 8 * 10;
+        let fluid = 8 * 8 * 3; // z = 0, 10, 20 m
+        assert_eq!(free.unknowns(), (interior - fluid) + 2 * interior);
+        assert_eq!(inv.unknowns(), 3 * (interior - fluid));
+        let mut x = vec![0.5; inv.unknowns()];
+        inv.project(&mut x);
+        let m = inv.model_at(&x);
+        let water = 16 * 16 * 3;
+        let s = start(&cfg);
+        assert_eq!(m.vp[..water], s.vp[..water]);
+        assert_eq!(m.rho[..water], s.rho[..water]);
+        assert!(m.vs[..water].iter().all(|&v| v == 0.0));
+        assert!(
+            m.vp[water..]
+                .iter()
+                .zip(&s.vp[water..])
+                .any(|(a, b)| a != b)
+        );
+        m.validate().unwrap();
+    }
+
+    /// `source_taper` multiplies each unknown's preconditioner by sin²(π d / 2r) within r of
+    /// the source, d the node's distance from it: nothing at the source's own node, the
+    /// preconditioner as it was from r out. Without other factors the preconditioner is the
+    /// taper alone.
+    #[test]
+    fn the_source_taper_tapers_the_preconditioner() {
+        let r = 30.0;
+        let taper = |n: usize| {
+            let [i, j, k] = [n % 16, (n / 16) % 16, n / (16 * 16)];
+            let d = ((i as f64 * 10.0 - 80.0).powi(2)
+                + (j as f64 * 10.0 - 80.0).powi(2)
+                + (k as f64 * 10.0 - 60.0).powi(2))
+            .sqrt();
+            if d < r {
+                maths::sin(std::f64::consts::FRAC_PI_2 * d / r).powi(2)
+            } else {
+                1.0
+            }
+        };
+        let parameters = r#"parameters = ["vs", "rho"]"#;
+        let lit = setup(&survey(SOLID, parameters)).unwrap();
+        let tapered = format!("{parameters}\nsource_taper = {r}");
+        let inv = setup(&survey(SOLID, &tapered)).unwrap();
+        let bare = setup(&survey(SOLID, &format!("{tapered}\nprecondition = false"))).unwrap();
+        assert!(
+            setup(&survey(
+                SOLID,
+                &format!("{parameters}\nprecondition = false")
+            ))
+            .unwrap()
+            .preconditioner
+            .is_none()
+        );
+        let (p, q, t) = (
+            lit.preconditioner.as_ref().unwrap(),
+            inv.preconditioner.as_ref().unwrap(),
+            bare.preconditioner.as_ref().unwrap(),
+        );
+        let (mut at_source, mut inside, mut outside) = (0, 0, 0);
+        for (_, nodes, range) in inv.parts() {
+            for (&n, u) in nodes.iter().zip(range) {
+                let w = taper(n);
+                assert!((t[u] - w).abs() <= 1e-15, "{n}: {} {w}", t[u]);
+                assert!(
+                    (q[u] - p[u] * w).abs() <= 1e-12 * p[u],
+                    "{n}: {} {}",
+                    q[u],
+                    p[u]
+                );
+                if w == 0.0 {
+                    at_source += 1;
+                } else if w == 1.0 {
+                    outside += 1;
+                } else {
+                    inside += 1;
+                }
+            }
+        }
+        // Two parameters, each at the source's node and at the 92 nodes less than three
+        // spacings from it: 6 at one, 12 at √2, 8 at √3, 6 at 2, 24 at √5, 24 at √6 and 12 at
+        // √8 spacings, all of them free.
+        assert_eq!(
+            (at_source, inside),
+            (2, 2 * (6 + 12 + 8 + 6 + 24 + 24 + 12))
+        );
+        assert!(outside > inside);
+        let refused = setup(&survey(SOLID, "source_taper = 0.0")).err().unwrap();
+        assert!(refused.to_string().contains("source_taper"), "{refused}");
     }
 
     /// Only the depths from `fixed_above` down to `fixed_below` are free, `fixed_below`'s own

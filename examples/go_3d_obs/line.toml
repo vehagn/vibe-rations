@@ -6,9 +6,10 @@
 #
 # Not chosen yet: the start (smoothed, vs under the seabed starts at 1116 m/s or more
 # against the truth's 474, so the waves in those sediments will skip cycles; the real data's
-# start would come from traveltime tomography), mutes, stages and misfit. The water's vp is
-# inverted below 1900 m, the shallowest seabed, since `fixed_above` is a depth and the
-# seabed isn't flat.
+# start would come from traveltime tomography), mutes, stages and misfit. The water is held
+# whatever its depth (`fixed_fluids`: `fixed_above` is a depth, and the seabed isn't flat)
+# and the update tapered to nothing within 1 km of each OBS (`source_taper`), as in
+# elastic.toml, where without them nodes at the OBS capped every step of its first inversion.
 #
 # Its gradients replay checkpoints (a model that attenuates can't be stepped back): 26 GiB
 # on the CPU, 12 GiB on a card, more than a GTX 1080 holds. Without qp and qs it needs
@@ -201,3 +202,5 @@ observed = "../../out/go_3d_obs/observed"  # relative to this file
 parameters = ["vp", "vs"]
 iterations = 10
 fixed_above = 1900.0  # the water down to the shallowest seabed
+fixed_fluids = true  # and the rest of the water, down to the seabed wherever it lies
+source_taper = 1000.0  # the update tapered to nothing at each OBS, over 1 km
