@@ -1051,11 +1051,6 @@ impl ParameterScale {
             Parameter::Mu => self.mu,
         }
     }
-
-    /// Whether every factor is 1.
-    pub fn is_unit(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 fn one() -> f64 {

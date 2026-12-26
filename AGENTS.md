@@ -155,7 +155,7 @@ src/
                  compliance), smoothing, extrusion along y
   segy.rs        SEG-Y read and written: rev 0 and 1, either byte order, IBM and IEEE floats
                  and integers, the trace headers a survey needs (positions, scalars, units);
-                 Seismic Unix files (`read_su`: traces alone, the byte order found by walking
+                 Seismic Unix files (`parse_su`: traces alone, the byte order found by walking
                  their lengths)
   gathers.rs     ocean-bottom receiver gathers to an inversion's shots by reciprocity
                  (`vibe-rations gathers`): the manifest, the OBS and shots placed on the line

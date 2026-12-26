@@ -199,12 +199,6 @@ fn parse_as(bytes: &[u8], fixed: bool) -> Result<Segy> {
     })
 }
 
-/// Reads a Seismic Unix file (`.su`; crate::section reads one as a SEG-Y file).
-pub fn read_su(path: &Path) -> Result<Segy> {
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_su(&bytes).with_context(|| format!("in {}", path.display()))
-}
-
 /// Parses a Seismic Unix file held in memory: SEG-Y's trace headers each followed by its
 /// samples as IEEE floats, with no file headers, all in the byte order of the machine that
 /// wrote them. That order is the one in which every trace's length (bytes 115–116) walks the

@@ -882,11 +882,6 @@ impl Solver {
             .any(|(&x, c)| c.slab(x.round() as usize).is_some())
     }
 
-    /// Time of the velocities now held: steps × dt - dt/2.
-    pub fn velocity_time(&self) -> f64 {
-        (self.step as f64 - 0.5) * self.dt
-    }
-
     /// Advances one step. `force` and `moment` add the sources' contributions: forces to
     /// velocity at time step·dt, moment tensors to stress at (step + ½)·dt.
     pub fn step_with(
@@ -1038,12 +1033,6 @@ impl Solver {
     /// The sponge's factors along each axis, if it damps.
     pub fn sponge(&self) -> Option<&[Vec<f32>; 3]> {
         self.sponge.as_ref()
-    }
-
-    /// The absorbing layers' memory, to set it: the velocity update's, then the stress
-    /// update's.
-    pub fn layers_mut(&mut self) -> [&mut [Vec<f32>; 3]; 2] {
-        [&mut self.psi_v, &mut self.psi_s]
     }
 
     /// The relaxation mechanisms' memory where the model attenuates, else six empty arrays:
