@@ -663,6 +663,17 @@ doesn't show.
   traced), so a plan within a GiB of a card's memory is no promise that it fits. **The four configurations pin `dt`, `pml_vp_max` and
   `optimised_for`**, so the true model's traces and the start's share their sampling
   (`Observed::check` refuses traces of another length): change them in all four at once.
+  (7) **Its first inversion moved nothing** (the log's "GO_3D_OBS: the elastic stand-in's
+  first inversion, its steps capped at the OBS", 2026-12-25): ten iterations on both cards
+  (14.5 h) took the misfit to 73.5% and left the model 0.997 as far from the truth, since
+  every step's largest change, at `max_step`, fell on a few nodes at the OBS (the water's
+  $v_p$ at one, free below `fixed_above`, rose from 1491 to 2378 m/s), and the 3.6 M other
+  unknowns moved by 0.03–0.05%. So both inverting configurations hold the water
+  (`fixed_fluids`) and taper the update within 1 km of each OBS (`source_taper`). **A misfit
+  that falls is no sign of a model that moves**: compare it with the truth by depth
+  (`examples/go_3d_obs/compare_depth.py`), and read the iterations' `largest_change`
+  (relative to the value as it stood, where `max_step` caps a change as a fraction of the
+  start's): one that tracks $0.1/(1 + x)$ step after step is one node taking every step.
 
 - **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
   `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,
