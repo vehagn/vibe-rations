@@ -305,7 +305,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  slow-wave phase check, layer stripping, the true top, and the whole section's
                  long-offset survey (`examples/marmousi2/long-offset*.toml`) and its remedies
                  for cycle skipping scored by part, the same cut to 2D to screen them
-                 (`long_offset_2d`), and a start from first-arrival traveltime tomography
+                 (`long_offset_2d`), Petrov & Newman's (2017) offset ladder with time
+                 damping on it (`long_offset_2d_ladder`), and a start from first-arrival
+                 traveltime tomography
                  (`marmousi2_study/tomography.rs`: fast-sweeping eikonal, rays, smoothed
                  Gauss–Newton) (ignored; `just marmousi2-study <name>`; needs `just
                  marmousi2`)
@@ -408,7 +410,10 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  GO_3D_OBS, whose files are CC BY-NC-SA and never committed);
                  marmousi-l2 and overthrust-l2 are the plain L2 baselines of Alfarhan et al.
                  (2026), acoustic, whose model files their own scripts make (overthrust-l2's
-                 `fetch.sh` downloads the model, 531 MB)
+                 `fetch.sh` downloads the model, 531 MB); overthrust-elastic replicates
+                 Brossier et al.'s (2009) elastic long-offset inversion of the same model,
+                 its scripts making the model files, the damped start from the observed
+                 first breaks (`first_breaks.py`, `make_configs.py --line`) and the scores
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread read out a few KiB at a time, one sent in chunks too, taken in
                  crates.io's place
@@ -663,6 +668,17 @@ doesn't show.
   traced), so a plan within a GiB of a card's memory is no promise that it fits. **The four configurations pin `dt`, `pml_vp_max` and
   `optimised_for`**, so the true model's traces and the start's share their sampling
   (`Observed::check` refuses traces of another length): change them in all four at once.
+  (7) **Its first inversion moved nothing** (the log's "GO_3D_OBS: the elastic stand-in's
+  first inversion, its steps capped at the OBS", 2026-12-25): ten iterations on both cards
+  (14.5 h) took the misfit to 73.5% and left the model 0.997 as far from the truth, since
+  every step's largest change, at `max_step`, fell on a few nodes at the OBS (the water's
+  $v_p$ at one, free below `fixed_above`, rose from 1491 to 2378 m/s), and the 3.6 M other
+  unknowns moved by 0.03–0.05%. So both inverting configurations hold the water
+  (`fixed_fluids`) and taper the update within 1 km of each OBS (`source_taper`). **A misfit
+  that falls is no sign of a model that moves**: compare it with the truth by depth
+  (`examples/go_3d_obs/compare_depth.py`), and read the iterations' `largest_change`
+  (relative to the value as it stood, where `max_step` caps a change as a fraction of the
+  start's): one that tracks $0.1/(1 + x)$ step after step is one node taking every step.
 
 - **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher"; the
   `web-app` skill, "Layout beside the controls"). The page had grown a feature at a time,

@@ -920,6 +920,16 @@ pub struct InversionConfig {
     /// part alone, as layer stripping starts, so that what the data say about it can't be
     /// put deeper.
     pub fixed_below: Option<f64>,
+    /// Hold the model fixed wherever the start is fluid (vs 0), e.g. water whose speed and
+    /// density are known, however deep its bottom lies. Off, only vs is held there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_fluids: bool,
+    /// Taper the update to nothing at each source over this many metres: the preconditioner
+    /// takes a factor sin²(π d / 2r) at a distance d < r from a source (several sources
+    /// within reach, the product of theirs), a change of variables as `scale`'s factors
+    /// are. The gradient grows without bound towards a source, so its nodes otherwise take
+    /// every step's largest change, which `max_step` then caps for the whole model.
+    pub source_taper: Option<f64>,
     /// Divide the gradient by the forward wavefield's energy at each node (a source-side
     /// pseudo-Hessian), so that poorly lit nodes aren't starved and the sources' surroundings
     /// don't take every update.
