@@ -1463,8 +1463,6 @@ fn cg() {
         println!("every unit is made");
         return;
     }
-    // A unit this machine has begun first, so that it goes on rather than starting again.
-    units.sort_by_key(|(_, _, unit)| !dir.join(format!("{unit}.state.json")).exists());
     let set = set_up(&names, clock);
     let n = set[0].prior.len();
     let lows: Vec<LowRank> = names
@@ -1477,35 +1475,42 @@ fn cg() {
     );
     let tolerance = env_or("LOP_CG_TOL", 0.01);
     let most = env_or("LOP_CG_MOST", 300);
+    // After each unit the units are looked at again, so that one another process has given up
+    // meanwhile is taken, and one this machine has begun goes first: it goes on rather than
+    // starting again.
     let mut taken = 0;
-    for (eta, k, unit) in units {
-        if made(&unit) {
-            continue;
+    'scan: loop {
+        let mut order: Vec<&(f64, usize, String)> =
+            units.iter().filter(|(_, _, unit)| !made(unit)).collect();
+        order.sort_by_key(|(_, _, unit)| !dir.join(format!("{unit}.state.json")).exists());
+        for &(eta, k, ref unit) in order {
+            if !gate() {
+                println!("the gate is shut: stopping");
+                break 'scan;
+            }
+            if !claim(&dir, unit) {
+                continue;
+            }
+            let streams = streams(taken);
+            taken += 1;
+            let job = CgUnit {
+                set: &set,
+                lows: &lows,
+                dir: &dir,
+                unit,
+                eta,
+                point: k,
+                tolerance,
+                most,
+                streams,
+            };
+            if !job.run() {
+                println!("the gate is shut: stopping {unit} between steps");
+                break 'scan;
+            }
+            continue 'scan;
         }
-        if !gate() {
-            println!("the gate is shut: stopping");
-            break;
-        }
-        if !claim(&dir, &unit) {
-            continue;
-        }
-        let streams = streams(taken);
-        taken += 1;
-        let job = CgUnit {
-            set: &set,
-            lows: &lows,
-            dir: &dir,
-            unit: &unit,
-            eta,
-            point: k,
-            tolerance,
-            most,
-            streams,
-        };
-        if !job.run() {
-            println!("the gate is shut: stopping {unit} between steps");
-            break;
-        }
+        break;
     }
 }
 
