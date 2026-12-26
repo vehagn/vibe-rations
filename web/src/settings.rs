@@ -935,7 +935,8 @@ const ID: &str = "\"${id:?the id of the run, as remote list shows it}\"";
 ///   inversion `observed` as its `[inversion]` names it, to copy over SSH;
 /// - `target`: where ([`Target::from_json`]);
 /// - `threads`, `out` (where results go here), `quiet`, `keep_awake` (`caffeinate -i`, on by
-///   default on a Mac);
+///   default on a Mac), `flush_subnormals` (`--flush-subnormals` where the run steps on the
+///   CPU, [`flushing`]);
 /// - `run`: the id of a run already on the target's server (the page's), to follow and fetch
 ///   instead of starting one;
 /// - `files`: the model files the configuration names (`modelFiles`), to copy;
@@ -982,6 +983,11 @@ pub fn commands(input: &Json) -> Result<Json> {
         .map(|a| a.iter().filter_map(Json::as_str).collect())
         .unwrap_or_default();
     let (gpu, gpu_note) = on_the_gpu(mode, &target);
+    let (flush, flush_note) = flushing(
+        input["flush_subnormals"].as_bool().unwrap_or(false),
+        gpu,
+        &target,
+    );
     let options = Options {
         file,
         example,
@@ -993,6 +999,8 @@ pub fn commands(input: &Json) -> Result<Json> {
         observed_given: input["mode"]["observed"].is_string(),
         balance: input["mode"]["balance"].as_bool().unwrap_or(false),
         threads,
+        flush,
+        flush_note,
         out: text("out"),
         quiet: input["quiet"].as_bool().unwrap_or(false),
         keep_awake: input["keep_awake"]
@@ -1029,12 +1037,58 @@ struct Options<'a> {
     observed_given: bool,
     balance: bool,
     threads: Option<u64>,
+    /// `--flush-subnormals` on the lines that step on the CPU, and why it was asked for and
+    /// left out, or where it may be refused.
+    flush: bool,
+    flush_note: Option<String>,
     out: Option<&'a str>,
     quiet: bool,
     keep_awake: bool,
     run: Option<&'a str>,
     truth: Option<&'a str>,
     files: Vec<&'a str>,
+}
+
+/// Whether the commands flush subnormal numbers, when `asked`, and what the run step says of
+/// it. Only a CPU stepping in the process that was given the option flushes (the program's
+/// `flushing_fits`): a GPU keeps them at no cost, so a run on one, and an inversion's shots
+/// beside one, leave it out, as a Mac does, whose CPU hasn't the flags. A run server takes it
+/// on the line that starts it ([`server`]). Elsewhere the steps can't know the CPU, which the
+/// program refuses in words where it isn't an x86-64 one under Linux; the dev container on an
+/// Apple-silicon Mac is such a place.
+fn flushing(asked: bool, gpu: Gpu, target: &Target) -> (bool, Option<String>) {
+    if !asked {
+        return (false, None);
+    }
+    if gpu != Gpu::None {
+        return (
+            false,
+            Some(
+                "--flush-subnormals is left out: a GPU keeps subnormal numbers, and loses no \
+                 time by them."
+                    .into(),
+            ),
+        );
+    }
+    match target.kind {
+        Place::Mac => (
+            false,
+            Some(
+                "--flush-subnormals is left out: it sets flags of an x86-64 CPU under Linux, \
+                 which a Mac hasn't."
+                    .into(),
+            ),
+        ),
+        Place::Devcontainer => (
+            true,
+            Some(
+                "--flush-subnormals needs an x86-64 CPU under Linux: in the dev container on an \
+                 Apple-silicon Mac it is refused."
+                    .into(),
+            ),
+        ),
+        _ => (true, None),
+    }
 }
 
 /// A name for a run of `file`: its stem in letters, digits, `-` and `_` (tmux takes no dots).
@@ -1122,6 +1176,9 @@ impl Options<'_> {
         }
         if let Some(n) = threads {
             a.extend(["--threads".into(), n.to_string()]);
+        }
+        if self.flush {
+            a.push("--flush-subnormals".into());
         }
         if let Some(o) = out {
             a.extend(["--out".into(), o.into()]);
@@ -1412,8 +1469,8 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
             "docker run -d --name vibe-rations --restart unless-stopped -p \
              127.0.0.1:{there}:8088 -v \"$data\":/data {IMAGE}"
         );
-        let mut start = match o.threads {
-            None => {
+        let mut start = match (o.threads, o.flush) {
+            (None, false) => {
                 let mut s = step(
                     "prepare",
                     "Start the run server there if it isn't running, as `just remote-up` does \
@@ -1433,15 +1490,26 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
                 }
                 s
             }
-            Some(n) => {
+            (threads, flush) => {
+                let mut options = String::new();
+                let mut with = Vec::new();
+                if let Some(n) = threads {
+                    options += &format!(" --threads {n}");
+                    with.push(format!("{n} threads"));
+                }
+                if flush {
+                    options += " --flush-subnormals";
+                    with.push("subnormal numbers flushed".into());
+                }
                 let serve = format!(
-                    "{config} docker rm -f vibe-rations; {container} --threads {n} serve \
+                    "{config} docker rm -f vibe-rations; {container}{options} serve \
                      --listen 0.0.0.0:8088 --data /data --page /srv/page"
                 );
                 let mut s = step(
                     "prepare",
                     format!(
-                        "Start the run server there with {n} threads (as `just remote-up` does)"
+                        "Start the run server there with {} (as `just remote-up` does)",
+                        with.join(" and ")
                     ),
                     shell(&words(&["ssh", h, &serve])),
                     true,
@@ -1464,13 +1532,22 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
         shell(&words(&["vibe-rations", "plan", o.file])),
         true,
     ));
-    let threads = match (url, o.threads) {
-        (Some(u), Some(_)) => Some(format!(
-            "The server at {u} steps with the threads it was started with (`vibe-rations \
-             --threads N serve` there)."
-        )),
-        _ => None,
-    };
+    let mut started_with = Vec::new();
+    if let Some(u) = url {
+        if o.threads.is_some() {
+            started_with.push(format!(
+                "The server at {u} steps with the threads it was started with (`vibe-rations \
+                 --threads N serve` there)."
+            ));
+        }
+        if o.flush {
+            started_with.push(format!(
+                "The server at {u} flushes subnormal numbers only if it was started with \
+                 `vibe-rations --flush-subnormals serve`."
+            ));
+        }
+    }
+    let threads = (!started_with.is_empty()).then(|| started_with.join(" "));
     // A run already there is followed and fetched; else one is started.
     if o.run.is_none() {
         let mut send = words(&["vibe-rations", "run", "--remote", &t]);
@@ -1802,6 +1879,7 @@ fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>
             "{n} threads on {cores} cores: more than one a core gains nothing."
         ));
     }
+    found.extend(o.flush_note.clone());
     let on_gpu = o.gpu != Gpu::None;
     if let Some(p) = plan {
         match (o.mode, &p.memory.invert) {
@@ -7096,6 +7174,83 @@ dir = "out/test"
                 }
             }
         }
+    }
+
+    /// `--flush-subnormals` goes where the CPU steps in the process given it: the run, the
+    /// true model's traces, the run server's start; never beside a GPU, on a Mac, with
+    /// `--remote` or `remote`, nor on a plan, which steps nothing. Where it is asked for and
+    /// left out, or may be refused, the run step says why.
+    #[test]
+    fn flushes_subnormal_numbers_where_the_cpu_steps() {
+        use clap::Parser;
+        use vibe_rations::cli::Cli;
+        let modes = [
+            json!("run"),
+            json!({ "kind": "gradient", "observed": "obs" }),
+            json!({ "kind": "invert", "cpu": true }),
+        ];
+        let targets = [
+            json!({ "kind": "here" }),
+            json!({ "kind": "mac" }),
+            json!({ "kind": "devcontainer" }),
+            json!({ "kind": "server", "host": "me@box" }),
+            json!({ "kind": "server", "host": "http://localhost:8089" }),
+            json!({ "kind": "ssh", "host": "me@box" }),
+        ];
+        for target in &targets {
+            for mode in &modes {
+                for gpu in ["none", "auto"] {
+                    let mut target = target.clone();
+                    target["gpu"] = json!(gpu);
+                    let kind = target["kind"].as_str().unwrap();
+                    let input = json!({
+                        "file": "a.toml", "mode": mode, "target": target,
+                        "flush_subnormals": true, "truth": "truth.toml",
+                    });
+                    let all = steps(input.clone());
+                    // A GPU's runs are those it takes: not the dev container's.
+                    let on_gpu = gpu != "none" && kind != "devcontainer";
+                    let through_server = kind == "server" && mode == "run" && !on_gpu;
+                    let flushes = !on_gpu && kind != "mac";
+                    let mut flushed = false;
+                    for s in &all {
+                        for argv in invocations(&s.command) {
+                            let cli = Cli::try_parse_from(&argv)
+                                .unwrap_or_else(|e| panic!("{input}: {argv:?}: {e}"));
+                            if !cli.flush_subnormals {
+                                continue;
+                            }
+                            flushed = true;
+                            let has = |w: &str| argv.iter().any(|a| a == w);
+                            assert!(!argv.iter().any(|a| a.starts_with("--gpu")), "{input}");
+                            assert!(!has("--remote") && !has("remote") && !has("plan"));
+                            assert!(has("serve") || s.group != "plan", "{input}");
+                        }
+                    }
+                    // Through a server at a URL nothing here starts it, so nothing flushes.
+                    let at_url = target["host"]
+                        .as_str()
+                        .is_some_and(|h| h.starts_with("http"));
+                    assert_eq!(flushed, flushes && !(through_server && at_url), "{input}");
+                    let run = all.iter().find(|s| s.group == "run").unwrap();
+                    let warning = run.warning.clone().unwrap_or_default();
+                    let said = warning.contains("--flush-subnormals");
+                    let expected = on_gpu
+                        || kind == "mac"
+                        || kind == "devcontainer"
+                        || (through_server && at_url);
+                    assert_eq!(said, expected, "{input}: {warning}");
+                }
+            }
+        }
+        // Not asked for, nothing says it.
+        let all = steps(json!({ "file": "a.toml", "target": { "kind": "mac" } }));
+        assert!(!all.iter().any(|s| {
+            s.command.contains("--flush-subnormals")
+                || s.warning
+                    .as_ref()
+                    .is_some_and(|w| w.contains("--flush-subnormals"))
+        }));
     }
 
     #[test]

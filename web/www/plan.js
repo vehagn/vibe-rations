@@ -95,6 +95,7 @@ export function initPlan(h) {
   $("#plan-observed").value = saved.observed ?? "";
   $("#plan-quiet").checked = Boolean(saved.quiet);
   $("#plan-awake").checked = saved.keep_awake ?? true;
+  $("#plan-flush").checked = Boolean(saved.flush_subnormals);
   let host = null;
   try {
     host = localStorage.getItem(TARGET_KEY);
@@ -132,7 +133,7 @@ export function initPlan(h) {
     // The machine's whole name (its title), however the select cuts it.
     say(`Forgotten: the plan is timed on ${$("#plan-profile").selectedOptions[0]?.title} again.`);
   });
-  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
+  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-flush", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
     try {
@@ -168,6 +169,7 @@ function changed() {
     observed: $("#plan-observed").value,
     quiet: $("#plan-quiet").checked,
     keep_awake: $("#plan-awake").checked,
+    flush_subnormals: $("#plan-flush").checked,
   });
   refreshPlan();
 }
@@ -486,6 +488,8 @@ function stepsInput(plan = current()?.plan ?? null) {
     quiet: $("#plan-quiet").checked,
     // caffeinate is a Mac's.
     keep_awake: place.kind === "mac" && $("#plan-awake").checked,
+    // A Mac's CPU hasn't the flags (the box is hidden there).
+    flush_subnormals: place.kind !== "mac" && $("#plan-flush").checked,
     files: hooks.files(),
     plan,
   };
@@ -512,6 +516,7 @@ export function refreshPlan() {
   $("#plan-host-field").hidden = !where.host;
   $("#command-target").placeholder = where.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
   $("#plan-awake-field").hidden = where.target.kind !== "mac";
+  $("#plan-flush-field").hidden = where.target.kind === "mac";
   $("#plan-gpu-field").hidden = !where.gpu;
   $("#plan-cpu-field").hidden = !(cpuBeside() && $("#plan-mode").value === "invert");
   $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";
