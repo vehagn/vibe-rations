@@ -123,6 +123,14 @@ hessian-disk name:
 hessian-probe name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact disk_probe::{{ name }}
 
+# Truncated Newton against L-BFGS on two fast disks that scatter waves back and forth, after
+# Métivier et al.'s foundations, into out/hessian-contrast (`just hessian-contrast
+# edges_pair_100_newton`; `nonlinearity_pair_100` measures how far the data are from linear).
+# The test's header lists the cases. Minutes to hours each.
+[group("check")]
+hessian-contrast name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact contrast::{{ name }}
+
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
@@ -154,6 +162,18 @@ posterior-calibration name:
 [group("check")]
 transmission name:
     cargo test --release --test hessian_study -- --ignored --nocapture --exact transmission::{{ name }}
+
+# The same disk under a free surface and under water (an ocean-bottom survey), beside the
+# surveys above, into out/surveys (`surface_psf`, `seabed_start`, `seabed_ring`, ...)
+[group("check")]
+surveys name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact surveys::{{ name }}
+
+# LOH.1's error bars under water, an ocean-bottom survey, into out/loh1-seabed: `deep` (1 km of
+# water), `shallow` (200 m), and `deep_ring`, `shallow_ring` (a 20 s run, to see it drain)
+[group("check")]
+loh1-seabed name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact loh1_seabed::{{ name }}
 
 # Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
 # section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
@@ -385,6 +405,13 @@ gradient config observed *args:
 invert config *args:
     cargo run --release -- invert {{ config }} {{ args }}
 
+# Turns SEG-Y receiver gathers (an ocean-bottom seismometer's, a trace a shot) into an
+# inversion's shots by reciprocity, each OBS a source and the shots receivers of pressure, as
+# the manifest says, e.g. `just gathers obs/gathers.toml --out out/obs`
+[group("simulate")]
+gathers manifest *args:
+    cargo run --release -- gathers {{ manifest }} {{ args }}
+
 # Fetches Marmousi2 (Martin, Wiley & Marfurt 2006; vp, vs and density as SEG-Y, 467 MB) into
 # data/marmousi2 unless it is there, checks it, and makes the model files examples/marmousi2
 # and the Marmousi2 examples use: sections of the whole model at 25 and 50 m, and of its
@@ -393,6 +420,15 @@ invert config *args:
 marmousi2:
     examples/marmousi2/fetch.sh
     examples/marmousi2/convert.sh
+
+# Fetches GO_3D_OBS's 2D samples (Górszczyk & Operto 2021; five inlines of vp, vs, rho, Qp and
+# Qs as Seismic Unix files, 842 MB, CC BY-NC-SA 4.0: never committed) into data/go_3d_obs
+# unless they are there, checks them, and makes the model files of its central inline that
+# examples/go_3d_obs uses (examples/go_3d_obs/convert.sh lists them)
+[group("simulate")]
+go-3d-obs:
+    examples/go_3d_obs/fetch.sh
+    examples/go_3d_obs/convert.sh
 
 # A Marmousi2 inversion study (after `just marmousi2`; studies/marmousi2_study.rs): `misfit_by_arrival`,
 # `misfit_by_mute`, `l2`, `l2_checkpointed`, `frequency_stages`, `time_shifts_then_l2`,

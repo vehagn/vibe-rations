@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::grid::Grid;
+use crate::parametrisation::Family;
 use crate::receiver::Component;
 use crate::source::{Mechanism, Wavelet, double_couple};
 
@@ -662,6 +663,16 @@ pub enum Parameter {
     Qp,
     /// The quality factor of S waves, updated as 1/Qs.
     Qs,
+    /// The P impedance ρ vp, with the S impedance ([`Parameter::Is`]) in place of vp and vs:
+    /// the model changes as [`crate::parametrisation::Family::Impedances`] says.
+    Ip,
+    /// The S impedance ρ vs.
+    Is,
+    /// The Lamé parameter λ = ρ (vp² - 2 vs²), with μ in place of vp and vs
+    /// ([`crate::parametrisation::Family::Lame`]).
+    Lambda,
+    /// The shear modulus μ = ρ vs².
+    Mu,
 }
 
 impl Parameter {
@@ -687,6 +698,41 @@ impl Parameter {
             Parameter::Rho => "rho",
             Parameter::Qp => "qp",
             Parameter::Qs => "qs",
+            Parameter::Ip => "ip",
+            Parameter::Is => "is",
+            Parameter::Lambda => "lambda",
+            Parameter::Mu => "mu",
+        }
+    }
+
+    /// The parametrisation of the model's speeds and density it belongs to, if it is one of
+    /// them: ρ belongs to every one, so to none here.
+    pub fn family(self) -> Option<Family> {
+        match self {
+            Parameter::Vp | Parameter::Vs => Some(Family::Velocities),
+            Parameter::Ip | Parameter::Is => Some(Family::Impedances),
+            Parameter::Lambda | Parameter::Mu => Some(Family::Lame),
+            Parameter::Rho | Parameter::Qp | Parameter::Qs => None,
+        }
+    }
+
+    /// Its place among its family's three parameters ([`Family::parameters`]): 0 for vp, Ip
+    /// and λ, 1 for vs, Is and μ, 2 for ρ; none for a quality factor.
+    pub fn slot(self) -> Option<usize> {
+        match self {
+            Parameter::Vp | Parameter::Ip | Parameter::Lambda => Some(0),
+            Parameter::Vs | Parameter::Is | Parameter::Mu => Some(1),
+            Parameter::Rho => Some(2),
+            Parameter::Qp | Parameter::Qs => None,
+        }
+    }
+
+    /// The model's own parameter in its place: vp for Ip and λ, vs for Is and μ, itself for
+    /// the rest. Bounds are kept in the model's own.
+    pub fn held_as(self) -> Parameter {
+        match self.slot() {
+            Some(slot) if slot < 2 => Parameter::ALL[slot],
+            _ => self,
         }
     }
 
@@ -826,7 +872,10 @@ pub struct InversionConfig {
     /// them for one source; with several, each source is a shot, in `shot-NNN/` as
     /// `run --shots` writes them. They must be sampled like the synthetics: same dt.
     pub observed: PathBuf,
-    /// What to update; the rest stays as the configuration's model has it.
+    /// What to update; the rest stays as the configuration's model has it. vp, vs and ρ,
+    /// or the impedances `ip` and `is`, or the Lamé parameters `lambda` and `mu`, in place
+    /// of vp and vs, both, with ρ or without it (one parametrisation at a time,
+    /// [`Parameter::family`]); and `qp` and `qs` beside vp, vs and ρ.
     #[serde(default = "default_parameters")]
     pub parameters: Vec<Parameter>,
     /// Iterations, when there are no stages: 10 by default.
@@ -952,6 +1001,14 @@ pub struct ParameterScale {
     pub qp: f64,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub qs: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub ip: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub is: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub lambda: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub mu: f64,
 }
 
 impl Default for ParameterScale {
@@ -962,6 +1019,10 @@ impl Default for ParameterScale {
             rho: 1.0,
             qp: 1.0,
             qs: 1.0,
+            ip: 1.0,
+            is: 1.0,
+            lambda: 1.0,
+            mu: 1.0,
         }
     }
 }
@@ -974,6 +1035,10 @@ impl ParameterScale {
             Parameter::Rho => self.rho,
             Parameter::Qp => self.qp,
             Parameter::Qs => self.qs,
+            Parameter::Ip => self.ip,
+            Parameter::Is => self.is,
+            Parameter::Lambda => self.lambda,
+            Parameter::Mu => self.mu,
         }
     }
 

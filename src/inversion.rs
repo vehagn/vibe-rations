@@ -50,6 +50,7 @@ use crate::memory::extremes;
 use crate::misfit::{Measure, Misfit};
 use crate::model::{Files, Model};
 use crate::npy;
+use crate::parametrisation::Family;
 use crate::shots::{Pace, ShotGradient, Worker, gradient_here, spread};
 use crate::simd::{Kernels, Subnormals};
 use crate::simulation::{Simulation, stable_dt, timing};
@@ -671,6 +672,11 @@ pub struct Inversion {
     start: Model,
     /// The inverted parameters and, for each, the nodes (interior indices) it may change at.
     free: Vec<(Parameter, Vec<usize>)>,
+    /// What the speeds' unknowns are of: vp and vs, the impedances or the Lamé parameters,
+    /// each with ρ ([`Parameter::family`]).
+    family: Family,
+    /// Each free parameter's bounds; of an impedance or a Lamé parameter, its place's in the
+    /// model ([`Parameter::held_as`]).
     bounds: Vec<[f64; 2]>,
     limits: StepLimits,
     /// The stages, each with its misfit, and the one under way.
@@ -769,6 +775,35 @@ pub(crate) fn check_settings(
             "{} is listed twice",
             p.name()
         );
+    }
+    // One parametrisation at a time; other than vp and vs, both of its speeds and no
+    // quality factor.
+    let names = || {
+        let names: Vec<&str> = settings.parameters.iter().map(|p| p.name()).collect();
+        names.join(", ")
+    };
+    let mut families = settings.parameters.iter().filter_map(|p| p.family());
+    if let Some(family) = families.next() {
+        ensure!(
+            families.all(|f| f == family),
+            "[{}] mixes parametrisations: invert vp and vs, ip and is, or lambda and mu",
+            names()
+        );
+        if family != Family::Velocities {
+            let speeds = settings.parameters.iter().filter(|p| p.family().is_some());
+            ensure!(
+                speeds.count() == 2,
+                "[{}]: {} and {} are inverted together, with rho or without it",
+                names(),
+                family.parameters()[0],
+                family.parameters()[1]
+            );
+            ensure!(
+                settings.parameters.iter().all(|p| p.loss().is_none()),
+                "[{}]: the quality factors are inverted beside vp, vs and rho only",
+                names()
+            );
+        }
     }
     ensure!(
         settings.initial_step > 0.0 && settings.max_step >= settings.initial_step,
@@ -939,6 +974,11 @@ impl Inversion {
             shots,
             model: start.clone(),
             start,
+            family: settings
+                .parameters
+                .iter()
+                .find_map(|p| p.family())
+                .unwrap_or(Family::Velocities),
             free,
             bounds,
             limits: StepLimits {
@@ -1108,9 +1148,55 @@ impl Inversion {
         })
     }
 
+    /// Each node where one of the speeds' or ρ's unknowns is free, with where each of the
+    /// family's three has its unknown there, if it does, in the nodes' order (each
+    /// parameter's free nodes are listed in it).
+    fn speeds_at(&self) -> impl Iterator<Item = (usize, [Option<usize>; 3])> + '_ {
+        let parts: Vec<(usize, &[usize], usize)> = self
+            .parts()
+            .filter_map(|(p, nodes, range)| Some((p.slot()?, nodes, range.start)))
+            .collect();
+        let mut next = vec![0; parts.len()];
+        std::iter::from_fn(move || {
+            let node = parts
+                .iter()
+                .zip(&next)
+                .filter_map(|((_, nodes, _), &i)| nodes.get(i).copied())
+                .min()?;
+            let mut at = [None; 3];
+            for ((slot, nodes, start), i) in parts.iter().zip(&mut next) {
+                if nodes.get(*i) == Some(&node) {
+                    at[*slot] = Some(start + *i);
+                    *i += 1;
+                }
+            }
+            Some((node, at))
+        })
+    }
+
+    /// The family's parameters at node `n` of the start, q₀, and their relative changes there
+    /// for unknowns `x` (0 where held).
+    fn family_at(&self, n: usize, at: [Option<usize>; 3], x: &[f64]) -> ([f64; 3], [f64; 3]) {
+        let q0 = self.family.of(self.start.medium(n));
+        (q0, at.map(|a| a.map_or(0.0, |a| x[a])))
+    }
+
     /// The model the unknowns `x` describe, within the bounds.
     pub fn model_at(&self, x: &[f64]) -> Model {
         let mut m = self.model.clone();
+        if self.family != Family::Velocities {
+            for (n, at) in self.speeds_at() {
+                let (q0, y) = self.family_at(n, at, x);
+                let v = if y == [0.0; 3] {
+                    self.start.medium(n)
+                } else {
+                    self.family
+                        .velocities([0, 1, 2].map(|k| q0[k] * (1.0 + y[k])))
+                };
+                [m.vp[n], m.vs[n], m.rho[n]] = v.map(|v| v as f32);
+            }
+            return m;
+        }
         for (p, nodes, range) in self.parts() {
             let (now, start) = (m.values_mut(p), self.start.values(p));
             for (&n, &x) in nodes.iter().zip(&x[range]) {
@@ -1125,6 +1211,9 @@ impl Inversion {
     /// where vs isn't inverted, vp is kept at or above √2 vs instead. The quality factors go
     /// last ([`Inversion::project_losses`]).
     fn project(&self, x: &mut [f64]) {
+        if self.family != Family::Velocities {
+            return self.project_family(x);
+        }
         let offsets: Vec<usize> = self.parts().map(|(.., range)| range.start).collect();
         let find = |p: Parameter| self.free.iter().position(|(q, _)| *q == p);
         let (vp, vs) = (find(Parameter::Vp), find(Parameter::Vs));
@@ -1155,12 +1244,52 @@ impl Inversion {
                             v = v.max(floor.min(m0).min(hi));
                         }
                     }
-                    Parameter::Rho | Parameter::Qp | Parameter::Qs => {}
+                    // (The impedances and Lamé parameters are projected as a family.)
+                    _ => {}
                 }
                 x[offsets[f] + i] = v / m0 - 1.0;
             }
         }
         self.project_losses(x, &offsets);
+    }
+
+    /// [`Inversion::project`] for the impedances or the Lamé parameters: the bounds stay in
+    /// vp, vs and ρ ([`Parameter::held_as`]). At each node the model the unknowns describe
+    /// is put within them as vp, vs and ρ are, vp first, then ρ, then vs, and vs at or below
+    /// the projected vp/√2; where that moves the model, the unknowns are those of the model
+    /// projected, and elsewhere they stay as they are, bit for bit, so that an unknown a bound
+    /// doesn't hold isn't moved by rounding. Both speeds are free where vs is (check_settings),
+    /// and ρ is held at its start or free, so every model projected has unknowns.
+    fn project_family(&self, x: &mut [f64]) {
+        let bound = |slot: usize| {
+            self.free
+                .iter()
+                .position(|(p, _)| p.slot() == Some(slot))
+                .map(|f| self.bounds[f])
+        };
+        let ([lo_p, hi_p], rho, vs) = (bound(0).expect("vp's place is free"), bound(2), bound(1));
+        for (n, at) in self.speeds_at() {
+            let (q0, y) = self.family_at(n, at, x);
+            let v = self
+                .family
+                .velocities([0, 1, 2].map(|k| q0[k] * (1.0 + y[k])));
+            let mut w = v;
+            w[0] = w[0].clamp(lo_p, hi_p);
+            if let (Some([lo, hi]), Some(_)) = (rho, at[2]) {
+                w[2] = w[2].clamp(lo, hi);
+            }
+            if let (Some([lo, hi]), Some(_)) = (vs, at[1]) {
+                w[1] = w[1].clamp(lo, hi).min(w[0] / 2f64.sqrt());
+            }
+            if w != v {
+                let q = self.family.of(w);
+                for (k, a) in at.iter().enumerate() {
+                    if let Some(a) = a {
+                        x[*a] = q[k] / q0[k] - 1.0;
+                    }
+                }
+            }
+        }
     }
 
     /// Projects the quality factors' unknowns, the speeds' already projected: each 1/Q into
@@ -1340,7 +1469,7 @@ impl Inversion {
         self.worked(clock, 0, self.shots.len());
         Ok(Evaluation {
             misfit: total,
-            gradient: self.unknowns_of(&sums),
+            gradient: self.unknowns_of(model, &sums),
             illumination,
             memory_bytes: held + largest.iter().sum::<usize>(),
         })
@@ -1493,7 +1622,7 @@ impl Inversion {
             let run = gradient_here(self.compute, &shot.config, model, adjoint_source, replayed)?;
             sums.add(&run.velocities, run.loss.as_ref())?;
         }
-        Ok(self.unknowns_of(&sums))
+        Ok(self.unknowns_of(model, &sums))
     }
 
     /// The Hessian of the misfit with respect to the unknowns at `model`, applied to `v`, the
@@ -1507,6 +1636,10 @@ impl Inversion {
         let mut change = Change::from_velocities(model, speeds);
         change.loss = losses;
         let mut sums = self.zeros(model.grid.interior_len());
+        // Where the unknowns aren't vp and vs, the gradient in vp, vs and ρ too, for the
+        // change of variables' own curvature.
+        let mut gradient = (self.family != Family::Velocities)
+            .then(|| AtNodes::zeros(model.grid.interior_len(), false));
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
             let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
@@ -1526,8 +1659,37 @@ impl Inversion {
                 )?,
             };
             sums.add(&product.velocities(model, speeds), product.losses())?;
+            if let Some(g) = &mut gradient {
+                g.add(&product.gradient.velocities(model), None)?;
+            }
         }
-        Ok(self.unknowns_of(&sums))
+        let mut out = self.unknowns_of(model, &sums);
+        if let Some(g) = gradient {
+            self.add_curvature(model, &g, v, &mut out);
+        }
+        Ok(out)
+    }
+
+    /// Adds to the product `out` of the Hessian in the impedances or the Lamé parameters with
+    /// `v` what the change of variables' second derivatives make of the gradient `g` in vp,
+    /// vs and ρ at `model`'s nodes: Σᵢ gᵢ ∂²vᵢ/∂yⱼ∂yₖ vⱼ for the unknowns y = q/q₀ - 1, as
+    /// [`crate::hessian::Product::velocities`] adds the conversion from ρ, λ and μ.
+    fn add_curvature(&self, model: &Model, g: &AtNodes, v: &[f64], out: &mut [f64]) {
+        for (n, at) in self.speeds_at() {
+            let (q0, v) = self.family_at(n, at, v);
+            let c = self.family.curvature(self.family.of(model.medium(n)));
+            for (k, a) in at.iter().enumerate() {
+                if let Some(a) = a {
+                    let mut sum = 0.0;
+                    for (i, c) in c.iter().enumerate() {
+                        for j in 0..3 {
+                            sum += g.speeds[i][n] * c[j][k] * q0[j] * v[j];
+                        }
+                    }
+                    out[*a] += sum * q0[k];
+                }
+            }
+        }
     }
 
     /// δvp, δvs and δρ at the nodes for a change `v` of the unknowns, x = m/m₀ - 1, so
@@ -1541,6 +1703,17 @@ impl Inversion {
             self.x.len()
         );
         let mut change = self.zeros(model.grid.interior_len());
+        if self.family != Family::Velocities {
+            // δv = J diag(q₀) v, J = ∂v/∂q at the model.
+            for (n, at) in self.speeds_at() {
+                let (q0, v) = self.family_at(n, at, v);
+                let j = self.family.jacobian(self.family.of(model.medium(n)));
+                for (i, row) in j.iter().enumerate() {
+                    change.speeds[i][n] = (0..3).map(|k| row[k] * q0[k] * v[k]).sum();
+                }
+            }
+            return Ok(change);
+        }
         for (p, nodes, range) in self.parts() {
             let (values, start) = (change.of_mut(p), self.start.values(p));
             for (&node, v) in nodes.iter().zip(&v[range]) {
@@ -1550,9 +1723,24 @@ impl Inversion {
         Ok(change)
     }
 
-    /// The unknowns' share of a derivative in vp, vs and ρ at the nodes, and in 1/Qp and
-    /// 1/Qs where a quality factor is an unknown: the transpose of [`Inversion::change_of`].
-    fn unknowns_of(&self, derivative: &AtNodes) -> Vec<f64> {
+    /// The unknowns' share of a derivative in vp, vs and ρ at the nodes of `model`, and in
+    /// 1/Qp and 1/Qs where a quality factor is an unknown: the transpose of
+    /// [`Inversion::change_of`].
+    fn unknowns_of(&self, model: &Model, derivative: &AtNodes) -> Vec<f64> {
+        if self.family != Family::Velocities {
+            let mut out = vec![0.0; self.x.len()];
+            for (n, at) in self.speeds_at() {
+                let q0 = self.family.of(self.start.medium(n));
+                let j = self.family.jacobian(self.family.of(model.medium(n)));
+                for (k, a) in at.iter().enumerate() {
+                    if let Some(a) = a {
+                        let d: f64 = (0..3).map(|i| derivative.speeds[i][n] * j[i][k]).sum();
+                        out[*a] = d * q0[k];
+                    }
+                }
+            }
+            return out;
+        }
         let mut out = Vec::with_capacity(self.x.len());
         for (p, nodes) in &self.free {
             let (values, start) = (derivative.of(*p), self.start.values(*p));
@@ -1635,7 +1823,7 @@ impl Inversion {
                 peak = peak.max(held + run.memory_bytes);
                 sums.add(&run.velocities, run.loss.as_ref())?;
             }
-            let probe = self.unknowns_of(&sums);
+            let probe = self.unknowns_of(model, &sums);
             for (d, g) in diagonal.iter_mut().zip(probe) {
                 *d += g * g / probes as f64;
             }
@@ -2137,7 +2325,7 @@ fn free_nodes(
                 for i in 0..nx {
                     let n = g.interior_idx(i, j, k);
                     // Shear, and what it loses, only where there is some.
-                    let shear = matches!(p, Parameter::Vs | Parameter::Qs);
+                    let shear = p.slot() == Some(1) || p == Parameter::Qs;
                     if !solver.in_layers([i, j, k]) && !(shear && start.vs[n] == 0.0) {
                         nodes.push(n);
                     }
@@ -2166,6 +2354,9 @@ fn bounds(
         .fold(f64::INFINITY, |m, &v| m.min(v as f64));
     let mut bounds = Vec::with_capacity(free.len());
     for (p, nodes) in free {
+        // An impedance's or a Lamé parameter's are its place's in the model: the bounds stay
+        // in vp, vs and ρ.
+        let p = &p.held_as();
         let [lo, hi] = match p {
             Parameter::Vp => settings
                 .vp_range
@@ -2177,6 +2368,9 @@ fn bounds(
                 .rho_range
                 .unwrap_or_else(|| around(start.rho_range())),
             Parameter::Qp | Parameter::Qs => loss_range(settings, start, *p)?,
+            Parameter::Ip | Parameter::Is | Parameter::Lambda | Parameter::Mu => {
+                unreachable!("held as vp, vs or ρ")
+            }
         };
         ensure!(
             lo >= 0.0 && lo < hi,
@@ -2237,7 +2431,7 @@ fn bounds(
     }
     // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
     for (p, nodes) in free {
-        if matches!(p, Parameter::Vp | Parameter::Vs)
+        if matches!(p.held_as(), Parameter::Vp | Parameter::Vs)
             && let Some(&n) = nodes.iter().find(|&&n| {
                 2.0 * (start.vs[n] as f64).powi(2) > (start.vp[n] as f64).powi(2) * (1.0 + 1e-6)
             })
@@ -3675,6 +3869,189 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(inv.bounds, vec![[0.0, 0.05]]);
+    }
+
+    /// The impedances or the Lamé parameters as unknowns, with ρ or without it: the model
+    /// they describe is their family's ([`Family::velocities`]), the start's bit for bit at
+    /// zero; the gradient is the derivative of the misfit; the Gauss–Newton product is the
+    /// velocities' through the change of variables, Rᵀ H R with R its relative Jacobian at
+    /// each node; and the full product is the gradient's derivative, which needs the change
+    /// of variables' own curvature. The start differs from the model that recorded the data,
+    /// so the residual and the gradient aren't zero.
+    ///
+    /// Measured (2026-12-22): the gradient within 7.6e-7 (Ip, Is, ρ), 4.9e-6 (λ, μ, ρ) and
+    /// 7.4e-6 (Ip, Is) of extrapolated differences at h = 1e-2; the Gauss–Newton product the
+    /// velocities' through R to 2e-16, the Born runs' sources being the same numbers; the
+    /// full product the gradient's extrapolated differences to 4.1e-6, 8.5e-6 and 6.9e-6, and
+    /// without the change of variables' curvature 2.9e-2 (Ip, Is, ρ).
+    #[test]
+    fn inverts_the_impedances_and_the_lame_parameters() {
+        let layers = format!("{SOLID}\n[scheme]\norder = 4");
+        let settings = |parameters: &str| {
+            format!("parameters = {parameters}\nfixed_above = 20.0\nreconstruct = false")
+        };
+        let cfg = survey(&layers, &settings(r#"["vp", "vs", "rho"]"#));
+        let mut model = start(&cfg);
+        model.vp.iter_mut().for_each(|v| *v *= 0.98);
+        model.vs.iter_mut().for_each(|v| *v *= 0.95);
+        model.rho.iter_mut().for_each(|v| *v *= 0.97);
+        let observed = recorded(&cfg);
+        let new = |cfg: &Config| {
+            let settings = cfg.inversion.clone().unwrap();
+            Inversion::new(
+                cfg,
+                model.clone(),
+                vec![observed.clone()],
+                &settings,
+                Compute::Cpu,
+            )
+            .unwrap()
+        };
+        let speeds = new(&cfg);
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let apart = |a: &[f64], b: &[f64]| {
+            let d: Vec<f64> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            (dot(&d, &d) / dot(b, b)).sqrt()
+        };
+        for parameters in [
+            r#"["ip", "is", "rho"]"#,
+            r#"["lambda", "mu", "rho"]"#,
+            r#"["ip", "is"]"#,
+        ] {
+            let inv = new(&survey(&layers, &settings(parameters)));
+            let family = inv.family;
+            assert_ne!(family, Family::Velocities);
+            let n = inv.unknowns();
+            assert_eq!(n % speeds.free[0].1.len(), 0);
+            // Zero is the start, and elsewhere the model is the family's.
+            let at_zero = inv.model_at(&vec![0.0; n]);
+            assert_eq!(
+                (&at_zero.vp, &at_zero.vs, &at_zero.rho),
+                (&model.vp, &model.vs, &model.rho)
+            );
+            let x: Vec<f64> = (0..n).map(|i| 0.01 * ((i % 7) as f64 - 3.0)).collect();
+            let moved = inv.model_at(&x);
+            for (node, at) in inv.speeds_at() {
+                let (q0, y) = inv.family_at(node, at, &x);
+                let v = family.velocities([0, 1, 2].map(|k| q0[k] * (1.0 + y[k])));
+                assert_eq!(
+                    moved.medium(node),
+                    v.map(|v| v as f32 as f64),
+                    "{parameters}"
+                );
+            }
+
+            // The gradient, down itself, against extrapolated differences of the misfit.
+            let g = inv.evaluate(&model).unwrap().gradient;
+            let largest = g.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let u: Vec<f64> = g.iter().map(|v| -v / largest).collect();
+            let along = |h: f64| {
+                let x: Vec<f64> = u.iter().map(|u| h * u).collect();
+                inv.model_at(&x)
+            };
+            let misfit = |h: f64| inv.misfit_of(&along(h)).unwrap();
+            let h = 1e-2;
+            let [coarse, fine] = [h, h / 2.0].map(|h| (misfit(h) - misfit(-h)) / (2.0 * h));
+            let predicted = dot(&g, &u);
+            let gradient_error = ((4.0 * fine - coarse) / 3.0 - predicted).abs() / predicted.abs();
+
+            // The Gauss–Newton product, through the change of variables, R v at each node.
+            let three = parameters.contains("rho");
+            let gauss_newton_error = if three {
+                let mut w = vec![0.0; speeds.unknowns()];
+                for (node, at) in inv.speeds_at() {
+                    let r = family.relative_jacobian(model.medium(node), model.medium(node));
+                    let (_, v) = inv.family_at(node, at, &u);
+                    let (_, into) = speeds.speeds_at().find(|(n, _)| *n == node).unwrap();
+                    for (i, row) in r.iter().enumerate() {
+                        w[into[i].unwrap()] = dot(row, &v);
+                    }
+                }
+                let hw = speeds.gauss_newton_product(&model, &w).unwrap();
+                let mut through = vec![0.0; n];
+                for (node, at) in inv.speeds_at() {
+                    let r = family.relative_jacobian(model.medium(node), model.medium(node));
+                    let (_, from) = speeds.speeds_at().find(|(n, _)| *n == node).unwrap();
+                    let hw = from.map(|a| hw[a.unwrap()]);
+                    for (k, a) in at.iter().enumerate() {
+                        if let Some(a) = a {
+                            through[*a] = (0..3).map(|i| r[i][k] * hw[i]).sum();
+                        }
+                    }
+                }
+                apart(&inv.gauss_newton_product(&model, &u).unwrap(), &through)
+            } else {
+                0.0
+            };
+
+            // The full product against the gradient's extrapolated differences.
+            let gradient_at = |h: f64| inv.evaluate(&along(h)).unwrap().gradient;
+            let difference = |h: f64| -> Vec<f64> {
+                let (plus, minus) = (gradient_at(h), gradient_at(-h));
+                plus.iter()
+                    .zip(&minus)
+                    .map(|(p, m)| (p - m) / (2.0 * h))
+                    .collect()
+            };
+            let (coarse, fine) = (difference(h), difference(h / 2.0));
+            let extrapolated: Vec<f64> = fine
+                .iter()
+                .zip(&coarse)
+                .map(|(f, c)| (4.0 * f - c) / 3.0)
+                .collect();
+            let product_error = apart(&inv.hessian_product(&model, &u).unwrap(), &extrapolated);
+            println!(
+                "{parameters}: gradient {gradient_error:.1e}, Gauss–Newton through R \
+                 {gauss_newton_error:.1e}, full product {product_error:.1e}"
+            );
+            assert!(gradient_error < 3e-5, "{parameters}: {gradient_error}");
+            assert!(
+                gauss_newton_error < 1e-6,
+                "{parameters}: {gauss_newton_error}"
+            );
+            assert!(product_error < 1e-4, "{parameters}: {product_error}");
+        }
+    }
+
+    /// The bounds stay in vp, vs and ρ where the unknowns are another family's: a step past
+    /// vp's bound puts vp on it, with vs at or below vp/√2, and the unknowns of every other
+    /// node stay as they were, bit for bit. And the settings refuse what isn't one family's.
+    #[test]
+    fn bounds_the_impedances_and_lame_parameters_in_vp_vs_and_rho() {
+        for parameters in [r#"["ip", "is", "rho"]"#, r#"["lambda", "mu"]"#] {
+            let cfg = survey(
+                SOLID,
+                &format!("parameters = {parameters}\nvp_range = [1500.0, 2200.0]"),
+            );
+            let inv = setup(&cfg).unwrap();
+            let n = inv.unknowns();
+            let mut x: Vec<f64> = (0..n).map(|i| 1e-3 * ((i % 5) as f64 - 2.0)).collect();
+            let (node, at) = inv.speeds_at().nth(3).unwrap();
+            x[at[0].unwrap()] = 2.0;
+            let before = x.clone();
+            inv.project(&mut x);
+            let model = inv.model_at(&x);
+            let [vp, vs, _] = model.medium(node);
+            assert!((vp - 2200.0).abs() < 1e-3, "{parameters}: {vp}");
+            assert!(vs <= vp / 2f64.sqrt() * (1.0 + 1e-6), "{parameters}: {vs}");
+            for (other, at) in inv.speeds_at() {
+                if other != node {
+                    for a in at.into_iter().flatten() {
+                        assert_eq!(x[a].to_bits(), before[a].to_bits(), "{parameters}");
+                    }
+                }
+            }
+        }
+        let e = |parameters: &str| {
+            let cfg = survey(SOLID, &format!("parameters = {parameters}"));
+            format!("{:#}", setup(&cfg).err().unwrap())
+        };
+        let msg = e(r#"["vp", "is", "rho"]"#);
+        assert!(msg.contains("mixes parametrisations"), "{msg}");
+        let msg = e(r#"["ip", "rho"]"#);
+        assert!(msg.contains("ip and is are inverted together"), "{msg}");
+        let msg = e(r#"["lambda", "mu", "qs"]"#);
+        assert!(msg.contains("beside vp, vs and rho only"), "{msg}");
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield

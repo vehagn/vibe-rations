@@ -71,6 +71,15 @@ pub enum Command {
     /// whatever the grid has, or with --ny the whole grid, (nz, ny, nx). Prints the [grid]
     /// they fit.
     Extrude(ExtrudeArgs),
+    /// Make an inversion's shots from receiver gathers in SEG-Y, by reciprocity: each
+    /// ocean-bottom seismometer a source, every airgun shot a receiver of pressure.
+    ///
+    /// Reads the manifest's gathers (a file an OBS and component, a trace a shot), places
+    /// the OBS and the shots on the line the 2D section runs along, and writes survey.toml
+    /// (the sources and receivers to append to the manifest's configuration), each gather's
+    /// traces as observed/shot-NNN/p.npy sampled at the run's times, with time.npy and
+    /// live.npy, and sources.csv and receivers.csv to check the placing by.
+    Gathers(GathersArgs),
     /// Work out the memory a simulation needs, part by part, without setting it up.
     Memory(MemoryArgs),
     /// Ask a GPU driver for its GPUs and print what it said as a line of JSON: `serve` asks
@@ -322,6 +331,13 @@ pub struct ExtrudeArgs {
     pub vs: PathBuf,
     /// Density, SEG-Y.
     pub rho: PathBuf,
+    /// The P waves' quality factor, SEG-Y, for a model that attenuates: written as qp.npy,
+    /// 1/Q averaged by compliance.
+    #[arg(long, value_name = "FILE")]
+    pub qp: Option<PathBuf>,
+    /// The S waves' quality factor, SEG-Y, likewise as qs.npy.
+    #[arg(long, value_name = "FILE")]
+    pub qs: Option<PathBuf>,
     /// The section's sample spacing in metres, along x and z alike.
     #[arg(long)]
     pub input_spacing: f64,
@@ -358,6 +374,16 @@ pub struct ExtrudeArgs {
     #[arg(long, value_name = "RATIO")]
     pub max_poisson: Option<f64>,
     /// The directory to write the model files into.
+    #[arg(long)]
+    pub out: PathBuf,
+}
+
+/// The arguments of [`Command::Gathers`].
+#[derive(clap::Args)]
+pub struct GathersArgs {
+    /// The manifest (TOML): the configuration, the line and the gathers.
+    pub manifest: PathBuf,
+    /// The directory to write the survey and the observed traces into.
     #[arg(long)]
     pub out: PathBuf,
 }
