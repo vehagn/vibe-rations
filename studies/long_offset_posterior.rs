@@ -70,6 +70,15 @@
 //! noise level, and the points' blocks), `profile-<η%>.csv` by depth for the west, centre and
 //! east, `eigenvalues.csv`, and maps at 10, 30 and 100% (`std-<η%>-<p>.npy`,
 //! `corr-<η%>-<p>-<q>.npy`, NaN off the free nodes).
+//!
+//! The Nyström approximation never exceeds the Hessian, so its error bars are upper bounds,
+//! and where the data hold more directions than it has (the pilot's 176 of them held every one
+//! at every noise level) they are its rank's, not the data's. `cg` finds the posterior at the
+//! points exactly: conjugate gradients on (I + σ²c A) x = Lᵀe, preconditioned by the
+//! approximation's inverse (`lowrank` writes it once for them), whose own coefficients bound
+//! the variance from below (Gauss) and above (Gauss–Radau) at every step, with no more
+//! products. Its units, `cg-<η%>-<k>` in `cg-<duration>s`, go on from their last step when a
+//! process stops (see `cg`).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -414,12 +423,14 @@ fn claim(dir: &Path, unit: &str) -> bool {
     }
 }
 
-/// `template` with `{dir}`, `{unit}` and `{path}` replaced.
+/// `template` with `{dir}`, `{unit}`, `{path}` and `{file}` (the path's file name) replaced.
 fn fill(template: &str, dir: &Path, unit: &str, path: Option<&Path>) -> String {
     let name = dir.file_name().unwrap().to_string_lossy();
     let mut out = template.replace("{dir}", &name).replace("{unit}", unit);
     if let Some(p) = path {
-        out = out.replace("{path}", &p.display().to_string());
+        out = out
+            .replace("{path}", &p.display().to_string())
+            .replace("{file}", &p.file_name().unwrap().to_string_lossy());
     }
     out
 }
@@ -456,52 +467,7 @@ fn products() {
         .map(|u| u.parse().expect("LOP_UNITS: a number"))
         .unwrap_or(usize::MAX);
     let clock = Instant::now();
-    // The traces' rms is the survey's whatever the mute, so one set-up's serves both. Once it
-    // is known, the Gauss–Newton products need no observed traces (the plain L2 misfit's
-    // weights and mutes don't depend on them), and a process records nothing.
-    let known = names
-        .iter()
-        .find_map(|name| fs::read_to_string(survey_dir(name).join("setup.json")).ok())
-        .map(|text| {
-            let setup: serde_json::Value = serde_json::from_str(&text).unwrap();
-            (
-                setup["rms"].as_f64().unwrap(),
-                setup["samples"].as_u64().unwrap() as usize,
-            )
-        });
-    let mut set: Vec<Survey> = Vec::new();
-    for name in &names {
-        let observed = match (&known, set.first()) {
-            (Some((rms, samples)), _) => {
-                let (cfg, _) = configuration(name);
-                let traces = cfg.receivers.positions().unwrap().len() * samples;
-                let zeros = vec![vec![0.0f32; traces]; cfg.receivers.components.len()];
-                Some((
-                    (0..cfg.sources.len())
-                        .map(|_| Observed::from(zeros.clone()))
-                        .collect(),
-                    *rms,
-                ))
-            }
-            (None, Some(first)) => Some((
-                first
-                    .inversion
-                    .shots()
-                    .iter()
-                    .map(|s| Observed::from(s.observed.as_ref().clone()))
-                    .collect(),
-                first.rms,
-            )),
-            (None, None) => None,
-        };
-        set.push(Survey::new(name, observed));
-        println!("set up in {:.0} s", clock.elapsed().as_secs_f64());
-    }
-    if known.is_none() {
-        for survey in &set {
-            write_setup(survey);
-        }
-    }
+    let set = set_up(&names, clock);
     let n = set[0].prior.len();
     let mut directions = Directions::new(n);
     let blocks = rank() / BLOCK;
@@ -576,6 +542,59 @@ fn products() {
         );
         done(&dir, &unit, &path);
     }
+}
+
+/// Each survey named, set up at the true model: the first process records the true traces and
+/// writes `setup.json`; later ones read it and record nothing, as the products need no
+/// observed traces.
+fn set_up(names: &[String], clock: Instant) -> Vec<Survey> {
+    // The traces' rms is the survey's whatever the mute, so one set-up's serves both. Once it
+    // is known, the Gauss–Newton products need no observed traces (the plain L2 misfit's
+    // weights and mutes don't depend on them), and a process records nothing.
+    let known = names
+        .iter()
+        .find_map(|name| fs::read_to_string(survey_dir(name).join("setup.json")).ok())
+        .map(|text| {
+            let setup: serde_json::Value = serde_json::from_str(&text).unwrap();
+            (
+                setup["rms"].as_f64().unwrap(),
+                setup["samples"].as_u64().unwrap() as usize,
+            )
+        });
+    let mut set: Vec<Survey> = Vec::new();
+    for name in names {
+        let observed = match (&known, set.first()) {
+            (Some((rms, samples)), _) => {
+                let (cfg, _) = configuration(name);
+                let traces = cfg.receivers.positions().unwrap().len() * samples;
+                let zeros = vec![vec![0.0f32; traces]; cfg.receivers.components.len()];
+                Some((
+                    (0..cfg.sources.len())
+                        .map(|_| Observed::from(zeros.clone()))
+                        .collect(),
+                    *rms,
+                ))
+            }
+            (None, Some(first)) => Some((
+                first
+                    .inversion
+                    .shots()
+                    .iter()
+                    .map(|s| Observed::from(s.observed.as_ref().clone()))
+                    .collect(),
+                first.rms,
+            )),
+            (None, None) => None,
+        };
+        set.push(Survey::new(name, observed));
+        println!("set up in {:.0} s", clock.elapsed().as_secs_f64());
+    }
+    if known.is_none() {
+        for survey in &set {
+            write_setup(survey);
+        }
+    }
+    set
 }
 
 /// Whether `LOP_GATE`, a shell command run before each unit, lets another start: yes if
@@ -803,6 +822,42 @@ fn points() {
     }
 }
 
+/// The Nyström approximation from the longest run of whole blocks in `dir` from the first, in
+/// a whitened space of `n`: its eigenpairs less the last half-block's, the products read, the
+/// eigenpairs kept, and the trace the last block finds left out of the others' approximation.
+fn approximation(dir: &Path, n: usize) -> (LowRank, usize, usize, f64) {
+    let chunk = |b: usize, c: usize| dir.join(format!("block-{b:03}-{c}.bin"));
+    let blocks = (0..)
+        .take_while(|&b| (0..BLOCK / CHUNK).all(|c| chunk(b, c).exists()))
+        .count();
+    assert!(
+        blocks >= 2,
+        "{}: {blocks} blocks, two at least",
+        dir.display()
+    );
+    let mut directions = Directions::new(n);
+    directions.block(blocks - 1);
+    let omega = directions.omega;
+    let mut y: Vec<Vec<f64>> = Vec::with_capacity(blocks * BLOCK);
+    for b in 0..blocks {
+        for c in 0..BLOCK / CHUNK {
+            y.extend(read_vectors(&chunk(b, c), n));
+        }
+    }
+    let k = blocks * BLOCK;
+    // What the last block finds left out of the approximation from the others.
+    let before = nystrom(&omega[..k - BLOCK], &y[..k - BLOCK]);
+    let each = before.left_out(&omega[k - BLOCK..], &y[k - BLOCK..]);
+    let left_out = (n - (k - BLOCK)) as f64 * each.iter().sum::<f64>() / each.len() as f64;
+    drop(before);
+    let mut low = nystrom(&omega, &y);
+    drop(y);
+    let kept = low.values.len().min(k - BLOCK / 2);
+    low.values.truncate(kept);
+    low.vectors.truncate(kept);
+    (low, k, kept, left_out)
+}
+
 /// Reads what the units of each survey named left, and writes its posterior (the module's
 /// doc).
 #[test]
@@ -826,11 +881,6 @@ fn assemble_one(name: &str) {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let chunk = |b: usize, c: usize| dir.join(format!("block-{b:03}-{c}.bin"));
-    let blocks = (0..)
-        .take_while(|&b| (0..BLOCK / CHUNK).all(|c| chunk(b, c).exists()))
-        .count();
-    assert!(blocks >= 2, "{name}: {blocks} blocks, two at least");
     let setup: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("setup.json")).unwrap()).unwrap();
     let survey_nodes: Vec<usize> = setup["nodes"]
@@ -844,31 +894,11 @@ fn assemble_one(name: &str) {
         setup["samples"].as_u64().unwrap() as usize,
     );
     let n = 3 * model.grid.n[0] * model.grid.n[2];
-    let mut directions = Directions::new(n);
-    directions.block(blocks - 1);
-    let omega = directions.omega;
-    let mut y: Vec<Vec<f64>> = Vec::with_capacity(blocks * BLOCK);
-    for b in 0..blocks {
-        for c in 0..BLOCK / CHUNK {
-            y.extend(read_vectors(&chunk(b, c), n));
-        }
-    }
-    let k = blocks * BLOCK;
-    // What the last block finds left out of the approximation from the others.
-    let before = nystrom(&omega[..k - BLOCK], &y[..k - BLOCK]);
-    let each = before.left_out(&omega[k - BLOCK..], &y[k - BLOCK..]);
-    let left_out = (n - (k - BLOCK)) as f64 * each.iter().sum::<f64>() / each.len() as f64;
-    drop(before);
-    let mut low = nystrom(&omega, &y);
-    drop(y);
-    let kept = low.values.len().min(k - BLOCK / 2);
-    low.values.truncate(kept);
-    low.vectors.truncate(kept);
+    let (low, k, kept, left_out) = approximation(&dir, n);
     println!(
         "{name}: {k} products, {kept} kept, left out {left_out:.4e}, {:.0} s",
         clock.elapsed().as_secs_f64()
     );
-    drop(omega);
 
     let prior = Prior::new(
         model.grid.n[0],
@@ -1106,4 +1136,731 @@ fn assemble_one(name: &str) {
         serde_json::to_string_pretty(&out).unwrap(),
     )
     .unwrap();
+}
+
+/// Each survey's Nyström approximation as `assemble` makes it, written once beside its blocks
+/// for `cg`: `lowrank.bin` (the eigenvectors, as the units' vectors are) and `lowrank.json`
+/// (the eigenvalues, the shift, the products, the trace left out). Minutes and about 10 GiB
+/// a survey, no runs.
+#[test]
+#[ignore = "a study: `just long-offset-posterior lowrank`, after `products`"]
+fn lowrank() {
+    for name in surveys() {
+        let clock = Instant::now();
+        let dir = survey_dir(&name);
+        let (cfg, _) = configuration(&name);
+        let grid = Simulation::grid(&cfg).unwrap();
+        let n = 3 * grid.n[0] * grid.n[2];
+        let (low, k, kept, left_out) = approximation(&dir, n);
+        write_vectors(&dir.join("lowrank.bin"), &low.vectors);
+        let part = dir.join("lowrank.json.part");
+        fs::write(
+            &part,
+            json!({
+                "values": low.values, "shift": low.shift, "products": k, "kept": kept,
+                "left_out_trace": left_out, "whitened": n,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::rename(&part, dir.join("lowrank.json")).unwrap();
+        println!(
+            "{name}: {k} products, {kept} kept, shift {:.4e}, smallest {:.4e}, {:.0} s",
+            low.shift,
+            low.values.last().unwrap(),
+            clock.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// What `lowrank` wrote for a survey.
+fn read_low_rank(dir: &Path, n: usize) -> LowRank {
+    let meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("lowrank.json")).unwrap()).unwrap();
+    assert_eq!(
+        meta["whitened"].as_u64(),
+        Some(n as u64),
+        "{}",
+        dir.display()
+    );
+    let values: Vec<f64> = meta["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let vectors = read_vectors(&dir.join("lowrank.bin"), n);
+    assert_eq!(values.len(), vectors.len(), "{}", dir.display());
+    LowRank {
+        values,
+        vectors,
+        shift: meta["shift"].as_f64().unwrap(),
+    }
+}
+
+/// The noise levels `cg` solves at, as fractions: `LOP_CG_NOISE`, 100% then 30% by default.
+fn cg_noise() -> Vec<f64> {
+    std::env::var("LOP_CG_NOISE")
+        .unwrap_or("1.0,0.3".into())
+        .split(',')
+        .map(|e| e.trim().parse().expect("LOP_CG_NOISE: fractions"))
+        .collect()
+}
+
+/// The points `cg` solves at, indices into `POINTS`: `LOP_CG_POINTS`, all by default.
+fn cg_points() -> Vec<usize> {
+    std::env::var("LOP_CG_POINTS")
+        .map(|list| {
+            list.split(',')
+                .map(|k| k.trim().parse().expect("LOP_CG_POINTS: indices"))
+                .inspect(|&k: &usize| assert!(k < POINTS.len(), "LOP_CG_POINTS: 0 to 8"))
+                .collect()
+        })
+        .unwrap_or_else(|_| (0..POINTS.len()).collect())
+}
+
+fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.parse().unwrap_or_else(|_| panic!("{name}: {v}")))
+        .unwrap_or(default)
+}
+
+/// Values a piece of a vector, for the deflation's sums: each piece's sums are the same
+/// whatever thread takes it.
+const PIECE: usize = 4096;
+
+/// The conjugate gradients' preconditioner: the Nyström approximation's inverse,
+/// (I + sc Â)⁻¹ = I − U D Uᵀ with D = sc λ / (1 + sc λ).
+struct Deflation<'a> {
+    d: Vec<f64>,
+    vectors: &'a [Vec<f64>],
+}
+
+impl<'a> Deflation<'a> {
+    fn new(low: &'a LowRank, sc: f64) -> Deflation<'a> {
+        Deflation {
+            d: low.values.iter().map(|m| sc * m / (1.0 + sc * m)).collect(),
+            vectors: &low.vectors,
+        }
+    }
+
+    /// (I − U D Uᵀ) r, the same bits on any number of threads.
+    fn apply(&self, r: &[f64]) -> Vec<f64> {
+        let c: Vec<f64> = self
+            .vectors
+            .par_iter()
+            .zip(&self.d)
+            .map(|(u, d)| d * dot(u, r))
+            .collect();
+        let mut z = r.to_vec();
+        z.par_chunks_mut(PIECE).enumerate().for_each(|(piece, z)| {
+            let from = piece * PIECE;
+            let to = from + z.len();
+            for (u, c) in self.vectors.iter().zip(&c) {
+                for (z, u) in z.iter_mut().zip(&u[from..to]) {
+                    *z -= c * u;
+                }
+            }
+        });
+        z
+    }
+}
+
+/// One conjugate-gradient solve of M x = b, M = I + sc A, preconditioned by a `Deflation` and
+/// started from x = 0, a product at a time. Its steps' own coefficients bound bᵀM⁻¹b, the
+/// posterior's variance over σ², from both sides with no more products: Gauss's quadrature from
+/// below (the sum of α rᵀz, Hestenes and Stiefel's identity; Strakoš and Tichý 2002) and
+/// Gauss–Radau's from above, given μ ≤ the preconditioned operator's smallest eigenvalue
+/// (Meurant and Tichý 2019's recurrence for γ^(μ)). The Nyström approximation never exceeds
+/// A but by its shift ν off its range, so μ = 1 − 2 sc ν.
+#[derive(Clone)]
+struct Solve {
+    b: Vec<f64>,
+    x: Vec<f64>,
+    r: Vec<f64>,
+    p: Vec<f64>,
+    /// rᵀz, z the preconditioned residual.
+    rz: f64,
+    /// Radau's γ^(μ): ‖x − x_k‖²_M ≤ γ^(μ) rᵀz.
+    radau: f64,
+    lower: f64,
+    upper: f64,
+    iterations: usize,
+    /// Why the solve stopped, once it has.
+    done: Option<String>,
+    /// (iteration, lower, upper, ‖r‖/‖b‖) after each step.
+    history: Vec<[f64; 4]>,
+}
+
+impl Solve {
+    fn new(b: Vec<f64>, deflation: &Deflation, mu: f64) -> Solve {
+        let z = deflation.apply(&b);
+        let rz = dot(&b, &z);
+        let radau = if mu > 0.0 { 1.0 / mu } else { f64::NAN };
+        Solve {
+            x: vec![0.0; b.len()],
+            r: b.clone(),
+            p: z,
+            rz,
+            radau,
+            lower: 0.0,
+            upper: radau * rz,
+            iterations: 0,
+            done: None,
+            history: Vec::new(),
+            b,
+        }
+    }
+
+    /// A step, given q = M p, and whether the solve is done: the bounds within `tolerance` of
+    /// each other (or, without μ, the residual), the residual nothing, or `most` steps taken.
+    fn step(&mut self, q: &[f64], deflation: &Deflation, mu: f64, tolerance: f64, most: usize) {
+        let alpha = self.rz / dot(&self.p, q);
+        axpy(alpha, &self.p, &mut self.x);
+        axpy(-alpha, q, &mut self.r);
+        self.lower += alpha * self.rz;
+        let z = deflation.apply(&self.r);
+        let next = dot(&self.r, &z);
+        let beta = next / self.rz;
+        if mu > 0.0 {
+            let g = self.radau - alpha;
+            self.radau = g / (mu * g + beta);
+            self.upper = self.lower + self.radau * next;
+        }
+        self.rz = next;
+        self.p = z.iter().zip(&self.p).map(|(z, p)| z + beta * p).collect();
+        self.iterations += 1;
+        let residual = norm(&self.r) / norm(&self.b);
+        self.history
+            .push([self.iterations as f64, self.lower, self.upper, residual]);
+        let gap = (self.upper - self.lower) / self.lower;
+        self.done = if mu > 0.0 && gap <= tolerance {
+            Some("bounds".into())
+        } else if mu <= 0.0 && residual <= RESOLVE_TOLERANCE {
+            Some("residual".into())
+        } else if residual <= 1e-12 {
+            Some("exact".into())
+        } else if self.iterations >= most {
+            Some("capped".into())
+        } else {
+            None
+        };
+    }
+
+    /// bᵀx + xᵀr: Gauss's bound again, from the iterate (2bᵀx − xᵀMx).
+    fn quadratic(&self) -> f64 {
+        dot(&self.b, &self.x) + dot(&self.x, &self.r)
+    }
+
+    /// The solves' bilinear estimate of b_aᵀM⁻¹b_b, ½(b_aᵀx_b + x_aᵀr_b + b_bᵀx_a + x_bᵀr_a),
+    /// off by (M⁻¹b_a − x_a)ᵀM(M⁻¹b_b − x_b), within √(gap_a gap_b).
+    fn between(a: &Solve, b: &Solve) -> f64 {
+        0.5 * (dot(&a.b, &b.x) + dot(&a.x, &b.r) + dot(&b.b, &a.x) + dot(&b.x, &a.r))
+    }
+}
+
+/// Where a unit's solves stand: their vectors in `<unit>.state-<step>.bin` (x, r and p of each
+/// solve in turn), the rest in `<unit>.state.json`, which names the file.
+fn save_state(dir: &Path, unit: &str, solves: &[Solve], meta: serde_json::Value) {
+    let step = meta["step"].as_u64().unwrap();
+    let vectors: Vec<Vec<f64>> = solves
+        .iter()
+        .flat_map(|s| [s.x.clone(), s.r.clone(), s.p.clone()])
+        .collect();
+    let file = format!("{unit}.state-{step}.bin");
+    write_vectors(&dir.join(&file), &vectors);
+    let solves: Vec<serde_json::Value> = solves
+        .iter()
+        .map(|s| {
+            json!({
+                "rz": s.rz, "radau": s.radau, "lower": s.lower, "upper": s.upper,
+                "iterations": s.iterations, "done": s.done, "history": s.history,
+            })
+        })
+        .collect();
+    let mut meta = meta;
+    meta["file"] = json!(file);
+    meta["solves"] = json!(solves);
+    let path = dir.join(format!("{unit}.state.json"));
+    let previous = fs::read_to_string(&path).ok();
+    let part = path.with_extension("json.part");
+    fs::write(&part, meta.to_string()).unwrap();
+    fs::rename(&part, &path).unwrap();
+    if let Some(old) = previous {
+        let old: serde_json::Value = serde_json::from_str(&old).unwrap();
+        if old["file"].as_str() != Some(&file) {
+            let _ = fs::remove_file(dir.join(old["file"].as_str().unwrap()));
+        }
+    }
+}
+
+/// A unit's solves as `save_state` left them, given their right-hand sides, and its other
+/// values, if there is a state.
+fn load_state(dir: &Path, unit: &str, b: &[Vec<f64>]) -> Option<(Vec<Solve>, serde_json::Value)> {
+    let meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join(format!("{unit}.state.json"))).ok()?)
+            .unwrap();
+    let n = b[0].len();
+    let vectors = read_vectors(&dir.join(meta["file"].as_str().unwrap()), n);
+    assert_eq!(vectors.len(), 3 * b.len(), "{unit}: another state");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap_or(f64::NAN);
+    let mut vectors = vectors.into_iter();
+    let solves = meta["solves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(b)
+        .map(|(s, b)| Solve {
+            b: b.clone(),
+            x: vectors.next().unwrap(),
+            r: vectors.next().unwrap(),
+            p: vectors.next().unwrap(),
+            rz: number(&s["rz"]),
+            radau: number(&s["radau"]),
+            lower: number(&s["lower"]),
+            upper: number(&s["upper"]),
+            iterations: s["iterations"].as_u64().unwrap() as usize,
+            done: s["done"].as_str().map(String::from),
+            history: s["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| std::array::from_fn(|i| number(&h[i])))
+                .collect(),
+        })
+        .collect();
+    Some((solves, meta))
+}
+
+/// The posterior at the points exactly, by conjugate gradients deflated with each survey's
+/// Nyström approximation (`lowrank`): a unit `cg-<η%>-<k>` solves (I + σ²c A) x = Lᵀe for the
+/// three parameters at point k in every survey named, six solves stepped together so that a
+/// card runs six products at once, and writes `cg-<η%>-<k>.json` (each survey's 3 × 3
+/// posterior block over σ², its bounds, the Nyström's block, the couplings, how the bounds
+/// closed) and `cg-<η%>-<k>.x.bin` (the solutions: σ² L x is the posterior covariance's
+/// column) in `cg-<duration>s`. Units are claimed as `products`' are, the gate asked before
+/// every step and the solves saved after it (`<unit>.state.json`), so a process stopped
+/// between steps loses nothing and the next to take the unit on this machine goes on from
+/// there, a unit with a state here first. `LOP_CG_NOISE` (fractions, `1.0,0.3`),
+/// `LOP_CG_POINTS` (all), `LOP_CG_TOL` (the bounds' gap over the lower one, 0.01) and
+/// `LOP_CG_MOST` (steps a solve, 300).
+#[test]
+#[ignore = "a study: `just long-offset-posterior cg`, after `lowrank` (hours a unit)"]
+fn cg() {
+    let names = surveys();
+    let clock = Instant::now();
+    let dir = survey_dir("cg");
+    let mut units: Vec<(f64, usize, String)> = Vec::new();
+    for eta in cg_noise() {
+        for k in cg_points() {
+            units.push((eta, k, format!("cg-{}-{k}", percent(eta))));
+        }
+    }
+    let made = |unit: &str| dir.join(format!("{unit}.json")).exists();
+    units.retain(|(_, _, unit)| !made(unit));
+    if units.is_empty() {
+        println!("every unit is made");
+        return;
+    }
+    // A unit this machine has begun first, so that it goes on rather than starting again.
+    units.sort_by_key(|(_, _, unit)| !dir.join(format!("{unit}.state.json")).exists());
+    let set = set_up(&names, clock);
+    let n = set[0].prior.len();
+    let lows: Vec<LowRank> = names
+        .iter()
+        .map(|name| read_low_rank(&survey_dir(name), n))
+        .collect();
+    println!(
+        "read the approximations, {:.0} s",
+        clock.elapsed().as_secs_f64()
+    );
+    let tolerance = env_or("LOP_CG_TOL", 0.01);
+    let most = env_or("LOP_CG_MOST", 300);
+    let mut taken = 0;
+    for (eta, k, unit) in units {
+        if made(&unit) {
+            continue;
+        }
+        if !gate() {
+            println!("the gate is shut: stopping");
+            break;
+        }
+        if !claim(&dir, &unit) {
+            continue;
+        }
+        let streams = streams(taken);
+        taken += 1;
+        let job = CgUnit {
+            set: &set,
+            lows: &lows,
+            dir: &dir,
+            unit: &unit,
+            eta,
+            point: k,
+            tolerance,
+            most,
+            streams,
+        };
+        if !job.run() {
+            println!("the gate is shut: stopping {unit} between steps");
+            break;
+        }
+    }
+}
+
+/// A unit of `cg`.
+struct CgUnit<'a> {
+    set: &'a [Survey],
+    lows: &'a [LowRank],
+    dir: &'a Path,
+    unit: &'a str,
+    eta: f64,
+    point: usize,
+    tolerance: f64,
+    most: usize,
+    streams: usize,
+}
+
+impl CgUnit<'_> {
+    /// Steps the unit's solves until each is done, and writes what they found: true, or false
+    /// if the gate shut between steps.
+    fn run(&self) -> bool {
+        let clock = Instant::now();
+        let (x, z) = POINTS[self.point];
+        let sc: Vec<f64> = self
+            .set
+            .iter()
+            .map(|s| {
+                let noise = self.eta * s.rms;
+                PRIOR_STD * PRIOR_STD * 2.0 * s.band * duration()
+                    / (s.samples as f64 * noise * noise)
+            })
+            .collect();
+        let mu: Vec<f64> = sc
+            .iter()
+            .zip(self.lows)
+            .map(|(sc, low)| 1.0 - 2.0 * sc * low.shift)
+            .collect();
+        let deflations: Vec<Deflation> = self
+            .lows
+            .iter()
+            .zip(&sc)
+            .map(|(low, &sc)| Deflation::new(low, sc))
+            .collect();
+        // Lᵀe for each parameter at the point's node, survey by survey.
+        let at: Vec<usize> = self.set.iter().map(|s| s.nearest(x, z)).collect();
+        let owner: Vec<usize> = (0..self.set.len()).flat_map(|s| [s; 3]).collect();
+        let b: Vec<Vec<f64>> = owner
+            .iter()
+            .enumerate()
+            .map(|(j, &s)| {
+                let nn = self.set[s].nodes.len();
+                let mut e = vec![0.0; 3 * nn];
+                e[(j % 3) * nn + at[s]] = 1.0;
+                self.set[s].prior.transpose(&e)
+            })
+            .collect();
+        let kept: Vec<usize> = self.lows.iter().map(|l| l.values.len()).collect();
+        let fresh = || -> Vec<Solve> {
+            b.iter()
+                .zip(&owner)
+                .map(|(b, &s)| Solve::new(b.clone(), &deflations[s], mu[s]))
+                .collect()
+        };
+        let (mut solves, mut step, mut products, before) = match load_state(self.dir, self.unit, &b)
+        {
+            Some((solves, meta)) if meta["weights"] == json!(sc) && meta["kept"] == json!(kept) => {
+                println!("{}: going on from step {}", self.unit, meta["step"]);
+                (
+                    solves,
+                    meta["step"].as_u64().unwrap(),
+                    meta["products"].as_u64().unwrap() as usize,
+                    meta["seconds"].as_f64().unwrap(),
+                )
+            }
+            _ => (fresh(), 0, 0, 0.0),
+        };
+        loop {
+            let active: Vec<usize> = (0..solves.len())
+                .filter(|&j| solves[j].done.is_none())
+                .collect();
+            if active.is_empty() {
+                break;
+            }
+            if !gate() {
+                return false;
+            }
+            let step_clock = Instant::now();
+            let qs: Vec<Vec<f64>> = in_streams(self.streams, || {
+                active
+                    .par_iter()
+                    .map(|&j| {
+                        let s = owner[j];
+                        let p = &solves[j].p;
+                        let mut q = self.set[s].product(p);
+                        q.iter_mut().zip(p).for_each(|(q, p)| *q = sc[s] * *q + p);
+                        q
+                    })
+                    .collect()
+            });
+            for (&j, q) in active.iter().zip(&qs) {
+                let s = owner[j];
+                solves[j].step(q, &deflations[s], mu[s], self.tolerance, self.most);
+            }
+            step += 1;
+            products += active.len();
+            let gaps: Vec<String> = solves
+                .iter()
+                .map(|s| format!("{:.2e}", (s.upper - s.lower) / s.lower))
+                .collect();
+            println!(
+                "{} step {step}: {} products, {:.0} s, gaps {}",
+                self.unit,
+                active.len(),
+                step_clock.elapsed().as_secs_f64(),
+                gaps.join(" ")
+            );
+            save_state(
+                self.dir,
+                self.unit,
+                &solves,
+                json!({
+                    "unit": self.unit, "step": step, "products": products, "weights": sc,
+                    "kept": kept, "seconds": before + clock.elapsed().as_secs_f64(),
+                }),
+            );
+        }
+        self.write(
+            &solves,
+            &owner,
+            &deflations,
+            &sc,
+            &mu,
+            &at,
+            products,
+            before + clock.elapsed().as_secs_f64(),
+        );
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(
+        &self,
+        solves: &[Solve],
+        owner: &[usize],
+        deflations: &[Deflation],
+        sc: &[f64],
+        mu: &[f64],
+        at: &[usize],
+        products: usize,
+        seconds: f64,
+    ) {
+        let mut surveys = serde_json::Map::new();
+        for (s, survey) in self.set.iter().enumerate() {
+            let mine: Vec<&Solve> = solves
+                .iter()
+                .zip(owner)
+                .filter(|(_, o)| **o == s)
+                .map(|(solve, _)| solve)
+                .collect();
+            let prior: Vec<f64> = mine.iter().map(|m| dot(&m.b, &m.b)).collect();
+            let pb: Vec<Vec<f64>> = mine.iter().map(|m| deflations[s].apply(&m.b)).collect();
+            let square = |f: &dyn Fn(usize, usize) -> f64| -> Vec<Vec<f64>> {
+                (0..3).map(|a| (0..3).map(|c| f(a, c)).collect()).collect()
+            };
+            let nystrom = square(&|a, c| 0.5 * (dot(&mine[a].b, &pb[c]) + dot(&mine[c].b, &pb[a])));
+            let estimate = square(&|a, c| {
+                if a == c {
+                    mine[a].quadratic()
+                } else {
+                    Solve::between(mine[a], mine[c])
+                }
+            });
+            let coupling = |m: &[Vec<f64>]| square(&|a, c| m[a][c] / (m[a][a] * m[c][c]).sqrt());
+            let ratio = |v: &dyn Fn(usize) -> f64| -> Vec<f64> {
+                (0..3).map(|a| (v(a) / prior[a]).sqrt()).collect()
+            };
+            let lower: Vec<f64> = mine.iter().map(|m| m.lower).collect();
+            let upper: Vec<f64> = mine.iter().map(|m| m.upper).collect();
+            let error = square(&|a, c| {
+                ((upper[a] - lower[a]) * (upper[c] - lower[c])).sqrt()
+                    / (lower[a] * lower[c]).sqrt()
+            });
+            surveys.insert(
+                survey.name.clone(),
+                json!({
+                    "at": survey.position(survey.nodes[at[s]]),
+                    "weight": sc[s], "mu": mu[s], "kept": self.lows[s].values.len(),
+                    "shift": self.lows[s].shift,
+                    "prior": prior, "lower": lower, "upper": upper,
+                    "estimate": estimate, "nystrom": nystrom,
+                    "std": {
+                        "lower": ratio(&|a| lower[a]), "upper": ratio(&|a| upper[a]),
+                        "nystrom": ratio(&|a| nystrom[a][a]),
+                    },
+                    "coupling": { "cg": coupling(&estimate), "nystrom": coupling(&nystrom),
+                        "error_bound": error },
+                    "iterations": mine.iter().map(|m| m.iterations).collect::<Vec<_>>(),
+                    "done": mine.iter().map(|m| m.done.clone()).collect::<Vec<_>>(),
+                    "residual": mine.iter().map(|m| m.history.last().map_or(1.0, |h| h[3])).collect::<Vec<_>>(),
+                    "history": mine.iter().map(|m| m.history.clone()).collect::<Vec<_>>(),
+                }),
+            );
+        }
+        let out = json!({
+            "unit": self.unit, "noise": self.eta, "point": self.point, "at": POINTS[self.point],
+            "tolerance": self.tolerance, "most": self.most, "products": products,
+            "seconds": seconds, "device": device_name(), "streams": self.streams,
+            "threads": rayon::current_num_threads(), "surveys": surveys,
+        });
+        let solutions = self.dir.join(format!("{}.x.bin", self.unit));
+        write_vectors(
+            &solutions,
+            &solves.iter().map(|s| s.x.clone()).collect::<Vec<_>>(),
+        );
+        done(self.dir, self.unit, &solutions);
+        let path = self.dir.join(format!("{}.json", self.unit));
+        let part = path.with_extension("json.part");
+        fs::write(&part, serde_json::to_string_pretty(&out).unwrap()).unwrap();
+        fs::rename(&part, &path).unwrap();
+        log(
+            self.dir,
+            json!({"unit": self.unit, "products": products, "seconds": seconds,
+            "device": out["device"], "streams": self.streams}),
+        );
+        done(self.dir, self.unit, &path);
+        // The state is spent.
+        if let Ok(text) = fs::read_to_string(self.dir.join(format!("{}.state.json", self.unit))) {
+            let meta: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let _ = fs::remove_file(self.dir.join(meta["file"].as_str().unwrap()));
+            let _ = fs::remove_file(self.dir.join(format!("{}.state.json", self.unit)));
+        }
+    }
+}
+
+/// The conjugate gradients' bounds on a matrix whose inverse is known: Gauss's from below and
+/// Gauss–Radau's from above at every step, the bilinear estimate within its bound, and a solve
+/// saved and read back mid-way going on bit for bit.
+#[test]
+fn conjugate_gradients_bound_the_posterior_from_both_sides() {
+    let n = 300;
+    let mut normal = Normal(7);
+    let mut q: Vec<Vec<f64>> = (0..n)
+        .map(|_| (0..n).map(|_| normal.sample()).collect())
+        .collect();
+    orthonormalize(&[], &mut q);
+    let values: Vec<f64> = (0..n).map(|i| 1e4 * ((i + 1) as f64).powf(-2.3)).collect();
+    let product = |v: &[f64]| -> Vec<f64> {
+        let mut out = vec![0.0; n];
+        for (l, q) in values.iter().zip(&q) {
+            axpy(l * dot(q, v), q, &mut out);
+        }
+        out
+    };
+    let mut omega: Vec<Vec<f64>> = (0..40)
+        .map(|_| (0..n).map(|_| normal.sample()).collect())
+        .collect();
+    orthonormalize(&[], &mut omega);
+    let y: Vec<Vec<f64>> = omega.iter().map(|w| product(w)).collect();
+    let low = nystrom(&omega, &y);
+    let sc = 3.0;
+    let mu = 1.0 - 2.0 * sc * low.shift;
+    let deflation = Deflation::new(&low, sc);
+    let operator = |v: &[f64]| -> Vec<f64> {
+        let mut out = product(v);
+        out.iter_mut().zip(v).for_each(|(o, v)| *o = sc * *o + v);
+        out
+    };
+    let exact = |a: &[f64], b: &[f64]| -> f64 {
+        values
+            .iter()
+            .zip(&q)
+            .map(|(l, q)| dot(q, a) * dot(q, b) / (1.0 + sc * l))
+            .sum()
+    };
+    let b: Vec<Vec<f64>> = (0..3)
+        .map(|_| (0..n).map(|_| normal.sample()).collect())
+        .collect();
+    let mut solves: Vec<Solve> = b
+        .iter()
+        .map(|b| Solve::new(b.clone(), &deflation, mu))
+        .collect();
+    for s in &solves {
+        let truth = exact(&s.b, &s.b);
+        assert!(s.upper >= truth, "{} < {truth} at the start", s.upper);
+    }
+    let mut steps = 0;
+    while solves.iter().any(|s| s.done.is_none()) {
+        for s in solves.iter_mut().filter(|s| s.done.is_none()) {
+            let q = operator(&s.p);
+            s.step(&q, &deflation, mu, 1e-9, 200);
+            let truth = exact(&s.b, &s.b);
+            let slack = 1e-10 * truth;
+            assert!(s.lower <= truth + slack, "lower {} > {truth}", s.lower);
+            assert!(s.upper >= truth - slack, "upper {} < {truth}", s.upper);
+            assert!((s.quadratic() - s.lower).abs() <= 1e-8 * truth);
+        }
+        steps += 1;
+        for i in 0..3 {
+            for j in 0..i {
+                let (a, c) = (&solves[i], &solves[j]);
+                let truth = exact(&a.b, &c.b);
+                let bound = ((a.upper - a.lower) * (c.upper - c.lower)).sqrt();
+                let error = (Solve::between(a, c) - truth).abs();
+                assert!(
+                    error <= bound + 1e-9 * truth.abs().max(1.0),
+                    "{error} > {bound}"
+                );
+            }
+        }
+    }
+    for s in &solves {
+        assert_eq!(s.done.as_deref(), Some("bounds"));
+        let truth = exact(&s.b, &s.b);
+        assert!((s.lower - truth).abs() <= 1e-8 * truth);
+    }
+    println!("{steps} steps, {} kept", low.values.len());
+
+    // Saved after three steps and read back, a solve goes on to the same bits.
+    let dir = std::env::temp_dir().join(format!("lop-cg-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut first: Vec<Solve> = b
+        .iter()
+        .map(|b| Solve::new(b.clone(), &deflation, mu))
+        .collect();
+    let mut second = first.clone();
+    for _ in 0..3 {
+        for s in &mut first {
+            let q = operator(&s.p);
+            s.step(&q, &deflation, mu, 1e-9, 200);
+        }
+    }
+    save_state(&dir, "u", &first, json!({"step": 3}));
+    let (mut read, meta) = load_state(&dir, "u", &b).unwrap();
+    assert_eq!(meta["step"], 3);
+    for _ in 0..6 {
+        for s in read.iter_mut().chain(&mut first) {
+            let q = operator(&s.p);
+            s.step(&q, &deflation, mu, 1e-9, 200);
+        }
+    }
+    for _ in 0..9 {
+        for s in &mut second {
+            let q = operator(&s.p);
+            s.step(&q, &deflation, mu, 1e-9, 200);
+        }
+    }
+    for ((r, f), s) in read.iter().zip(&first).zip(&second) {
+        assert_eq!(r.x, f.x);
+        assert_eq!(r.x, s.x);
+        assert_eq!(r.lower.to_bits(), s.lower.to_bits());
+        assert_eq!(r.upper.to_bits(), s.upper.to_bits());
+        assert_eq!(r.history.len(), 9);
+    }
+    // A second save replaces the first's vectors.
+    save_state(&dir, "u", &read, json!({"step": 9}));
+    assert!(!dir.join("u.state-3.bin").exists());
+    assert!(dir.join("u.state-9.bin").exists());
+    fs::remove_dir_all(&dir).unwrap();
 }
