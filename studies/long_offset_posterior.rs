@@ -1270,10 +1270,11 @@ impl<'a> Deflation<'a> {
 /// One conjugate-gradient solve of M x = b, M = I + sc A, preconditioned by a `Deflation` and
 /// started from x = 0, a product at a time. Its steps' own coefficients bound bᵀM⁻¹b, the
 /// posterior's variance over σ², from both sides with no more products: Gauss's quadrature from
-/// below (the sum of α rᵀz, Hestenes and Stiefel's identity; Strakoš and Tichý 2002) and
-/// Gauss–Radau's from above, given μ ≤ the preconditioned operator's smallest eigenvalue
-/// (Meurant and Tichý 2019's recurrence for γ^(μ)). The Nyström approximation never exceeds
-/// A but by its shift ν off its range, so μ = 1 − 2 sc ν.
+/// below (the sum of α rᵀz: Hestenes and Stiefel 1952's identity; Strakoš and Tichý 2002, and
+/// 2005 with a preconditioner) and Gauss–Radau's from above, given μ ≤ the preconditioned
+/// operator's smallest eigenvalue (Meurant and Tichý 2013's recurrence for γ^(μ), as their 2019
+/// paper restates it). The Nyström approximation never exceeds A but by its shift ν off its
+/// range, so μ = 1 − 2 sc ν.
 #[derive(Clone)]
 struct Solve {
     b: Vec<f64>,
