@@ -21,6 +21,7 @@ use vibe_rations::inversion::shared_operator;
 use vibe_rations::machine::Ran;
 use vibe_rations::memory::{Preview, counted};
 use vibe_rations::misfit::Measure;
+use vibe_rations::simd::Subnormals;
 use vibe_rations::source::Mechanism;
 use vibe_rations::speed::{GPU_GRADIENT_RUNS, GRADIENT_RUNS, INSIDE_A_SURFACE, REBUILT};
 
@@ -2756,14 +2757,15 @@ pub fn short_gpu(name: &str) -> String {
 }
 
 /// `p` timed by the speeds `timed` on a device that `on` takes ([`measured_speed`]), or, where
-/// none finished there, at `nearest`'s speeds, said to be a guess; named for people after the
-/// run server and `machine` (a CPU's or GPU's model, short), or `part` ("CPU", "GPU") where
-/// it said none.
+/// none finished there, at `nearest`'s speeds, said to be a guess, and why where runs that
+/// flushed subnormal numbers (`flushed`) did; named for people after the run server and
+/// `machine` (a CPU's or GPU's model, short), or `part` ("CPU", "GPU") where it said none.
 #[allow(clippy::too_many_arguments)]
 fn on_server(
     mut p: Profile,
     nearest: &Profile,
     timed: &[Timed],
+    flushed: &[Timed],
     on: impl Fn(&str) -> bool,
     work: &str,
     machine: Option<String>,
@@ -2775,7 +2777,8 @@ fn on_server(
         .map_or(format!("Run server's {part}"), |m| {
             format!("Run server, {m}")
         });
-    let (runs, guess) = match measured_speed(timed, on, work) {
+    let only_flushed = measured_speed(flushed, &on, work).is_some();
+    let (runs, guess) = match measured_speed(timed, &on, work) {
         Some((speed, order, n, is_work)) => {
             p.speed = speed;
             p.order = order;
@@ -2806,9 +2809,17 @@ fn on_server(
             p.speed = nearest.speed;
             p.order = nearest.order;
             p.name = format!("{named} (not timed)");
+            let why = if only_flushed {
+                format!(
+                    "the 3D runs finished on the run server's {part} flushed subnormal \
+                     numbers (it was started with --flush-subnormals), which takes up to a \
+                     third less time on an Intel CPU than the runs these steps make"
+                )
+            } else {
+                format!("no 3D run has finished on the run server's {part} yet")
+            };
             p.source = format!(
-                "a guess: no 3D run has finished on the run server's {part} yet, so it is \
-                 timed as the {} is ({} Mcell/s at order {})",
+                "a guess: {why}, so it is timed as the {} is ({} Mcell/s at order {})",
                 nearest.name,
                 speeds(nearest.speed),
                 nearest.order
@@ -2843,12 +2854,23 @@ pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
     if !m.is_object() {
         return Vec::new();
     }
-    let timed: Vec<Timed> = info["speeds"]
+    // The runs these steps make keep subnormal numbers, and so did every run the built-in
+    // profiles were read off: a run that flushed them is timed apart.
+    #[derive(Deserialize)]
+    struct Listed {
+        #[serde(flatten)]
+        timed: Timed,
+        #[serde(default)]
+        subnormals: Subnormals,
+    }
+    let (timed, flushed): (Vec<Listed>, Vec<Listed>) = info["speeds"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|t| Timed::deserialize(t).ok())
-        .collect();
+        .filter_map(|t| Listed::deserialize(t).ok())
+        .partition(|l| l.subnormals.kept());
+    let timed: Vec<Timed> = timed.into_iter().map(|l| l.timed).collect();
+    let flushed: Vec<Timed> = flushed.into_iter().map(|l| l.timed).collect();
     let builtin = |id: &str| profile(id).expect("a built-in profile");
     let count = |v: &Json| v.as_u64().filter(|&n| n > 0).map(|n| n as usize);
     // Its cores where it knows them: its threads are not (twice as many with SMT), and taken
@@ -2873,6 +2895,7 @@ pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
         },
         &nearest,
         &timed,
+        &flushed,
         |d| d == "cpu",
         work,
         m["cpu"].as_str().map(short_cpu),
@@ -2914,6 +2937,7 @@ pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
             },
             &nearest,
             &timed,
+            &flushed,
             |d| devices.iter().any(|x| x == d),
             work,
             Some(short_gpu(&name)),
@@ -2987,6 +3011,12 @@ pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
     ensure!(
         speed > 0.0,
         "{name} records {speed} Mcell/s, and a speed is more than 0"
+    );
+    ensure!(
+        fields.get("subnormals").and_then(Json::as_str) != Some("flushed"),
+        "{name}'s run flushed subnormal numbers (--flush-subnormals), which takes up to a third \
+         less time on an Intel CPU than the runs the page times: import the file of a run that \
+         kept them"
     );
     ensure!(
         fields.get("shared") != Some(&Json::Bool(true)),
@@ -6345,6 +6375,34 @@ dir = "out/test"
             let gtx = &server_profiles(&info, "run")[1];
             assert_eq!(gtx.profile.host_speed, Some(nearest.speed));
         }
+        // Runs that flushed subnormal numbers time nothing, the runs planned keeping them,
+        // and a server with no others is a guess that says why.
+        let flushed = |mcells: f64, finished: u64| {
+            let mut r = ran("run", "cpu", mcells, 8, finished);
+            r["subnormals"] = json!("flushed");
+            r
+        };
+        let both = server_info(json!([flushed(150.0, 90), ran("run", "cpu", 110.0, 8, 50)]));
+        assert_eq!(
+            server_profiles(&both, "run")[0].profile.speed,
+            [110.0, 110.0]
+        );
+        let only = server_info(json!([flushed(150.0, 90)]));
+        let cpu = &server_profiles(&only, "run")[0];
+        assert_eq!(
+            cpu.guess.as_deref(),
+            Some("Workstation CPU (AVX2, 6 cores)")
+        );
+        assert!(
+            cpu.profile.source.starts_with(
+                "a guess: the 3D runs finished on the run server's CPU flushed subnormal \
+                 numbers (it was started with --flush-subnormals), which takes up to a third \
+                 less time on an Intel CPU than the runs these steps make, so it is timed as \
+                 the Workstation CPU (AVX2, 6 cores) is"
+            ),
+            "{}",
+            cpu.profile.source
+        );
         // A server from before it said what it runs on: nothing to plan for.
         assert!(server_profiles(&json!({ "version": "0.1.0", "threads": 4 }), "run").is_empty());
         assert!(server_profiles(&Json::Null, "run").is_empty());
@@ -6575,6 +6633,11 @@ dir = "out/test"
                 with("shared", json!(true)),
                 "run.json's run shared its machine's CPU with other work (an inversion beside \
                  it on a run server), so its 35.45127909449362 Mcell/s is not the machine's",
+            ),
+            (
+                with("subnormals", json!("flushed")),
+                "run.json's run flushed subnormal numbers (--flush-subnormals), which takes up \
+                 to a third less time on an Intel CPU than the runs the page times",
             ),
             (
                 {

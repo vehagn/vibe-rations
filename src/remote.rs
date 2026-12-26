@@ -356,7 +356,7 @@ pub fn describe(info: &Info, now: u64) -> String {
         for r in &info.speeds {
             let [x, y, z] = r.points;
             text += &format!(
-                "  {} on {}: {:.1} Mcell/s at order {}, {x}×{y}×{z} nodes, {}, {} kernels; \
+                "  {} on {}: {:.1} Mcell/s at order {}, {x}×{y}×{z} nodes, {}, {} kernels{}; \
                  stepped {}, {}\n",
                 r.kind,
                 device(&r.device),
@@ -364,6 +364,11 @@ pub fn describe(info: &Info, now: u64) -> String {
                 r.order,
                 memory::counted(r.threads, "thread", "threads"),
                 r.kernels,
+                if r.subnormals.kept() {
+                    ""
+                } else {
+                    ", subnormal numbers flushed"
+                },
                 human_time(r.wall_seconds),
                 ago(now, r.finished),
             );
@@ -513,6 +518,11 @@ mod tests {
                 "order": 8, "points": [400, 300, 200], "threads": 6, "kernels": "avx2",
                 "finished": t - 7200,
             }, {
+                "kind": "run", "device": "cpu", "mcells_per_second": 140.0,
+                "wall_seconds": 17.1, "forward_runs": 1.0, "cell_updates": 2_400_000_000u64,
+                "order": 8, "points": [400, 300, 200], "threads": 6, "kernels": "avx2",
+                "finished": t - 7300, "subnormals": "flushed",
+            }, {
                 "kind": "gradient", "device": "cuda: NVIDIA GeForce GTX 1080",
                 "mcells_per_second": 300.0, "wall_seconds": 31.3, "forward_runs": 5.55,
                 "cell_updates": 1_000_000_000u64, "order": 8, "points": [400, 300, 200],
@@ -532,6 +542,8 @@ GPUs:
 Recent speeds, newest first:
   run on the CPU: 114.3 Mcell/s at order 8, 400×300×200 nodes, 6 threads, avx2 kernels; \
 stepped 21s, 2 h ago
+  run on the CPU: 140.0 Mcell/s at order 8, 400×300×200 nodes, 6 threads, avx2 kernels, \
+subnormal numbers flushed; stepped 17s, 2 h ago
   gradient on NVIDIA GeForce GTX 1080 (CUDA): 300.0 Mcell/s at order 8, 400×300×200 nodes, \
 6 threads, avx2 kernels; stepped 31s, 3 days ago
 "
