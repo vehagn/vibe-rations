@@ -12,8 +12,8 @@ repository\footnote{\url{https://github.com/vehagn/vibe-rations}}\ifbuilddirty,
 \textcolor{vrred}{with uncommitted changes in the working tree}\fi. Nearly every number, table,
 and figure which comes from the solver is the product of an \emph{experiment}. An experiment is
 a short manifest under \file{report/experiments}, and it names the commands to run. The rest,
-from runs of hours to days, are quoted from the research log with the commands which reproduce
-them (\cref{sec:reproducibility:how}).
+mostly from runs of hours to days, are quoted from the research log, whose entries say how to
+reproduce them (\cref{sec:reproducibility:how}).
 
 We first build the report and rerun its experiments, before we follow a number from a
 command to the page. Next, we explain how the report knows whether its numbers belong to the
@@ -76,11 +76,11 @@ Note that the machine is recorded by its processor, threads, memory, and system,
 label we give it, such as \code{gauss}. The generator never reads the host name, since the
 repository is public.
 
-Some results are quoted from the research log instead (\file{docs/research-log.md}). They come
+Some results are quoted from the research log instead (\file{docs/research-log.md}). Most come
 from runs of hours to days, which an experiment would repeat after every change to the solver's
 sources. Their numbers are typed into the text and the tables, and the caption or the sentence
-names the log's entry and the command which reproduces it. They carry no provenance of their
-own, so the report cannot tell when they go stale.
+names the log's entry, which says how to reproduce them. They carry no provenance of their own,
+so the report cannot tell when they go stale.
 
 \subsection{Current, stale, dirty, and missing}
 \label{sec:reproducibility:status}
