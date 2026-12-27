@@ -1238,7 +1238,9 @@ pub struct Block {
     /// changes with the model, the relaxations they were summed through changing with it.
     pub factors: Vec<f64>,
     /// The most memory held at once, counted from its arrays: the gradient run's, or the
-    /// Born runs under way with every column's traces.
+    /// Born runs under way with every column's traces. Each column under way is counted at
+    /// its own peak, so with several at once it is a bound: with Q a column's peak is its
+    /// assembly's moment, which columns stepping together seldom reach at once.
     pub memory_bytes: usize,
 }
 
@@ -1421,6 +1423,10 @@ pub(crate) struct Column {
     /// attenuates), a parameter's nodes together.
     scattered: Vec<f64>,
     factors: Vec<f64>,
+    /// The most bytes its making held at once, counted from its arrays: its change and what
+    /// that changes, the Born run's (as [`BornAt::held`] says), its sums on the grid and the
+    /// rows they make at the nodes.
+    pub(crate) held: usize,
 }
 
 /// The Hessian's entries between the nodes `nodes` (interior indices, each once), in ρ, λ and
@@ -1460,8 +1466,6 @@ pub fn hessian_block(
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let g = sim.solver.grid();
-    let len = g.padded_len();
-    let interior = g.interior_len();
     let points = positions_of(&g, nodes)?;
     let np = points.len();
 
@@ -1499,27 +1503,19 @@ pub fn hessian_block(
         (p % sy - hx) + nx * ((p % sz) / sy - hy)
     };
     let surface = lossy.is_some() && forward.free_surface();
-    let run = |column: usize| -> Result<Column> {
-        let (scale, change) = column_change(forward, nodes, column);
-        let whole = MaterialChange::new(forward, &change);
-        let beyond = "a node's change moves the material beyond the positions kept";
-        let Some(material) = whole.at(&points) else {
-            bail!(beyond);
-        };
-        let loss = match &lossy {
-            Some(_) => match whole.loss_at(&points) {
-                Some(loss) => loss,
-                None => bail!(beyond),
-            },
-            None => Vec::new(),
-        };
-        drop(whole);
+    let gradient_kept = Kept {
+        sums: &sums,
+        losses: &losses,
+        curved: lossy.as_ref().map(|l| l.curved.as_slice()),
+    };
+    let born = |at: &AtPositions| -> Result<BornAt> {
+        let AtPositions { material, loss, .. } = at;
         let mut solver = forward.at_rest();
         let r = &sim.receivers;
         let mut receivers =
             Receivers::new(&solver, r.points.clone(), r.components.clone(), r.samples);
-        let mut born_sums: Sums = vec![[0.0; 8]; len];
-        let mut born_losses: Losses = vec![[0.0; 5]; if lossy.is_some() { len } else { 0 }];
+        let mut born_sums = vec![[0.0f64; 8]; np];
+        let mut born_losses = vec![[0.0f64; 5]; if lossy.is_some() { np } else { 0 }];
         let mut noted = vec![0.0f32; if surface { nx * ny } else { 0 }];
         let mut before = vec![[0.0f32; 3]; np];
         for step in 0..steps {
@@ -1532,15 +1528,15 @@ pub fn hessian_block(
             match &lossy {
                 Some(lossy) => {
                     let lost = &lossy.kept[0][rows.clone()];
-                    solver.step_velocity_with(|f, _| add_velocity_at(f, &points, &material, kept));
+                    solver.step_velocity_with(|f, _| add_velocity_at(f, &points, material, kept));
                     let noted = surface.then_some(noted.as_mut_slice());
                     solver.step_stress_keeping(None, noted, |s, _, noted| {
-                        add_relaxed_stress_at(s, &points, &material, &loss, kept, lost, noted)
+                        add_relaxed_stress_at(s, &points, material, loss, kept, lost, noted)
                     });
                 }
                 None => solver.step_with(
-                    |f, _| add_velocity_at(f, &points, &material, kept),
-                    |f, _| add_stress_at(forward, f, &points, &material, kept),
+                    |f, _| add_velocity_at(f, &points, material, kept),
+                    |f, _| add_stress_at(forward, f, &points, material, kept),
                 ),
             }
             if step.is_multiple_of(sim.record_every) {
@@ -1553,7 +1549,7 @@ pub fn hessian_block(
                 let mut strain = forward.strain_rate_at(v, p, k);
                 let change = std::array::from_fn(|c| v[c][p] - b[c]);
                 let Some(lossy) = &lossy else {
-                    correlate_at(forward, k, &mut born_sums[p], a, strain, change);
+                    correlate_at(forward, k, &mut born_sums[i], a, strain, change);
                     continue;
                 };
                 if surface && k == 0 {
@@ -1562,7 +1558,7 @@ pub fn hessian_block(
                 correlate_relaxed_at(
                     forward,
                     k,
-                    (&mut born_sums[p], &mut born_losses[p]),
+                    (&mut born_sums[i], &mut born_losses[i]),
                     (a, &lossy.kept[1][rows.start + i]),
                     strain,
                     change,
@@ -1574,24 +1570,21 @@ pub fn hessian_block(
             "a Born wavefield blew up"
         );
         let traces = unwarped(sim, &receivers);
-        Ok(match &lossy {
-            Some(lossy) => Column::relaxed(
-                forward,
-                nodes,
-                [&sums, &born_sums],
-                [&losses, &born_losses],
-                Changed {
-                    change: &change,
-                    points: &points,
-                    loss: &loss,
-                    curved: &lossy.curved,
-                },
-                scale,
-                traces,
-            ),
-            None => Column::new(forward, nodes, &sums, &change, scale, &born_sums, traces),
+        let held = solver.memory_bytes()
+            + solver.model().memory_bytes()
+            + 4 * 2 * traces.iter().map(Vec::len).sum::<usize>()
+            + std::mem::size_of_val(born_sums.as_slice())
+            + std::mem::size_of_val(born_losses.as_slice())
+            + std::mem::size_of_val(noted.as_slice())
+            + std::mem::size_of_val(before.as_slice());
+        Ok(BornAt {
+            sums: born_sums,
+            losses: born_losses,
+            traces,
+            held,
         })
     };
+    let run = |column: usize| block_column(forward, nodes, &points, &gradient_kept, column, born);
     let columns: Vec<usize> = (0..side).collect();
     let at_once = at_once.clamp(1, side.max(1));
     let columns: Vec<Column> = if at_once == 1 {
@@ -1606,22 +1599,18 @@ pub fn hessian_block(
             .collect()
     };
 
+    // The columns under way at once: one for each chunk of them.
+    let under_way = side.div_ceil(side.div_ceil(at_once));
+    let column = columns.iter().map(|c| c.held).max().unwrap_or(0);
+    let gradient_bytes = gradient.memory_bytes();
     let (mut block, traces) = Block::assemble(nodes, gradient, misfit, columns, curvature)?;
-    // A Born run under way: its solver, the material's change and the sums, the change and
-    // two kernels at the nodes; in a medium that attenuates the change of 1/Q, both sums
-    // twice (a column's own, then what the change of 1/Q makes of the gradient's), the
-    // plane noted, and five rows a node for the change, the two kernels and that gain (the
-    // speeds' columns holding two of the change's and two more for the moduli's unused).
-    let born = match &lossy {
-        Some(_) => {
-            forward.memory_bytes() + 4 * len * 13 + 2 * 104 * len + 4 * nx * ny + 8 * interior * 20
-        }
-        None => forward.memory_bytes() + 4 * len * 8 + 64 * len + 8 * interior * 9,
-    };
+    // Beside the run, the gradient, its sums and the values kept: the columns under way and
+    // every column's traces, twice while they are assembled, and the matrices.
     let second = sim.memory_bytes()
+        + gradient_bytes
         + std::mem::size_of_val(sums.as_slice())
         + kept
-        + at_once * born
+        + under_way * column
         + 2 * traces
         + 3 * 8 * side * side;
     block.memory_bytes = peak_bytes.max(second);
@@ -1657,6 +1646,123 @@ pub(crate) fn column_change(forward: &Solver, nodes: &[usize], column: usize) ->
     (scale, change)
 }
 
+/// What [`hessian_block`]'s gradient run left that every column reads: the gradient's sums,
+/// and in a medium that attenuates its sums for 1/Q and the forward strain rates summed
+/// against the relaxations' second derivative at the positions
+/// ([`crate::gradient::Lossy::curved`]); `curved` is none in an elastic medium.
+pub(crate) struct Kept<'a> {
+    pub(crate) sums: &'a Sums,
+    pub(crate) losses: &'a Losses,
+    pub(crate) curved: Option<&'a [[f64; 5]]>,
+}
+
+/// A column's change ([`column_change`], without its size, which only the column's assembly
+/// reads) and what it changes at the positions kept, which
+/// its Born run scatters from: the material, eight values a position
+/// ([`MaterialChange::at`]), and in a medium that attenuates 1/Q, five
+/// ([`MaterialChange::loss_at`]), else none.
+pub(crate) struct AtPositions {
+    pub(crate) change: Change,
+    pub(crate) material: Vec<[f32; 8]>,
+    pub(crate) loss: Vec<[f32; 5]>,
+}
+
+/// What a column's Born run leaves, on whichever backend ran it: its sums against the
+/// adjoint run at the positions, a position's in its place in the list, and in a medium that
+/// attenuates its sums for 1/Q there (else none); and its traces.
+pub(crate) struct BornAt {
+    pub(crate) sums: Vec<[f64; 8]>,
+    pub(crate) losses: Vec<[f64; 5]>,
+    pub(crate) traces: Vec<Vec<f32>>,
+    /// The most bytes the run held on the host at once, counted from its arrays.
+    pub(crate) held: usize,
+}
+
+/// One column of [`hessian_block`], on the CPU or a device: its change and what that changes
+/// at `points`, the positions kept ([`AtPositions`]), the backend's Born run of it (`born`),
+/// and the column it leaves, against what the gradient run kept (`kept`). Refused where the
+/// change moves the material beyond the positions.
+pub(crate) fn block_column(
+    forward: &Solver,
+    nodes: &[usize],
+    points: &[usize],
+    kept: &Kept<'_>,
+    column: usize,
+    born: impl FnOnce(&AtPositions) -> Result<BornAt>,
+) -> Result<Column> {
+    let (scale, change) = column_change(forward, nodes, column);
+    let whole = MaterialChange::new(forward, &change);
+    let (changed, changing) = (change.memory_bytes(), whole.memory_bytes());
+    let beyond = "a node's change moves the material beyond the positions kept";
+    let Some(material) = whole.at(points) else {
+        bail!(beyond);
+    };
+    let loss = match kept.curved {
+        Some(_) => match whole.loss_at(points) {
+            Some(loss) => loss,
+            None => bail!(beyond),
+        },
+        None => Vec::new(),
+    };
+    drop(whole);
+    let at = AtPositions {
+        change,
+        material,
+        loss,
+    };
+    let BornAt {
+        sums,
+        losses,
+        traces,
+        held,
+    } = born(&at)?;
+    // What the column holds at once: its change with the material's whole change; then
+    // with what that changes at the positions and the Born run; then with the run's traces,
+    // its sums on the grid and what the column makes of them.
+    let at_positions = changed
+        + std::mem::size_of_val(at.material.as_slice())
+        + std::mem::size_of_val(at.loss.as_slice());
+    let traced = 4 * traces.iter().map(Vec::len).sum::<usize>();
+    let most = |column: Column, sums: usize| Column {
+        held: (changed + changing)
+            .max(at_positions + held)
+            .max(at_positions + traced + sums + column.held),
+        ..column
+    };
+    let len = forward.grid().padded_len();
+    let mut born_sums: Sums = vec![[0.0; 8]; len];
+    for (&p, sum) in points.iter().zip(sums) {
+        born_sums[p] = sum;
+    }
+    let mut on_grid = std::mem::size_of_val(born_sums.as_slice());
+    let Some(curved) = kept.curved else {
+        let column = Column::new(
+            forward, nodes, kept.sums, &at.change, scale, &born_sums, traces,
+        );
+        return Ok(most(column, on_grid));
+    };
+    let mut born_losses: Losses = vec![[0.0; 5]; len];
+    for (&p, lost) in points.iter().zip(losses) {
+        born_losses[p] = lost;
+    }
+    on_grid += std::mem::size_of_val(born_losses.as_slice());
+    let column = Column::relaxed(
+        forward,
+        nodes,
+        [kept.sums, &born_sums],
+        [kept.losses, &born_losses],
+        Changed {
+            change: &at.change,
+            points,
+            loss: &at.loss,
+            curved,
+        },
+        scale,
+        traces,
+    );
+    Ok(most(column, on_grid))
+}
+
 impl Column {
     /// What the Born run of `change` (of size `scale`, [`column_change`]) left: its sums
     /// `born_sums` against the adjoint run and its traces; `sums` the gradient's.
@@ -1689,6 +1795,7 @@ impl Column {
             traces,
             scattered: at_nodes(&scattered),
             factors: at_nodes(&factors),
+            held: scattered.memory_bytes() + factors.memory_bytes(),
         }
     }
 }
@@ -1760,7 +1867,13 @@ impl Column {
                 gained_losses[p][1] = ds[4] * curved[4];
             }
         }
+        let gained_bytes = std::mem::size_of_val(gained.as_slice())
+            + std::mem::size_of_val(gained_losses.as_slice());
         let gained = to_nodes(&gained, &gained_losses);
+        let held = scattered.memory_bytes()
+            + factors.memory_bytes()
+            + gained_bytes
+            + gained.memory_bytes();
         fn all_rows(g: &Gradient) -> [&Vec<f64>; 5] {
             let [p, s] = g.loss.as_ref().expect("rows for 1/Q");
             [&g.rho, &g.lambda, &g.mu, p, s]
@@ -1785,6 +1898,7 @@ impl Column {
             traces,
             scattered: at_nodes(all_rows(&scattered)),
             factors: at_nodes(all_rows(&factors)),
+            held,
         }
     }
 }

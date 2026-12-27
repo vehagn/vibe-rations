@@ -61,6 +61,15 @@ pub struct Change {
 }
 
 impl Change {
+    /// Bytes its arrays hold.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let arrays = [&self.rho, &self.lambda, &self.mu].into_iter();
+        arrays
+            .chain(self.loss.iter().flatten())
+            .map(|a| std::mem::size_of_val(a.as_slice()))
+            .sum()
+    }
+
     /// The change of ρ, λ and μ for changes of vp, vs and ρ (`speeds`, in that order) at the
     /// nodes of `model`, to first order: with λ = ρ(vp² - 2vs²) and μ = ρ vs², δλ = (vp² -
     /// 2vs²) δρ + 2ρ vp δvp - 4ρ vs δvs and δμ = vs² δρ + 2ρ vs δvs. The transpose of
