@@ -345,7 +345,8 @@ headers (`--plain` without the isolation ones). The page has tests of its own, o
 dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
 what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
 Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
-then `playwright install chromium`), checking threads, a run, a pause, its replay, errors,
+then `playwright install chromium`); `just web-check` type-checks the page's files marked
+`// @ts-check` with TypeScript's compiler (`npm install --global typescript@6.0.3`). The tests check threads, a run, a pause, its replay, errors,
 the commands, a phone's width, the list of examples and every example, and what has gone wrong before (quick presses, a solver
 that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
 the page or the solver changes.

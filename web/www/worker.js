@@ -1,3 +1,4 @@
+// @ts-check
 // Runs the solver off the main thread. The page sends it a configuration and what to show;
 // it steps the simulation in chunks and sends back the section's values and the gather's
 // traces after each chunk, which the page colours, so the page stays responsive and pausing
@@ -16,7 +17,10 @@ import { Scheduler } from "./scheduler.js";
 const asked = Number(new URL(self.location.href).searchParams.get("threads"));
 const threads = self.crossOriginIsolated ? Math.max(1, asked || navigator.hardwareConcurrency || 1) : 1;
 
-const send = (message, transfer = []) => postMessage(message, transfer);
+// A worker's postMessage, which takes the transfer list where a window's takes an origin.
+const scope = /** @type {{ postMessage(message: unknown, transfer: Transferable[]): void }} */ (/** @type {unknown} */ (self));
+/** @type {(message: import("./protocol.js").FromSolver, transfer?: Transferable[]) => void} */
+const send = (message, transfer = []) => scope.postMessage(message, transfer);
 
 /// The model files `toml` names (files.js: the visitor's, or fetched beside the examples), for
 /// setting it up; free it afterwards.

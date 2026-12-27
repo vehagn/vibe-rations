@@ -52,6 +52,7 @@ opens a shell there instead.
 | `just mac-test <test>` | Build an integration test or a study for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
 | `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
+| `just web-check` | Where Node and TypeScript are: tsc over the page's files marked `// @ts-check`, protocol.js's messages among them (`web/jsconfig.json`) | seconds |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
 | `just report` | Build the solver report's PDF (`report/build/vibe-rations-report.pdf`) from its experiments' committed data | ~20 s |

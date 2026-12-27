@@ -768,8 +768,14 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   Run is still the latest (`ask` sets `state.running` so): dropped as out of date behind a
   Pause pressed before Run's answer, it left Run doing nothing until a reload, as the solver
   had no run left (`run: null` on every request after).
-  `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
-  message goes there, here and in the README in the same change.
+  `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler in the
+  build or `just lint`), each message its own typedef, `FromSolver` their union. `just
+  web-check` (CI's web job, before the build) runs tsc over the files marked `// @ts-check`
+  (`web/jsconfig.json`: protocol.js, remote.js, worker.js and scheduler.js so far), so a
+  message sent with a field its type lacks, or a field renamed on one side, fails there.
+  Install it as Playwright is: `npm install --global typescript@6.0.3`. A new message goes
+  in protocol.js, here and in the README in the same change; a file newly marked must pass
+  `just web-check` first.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
   anywhere; a server's comes with its pictures, `X-Peak`, so none with live pictures off), `clip`, and, with live pictures, the `section`'s values
   `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
