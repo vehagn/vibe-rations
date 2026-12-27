@@ -39,10 +39,11 @@
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
 
+use crate::medium::{Attenuating, Medium};
 use crate::model::Model;
 use crate::receiver::Receivers;
 use crate::simulation::Simulation;
-use crate::solver::{Fields, Relaxed, Solver};
+use crate::solver::{Fields, Relaxation, Relaxed, Solver};
 
 /// A change of the model at every interior node (x fastest, like [`Model`]), in the
 /// parameters the solver's material is made of.
@@ -142,8 +143,8 @@ impl MaterialChange {
     /// Forward differentiation of `Material::new` (the free surface's moduli as the stress
     /// update forms them), node by node as `gradient::to_nodes` transposes it.
     pub(crate) fn new(s: &Solver, change: &Change) -> Self {
-        if s.relaxation().is_some() {
-            return Self::relaxing(s, change);
+        if let Medium::Lossy(medium) = s.medium() {
+            return Self::relaxing(s, medium, change);
         }
         let g = s.grid();
         let [nx, ny, nz] = g.n;
@@ -230,14 +231,13 @@ impl MaterialChange {
     /// μ_q′ = μ σ′(1/Qs) for the shear modulus, the bulk modulus's 1/Q is theirs combined,
     /// the shear modulus's at the node is 1/Qs itself, and at a shear position ∂H/∂s_q =
     /// H²/(4 μ_q²) μ_q′ and ∂s̄/∂s_q = 1/(μ_q Σ 1/μ) + (s̄ − s_q)/(μ_q² Σ 1/μ) μ_q′.
-    fn relaxing(s: &Solver, change: &Change) -> Self {
+    fn relaxing(s: &Solver, attenuating: Attenuating<'_>, change: &Change) -> Self {
         let g = s.grid();
         let [nx, ny, nz] = g.n;
         let len = g.padded_len();
         let dt = s.dt();
         let model = s.model();
-        let mechanisms = &s.relaxation().expect("a medium that attenuates").mechanisms;
-        let lost = model.loss.as_ref().expect("a model that attenuates");
+        let (mechanisms, lost) = (&attenuating.relaxation.mechanisms, attenuating.loss);
         let mut out = Self {
             b: std::array::from_fn(|_| vec![0.0; len]),
             l2m: vec![0.0; len],
@@ -377,12 +377,6 @@ impl MaterialChange {
         out
     }
 
-    /// Whether the change is of a medium that attenuates, whose Born run takes its stress
-    /// sources from [`MaterialChange::add_relaxed_stress`].
-    pub(crate) fn relaxes(&self) -> bool {
-        self.loss.is_some()
-    }
-
     /// Adds δM (R e) + M δs (∂R/∂s e) to the stresses of `born`, a Born run in a medium that
     /// attenuates, `relaxed` holding what the forward step's relaxations made of its strain
     /// rates and that's derivative with respect to 1/Q ([`Relaxed`], of that step alone).
@@ -486,16 +480,22 @@ impl MaterialChange {
 
     /// For the change of an adjoint run in a medium that attenuates (`crate::hessian`):
     /// adds to `total`, what that run keeps of its relaxations, the share that the change
-    /// of 1/Q has in what the adjoint run `adjoint` keeps. The relaxations' sum gains δs
+    /// of 1/Q has in what the adjoint run `adjoint` keeps, whose moduli relax as
+    /// `relaxation` says. The relaxations' sum gains δs
     /// times its derivative with respect to 1/Q, which `step` holds for the adjoint step
     /// just taken, and that derivative δs times the second, ∂²R/∂s² e = k″(s) e + Σ
     /// (a″(s)/a(s)) ψ, worked out here from the step's relaxed strain, R e = (1 + k(s)) e +
     /// Σ ψ, and the mechanisms' memory ψ as the step left it. Where a modulus's 1/Q is held
     /// (the shear modulus's at a node, unless the quality factors change) there is nothing
     /// to add.
-    pub(crate) fn add_loss_change(&self, adjoint: &Solver, step: &Relaxed, total: &mut Relaxed) {
+    pub(crate) fn add_loss_change(
+        &self,
+        adjoint: &Solver,
+        relaxation: &Relaxation,
+        step: &Relaxed,
+        total: &mut Relaxed,
+    ) {
         let loss = self.loss.as_ref().expect("a medium that attenuates");
-        let relaxation = adjoint.relaxation().expect("a medium that attenuates");
         let stepping = &relaxation.stepping;
         let memory = adjoint.relaxing();
         let g = adjoint.grid();
@@ -843,12 +843,11 @@ pub(crate) struct Scattering {
     pub(crate) material: MaterialChange,
     pub(crate) solver: Solver,
     pub(crate) receivers: Receivers,
-    /// The forward velocities before the step under way, and its strain rates after.
+    /// The forward velocities before the step under way.
     before: [Vec<f32>; 3],
-    strain: [Vec<f32>; 6],
-    /// In a medium that attenuates, what the forward step's relaxations made of its strain
-    /// rates, in the strain rates' place.
-    relaxed: Option<Relaxed>,
+    /// The forward step's strain rates after it; in a medium that attenuates, what its
+    /// relaxations made of them in their place.
+    after: Medium<[Vec<f32>; 6], Relaxed>,
 }
 
 impl Scattering {
@@ -866,15 +865,16 @@ impl Scattering {
         let receivers = Receivers::new(&solver, r.points.clone(), r.components.clone(), r.samples);
         let len = sim.solver.grid().padded_len();
         let material = MaterialChange::new(&sim.solver, change);
-        // One or the other: the strain rates, or what the relaxations make of them.
-        let relaxes = material.relaxes();
+        let after = sim.solver.medium().map(
+            |()| std::array::from_fn(|_| vec![0.0; len]),
+            |_| Relaxed::zeros(len),
+        );
         Ok(Self {
             material,
             solver,
             receivers,
             before: std::array::from_fn(|_| vec![0.0; len]),
-            strain: std::array::from_fn(|_| vec![0.0; if relaxes { 0 } else { len }]),
-            relaxed: relaxes.then(|| Relaxed::zeros(len)),
+            after,
         })
     }
 
@@ -900,37 +900,39 @@ impl Scattering {
         for (b, v) in self.before.iter_mut().zip(sim.solver.fields.velocities()) {
             b.copy_from_slice(v);
         }
-        if let Some(relaxed) = &mut self.relaxed {
-            let [forward, born] = match surfaces {
-                Some([forward, born]) => [Some(forward), Some(born)],
-                None => [None, None],
-            };
-            relaxed.clear();
-            sim.step_keeping(relaxed, forward);
-            if record && n.is_multiple_of(sim.record_every) {
-                sim.receivers.record(&sim.solver);
+        match &mut self.after {
+            Medium::Lossy(relaxed) => {
+                let [forward, born] = match surfaces {
+                    Some([forward, born]) => [Some(forward), Some(born)],
+                    None => [None, None],
+                };
+                relaxed.clear();
+                sim.step_keeping(relaxed, forward);
+                if record && n.is_multiple_of(sim.record_every) {
+                    sim.receivers.record(&sim.solver);
+                }
+                let after = sim.solver.fields.velocities();
+                let (material, before) = (&self.material, &self.before);
+                self.solver
+                    .step_velocity_with(|f, _| material.add_velocity(f, before, after));
+                self.solver.step_stress_keeping(None, born, |s, _, noted| {
+                    material.add_relaxed_stress(s, relaxed, None, noted)
+                });
             }
-            let after = sim.solver.fields.velocities();
-            let (material, before) = (&self.material, &self.before);
-            self.solver
-                .step_velocity_with(|f, _| material.add_velocity(f, before, after));
-            self.solver.step_stress_keeping(None, born, |s, _, noted| {
-                material.add_relaxed_stress(s, relaxed, None, noted)
-            });
-        } else {
-            if record {
-                sim.advance();
-            } else {
-                sim.step();
+            Medium::Elastic(strain) => {
+                if record {
+                    sim.advance();
+                } else {
+                    sim.step();
+                }
+                let after = sim.solver.fields.velocities();
+                sim.solver.strain_rate(after, strain);
+                let (forward, material, before) = (&sim.solver, &self.material, &self.before);
+                self.solver.step_with(
+                    |f, _| material.add_velocity(f, before, after),
+                    |f, _| material.add_stress(forward, f, strain),
+                );
             }
-            let after = sim.solver.fields.velocities();
-            sim.solver.strain_rate(after, &mut self.strain);
-            let (forward, material, before, strain) =
-                (&sim.solver, &self.material, &self.before, &self.strain);
-            self.solver.step_with(
-                |f, _| material.add_velocity(f, before, after),
-                |f, _| material.add_stress(forward, f, strain),
-            );
         }
         if record && n.is_multiple_of(sim.record_every) {
             self.receivers.record(&self.solver);
@@ -949,8 +951,11 @@ impl Scattering {
     /// Bytes it holds.
     pub(crate) fn memory_bytes(&self) -> usize {
         let traces: usize = self.receivers.traces.iter().map(Vec::len).sum();
-        let scratch: usize = self.before.iter().chain(&self.strain).map(Vec::len).sum();
-        let relaxed = self.relaxed.as_ref().map_or(0, Relaxed::memory_bytes);
+        let (strain, relaxed) = match &self.after {
+            Medium::Elastic(strain) => (strain.iter().map(Vec::len).sum(), 0),
+            Medium::Lossy(relaxed) => (0, relaxed.memory_bytes()),
+        };
+        let scratch: usize = self.before.iter().map(Vec::len).sum::<usize>() + strain;
         self.solver.memory_bytes() + self.material.memory_bytes() + relaxed + 4 * (scratch + traces)
     }
 }
@@ -1088,7 +1093,8 @@ mod tests {
             }
             // The middle run's step alone, as an adjoint run of a product keeps it.
             let [_, middle, _] = &mut kept;
-            change.add_loss_change(&runs[1].solver, middle, &mut total);
+            let relaxation = runs[1].solver.relaxation().unwrap();
+            change.add_loss_change(&runs[1].solver, relaxation, middle, &mut total);
             middle.clear();
         }
         let [below, _, above] = &kept;

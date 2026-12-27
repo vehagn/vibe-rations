@@ -24,12 +24,14 @@ use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut, int
 use crate::born::{Born, Change, MaterialChange, unwarped};
 use crate::gradient::{Losses, PressureResiduals, Sums, checkpoint_interval};
 use crate::hessian::{
-    Adjoints, AtPositions, Block, BornAt, Kept, Product, block_column, positions_of,
+    Adjoints, AtPositions, Block, BornAt, ElasticAdjoints, Kept, KeptLosses, LossyAdjoints,
+    Product, block_column, positions_of,
 };
+use crate::medium::Medium;
 use crate::receiver::Receivers;
 use crate::replay::{self, Adjoint, ProductCorrelate, Term};
 use crate::simulation::Simulation;
-use crate::solver::{Relaxed, State};
+use crate::solver::State;
 
 /// [`crate::born::born`] on `device`: the change of the traces of `sim` (fresh, at step 0)
 /// for the model change `change`, to first order. `sim` ends as [`super::run`] leaves it,
@@ -139,11 +141,14 @@ pub fn hessian_product<D: Device>(
     // both runs' checkpoints and the adjoint runs as they start, the solvers they are uploaded from among them, with a
     // copy of what one's relaxations keep, interleaved for the device.
     let held: usize = checkpoints.iter().flatten().map(State::memory_bytes).sum();
-    let interleaving = [&adjoints.adjoint, &adjoints.changed]
-        .iter()
-        .map(|a| a.relaxed.as_ref().map_or(0, Relaxed::memory_bytes))
-        .max()
-        .unwrap_or(0);
+    let interleaving = match &adjoints.runs {
+        Medium::Lossy(l) => l
+            .adjoint
+            .kept()
+            .memory_bytes()
+            .max(l.changed.kept().memory_bytes()),
+        Medium::Elastic(_) => 0,
+    };
     let setting_up = sim.memory_bytes()
         + material.memory_bytes()
         + held
@@ -152,44 +157,58 @@ pub fn hessian_product<D: Device>(
     let Adjoints {
         pressure,
         changed_pressure,
-        adjoint,
-        changed,
-        adjoint_strain,
-        changed_adjoint_strain,
-        relaxed,
+        runs: adjoint_runs,
     } = adjoints;
     drop(born_receivers);
 
     // The adjoint runs, from the states Adjoint::new and add_to_start start them in, and
     // the strains ε̃ᴺ and δε̃ᴺ; in a medium that attenuates each with what it keeps of its
     // relaxations from its start on, the adjoint run a step's alone from here.
-    let mut back = adjoint_run(&device, &adjoint, steps)?;
-    let changed_back = adjoint_run(&device, &changed, steps)?;
-    drop((adjoint, changed));
+    let (adjoint, changed) = match &adjoint_runs {
+        Medium::Elastic(e) => (Medium::Elastic(&e.adjoint), Medium::Elastic(&e.changed)),
+        Medium::Lossy(l) => (Medium::Lossy(&l.adjoint), Medium::Lossy(&l.changed)),
+    };
+    let mut back = adjoint_run(&device, adjoint, steps)?;
+    let changed_back = adjoint_run(&device, changed, steps)?;
     let base = Args {
         volume: g.cell_volume(),
         ..back.args
     };
     let mut d = device.clone();
-    let (mut pressure_args, mut changed_pressure_args) = (None, None);
-    let (mut adjoint_at, mut changed_at, mut adjoint_step) = ([0; 6], [0; 6], [0; 6]);
-    let lossy = match (&relaxed, runs.relaxed) {
-        (Some(total), Some([_, moved])) => {
+    let medium = match (adjoint_runs, runs.relaxed) {
+        (
+            Medium::Lossy(LossyAdjoints {
+                adjoint,
+                changed,
+                relaxed: total,
+            }),
+            Some([_, moved]),
+        ) => {
+            drop((adjoint, changed));
             let stepped = back.keep_each_step()?;
-            let total = keep.put(bytes(&interleaved(total, len)?))?;
+            let total = keep.put(bytes(&interleaved(&total, len)?))?;
             let losses = [(); 3].map(|_| keep.zeros(40 * len));
             let [losses, born_losses, changed_losses] = losses;
-            Some(Lossy {
+            Medium::Lossy(Lossy {
                 total,
                 stepped,
                 moved,
                 losses: [losses?, born_losses?, changed_losses?],
             })
         }
-        _ => {
+        (Medium::Elastic(e), None) => {
+            let ElasticAdjoints {
+                adjoint,
+                changed,
+                adjoint_strain,
+                changed_adjoint_strain,
+            } = e;
+            drop((adjoint, changed));
             // The pressure residuals are the adjoint runs' own to take in such a medium.
-            pressure_args = pressure_terms(&mut d, &pressure, base)?;
-            changed_pressure_args = pressure_terms(&mut d, &changed_pressure, base)?;
+            let pressure_args = [
+                pressure_terms(&mut d, &pressure, base)?,
+                pressure_terms(&mut d, &changed_pressure, base)?,
+            ];
             let mut put = |values: &[Vec<f32>; 6]| -> Result<[u64; 6]> {
                 let mut at = [0; 6];
                 for (a, v) in at.iter_mut().zip(values) {
@@ -197,14 +216,17 @@ pub fn hessian_product<D: Device>(
                 }
                 Ok(at)
             };
-            adjoint_at = put(&adjoint_strain)?;
-            changed_at = put(&changed_adjoint_strain)?;
-            adjoint_step = keep.six()?;
-            None
+            let adjoint_strain = put(&adjoint_strain)?;
+            let changed_adjoint_strain = put(&changed_adjoint_strain)?;
+            Medium::Elastic(ElasticArrays {
+                adjoint_step: keep.six()?,
+                adjoint_strain,
+                changed_adjoint_strain,
+                pressure_args,
+            })
         }
+        _ => unreachable!("the Born run is in the adjoint runs' medium"),
     };
-    drop((relaxed, adjoint_strain, changed_adjoint_strain));
-    let (adjoint_strain, changed_adjoint_strain) = (adjoint_at, changed_at);
     let born_strain = keep.six()?;
     let sums = [(); 3].map(|_| keep.zeros(64 * len));
     let [sums, born_sums, changed_sums] = sums;
@@ -218,18 +240,14 @@ pub fn hessian_product<D: Device>(
         segment,
         planes,
         noted: [0; 2],
-        lossy,
+        medium,
         // The forward run's strain rate, and the adjoint velocities before the step under
         // way.
         strain: runs.strain,
         ahead: runs.before,
         change: runs.change,
         born_strain,
-        adjoint_step,
-        adjoint_strain,
-        changed_adjoint_strain,
         pressure: [pressure, changed_pressure],
-        pressure_args: [pressure_args, changed_pressure_args],
         sums,
         lit,
         steps,
@@ -243,15 +261,15 @@ pub fn hessian_product<D: Device>(
         c.device.download(at, bytes_mut(out))?;
     }
     // The same three's sums for 1/Q, where the medium attenuates.
-    let losses = match &c.lossy {
-        Some(lossy) => {
+    let losses = match &c.medium {
+        Medium::Lossy(lossy) => {
             let mut losses: [Losses; 3] = std::array::from_fn(|_| vec![[0.0; 5]; len]);
             for (out, at) in losses.iter_mut().zip(lossy.losses) {
                 c.device.download(at, bytes_mut(out))?;
             }
-            Some(losses)
+            Medium::Lossy(losses)
         }
-        None => None,
+        Medium::Elastic(_) => Medium::Elastic(()),
     };
     // On the host at the end: the run, the change of its material, both runs' checkpoints,
     // the sums fetched and the product made of them; or more, as the adjoint runs were set up.
@@ -259,7 +277,7 @@ pub fn hessian_product<D: Device>(
         .iter()
         .map(|s| std::mem::size_of_val(s.as_slice()))
         .sum::<usize>()
-        + losses.as_ref().map_or(0, |l| {
+        + losses.as_ref().lossy().map_or(0, |l| {
             l.iter().map(|l| std::mem::size_of_val(l.as_slice())).sum()
         });
     let [a, b, c] = &fetched;
@@ -267,7 +285,7 @@ pub fn hessian_product<D: Device>(
         &sim.solver,
         change,
         [a, b, c],
-        losses.as_ref().map(|l| l.each_ref()),
+        losses.as_ref().map(|_| (), |l| l.each_ref()),
         misfit,
         0,
     );
@@ -335,27 +353,40 @@ struct ProductCorrelations<D: Device> {
     /// and the two of the forward step being correlated (0 where there are none).
     planes: Vec<[u64; 2]>,
     noted: [u64; 2],
-    /// What a medium that attenuates has besides.
-    lossy: Option<Lossy>,
-    /// The forward and Born strain rates, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
+    /// What the medium has besides.
+    medium: Medium<ElasticArrays, Lossy>,
+    /// The forward and Born strain rates.
     strain: [u64; 6],
     born_strain: [u64; 6],
-    adjoint_step: [u64; 6],
     /// The adjoint velocities before the step under way.
     ahead: [u64; 3],
     /// The material's change, in the material's order.
     change: [u64; 8],
-    /// ε̃ and δε̃.
-    adjoint_strain: [u64; 6],
-    changed_adjoint_strain: [u64; 6],
-    /// The pressure residuals and their change, and their terms on the device.
+    /// The pressure residuals and their change, which a medium that attenuates takes
+    /// through the adjoint runs themselves.
     pressure: [PressureResiduals; 2],
-    pressure_args: [Option<Args>; 2],
     /// S(u, ũ), S(δu, ũ) and S(u, δũ), and the illumination, which a product doesn't use.
     sums: [u64; 3],
     lit: u64,
     steps: usize,
 }
+
+/// A Hessian product's arrays on a device in an elastic medium.
+#[derive(Clone, Copy)]
+struct ElasticArrays {
+    /// ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
+    adjoint_step: [u64; 6],
+    /// ε̃ and δε̃.
+    adjoint_strain: [u64; 6],
+    changed_adjoint_strain: [u64; 6],
+    /// The terms on the device of the pressure residuals and of their change.
+    pressure_args: [Option<Args>; 2],
+}
+
+/// What only a medium that attenuates steps back in halves.
+const IN_HALVES: &str = "only a medium that attenuates steps back in halves";
+/// What only an elastic medium steps back whole.
+const WHOLE: &str = "only an elastic medium steps back a whole step at a time";
 
 /// A Hessian product's arrays on a device in a medium that attenuates, where each adjoint
 /// run keeps what its relaxations make of its strain itself ([`GpuSolver::keep`]).
@@ -385,7 +416,7 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
     }
 
     fn relaxes(&self) -> bool {
-        self.lossy.is_some()
+        self.medium.is_lossy()
     }
 
     fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
@@ -403,14 +434,18 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
     }
 
     fn adjoint_stresses(&mut self) -> Result<()> {
-        let lossy = self.lossy.expect("a medium that attenuates");
+        let Medium::Lossy(lossy) = self.medium else {
+            unreachable!("{IN_HALVES}");
+        };
         // The step's alone, for the changed run to scatter; then into the sum.
         self.back.step_stress_with(|_| Ok(()))?;
         self.back.accumulate(lossy.total, lossy.stepped)
     }
 
     fn changed_stresses(&mut self) -> Result<()> {
-        let Lossy { stepped, moved, .. } = self.lossy.expect("a medium that attenuates");
+        let Medium::Lossy(Lossy { stepped, moved, .. }) = self.medium else {
+            unreachable!("{IN_HALVES}");
+        };
         let memory = self.back.args.psi_q;
         self.changed
             .step_stress_with(|c| c.scatter_relaxed(moved, stepped))?;
@@ -424,12 +459,15 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
     }
 
     fn adjoint_step_strain(&mut self, _: &(), n: usize) -> Result<()> {
+        let Medium::Elastic(e) = self.medium else {
+            unreachable!("{WHOLE}");
+        };
         let v = self.back.velocities();
-        self.back.strain(v, self.adjoint_step, 0)?;
-        let into = Some(self.adjoint_step);
+        self.back.strain(v, e.adjoint_step, 0)?;
+        let into = Some(e.adjoint_step);
         add_pressure(
             &mut self.device,
-            &self.pressure_args[0],
+            &e.pressure_args[0],
             &self.pressure[0],
             n,
             into,
@@ -437,7 +475,10 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
     }
 
     fn changed_step(&mut self, _: &()) -> Result<()> {
-        let (change, ahead, step) = (self.change, self.ahead, self.adjoint_step);
+        let Medium::Elastic(e) = self.medium else {
+            unreachable!("{WHOLE}");
+        };
+        let (change, ahead, step) = (self.change, self.ahead, e.adjoint_step);
         let v = self.back.velocities();
         self.changed.step_with(
             |c| c.scatter_velocity(change, ahead, v),
@@ -449,55 +490,58 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
         let [sums, born_sums, changed_sums] = self.sums;
         let ([before, born_before], [after, born_after]) =
             (self.segment[before], self.segment[after]);
-        if let Some(lossy) = &self.lossy {
-            // Against the adjoint run's sum over its steps, or what its change keeps itself.
-            let [losses, born_losses, changed_losses] = lossy.losses;
-            let (on, kept, e, before, after, sums, lost) = match term {
-                Term::Gradient => (
-                    &self.back,
-                    lossy.total,
-                    self.strain,
+        let e = match self.medium {
+            Medium::Elastic(e) => e,
+            Medium::Lossy(lossy) => {
+                // Against the adjoint run's sum over its steps, or what its change keeps itself.
+                let [losses, born_losses, changed_losses] = lossy.losses;
+                let (on, kept, e, before, after, sums, lost) = match term {
+                    Term::Gradient => (
+                        &self.back,
+                        lossy.total,
+                        self.strain,
+                        before,
+                        after,
+                        sums,
+                        losses,
+                    ),
+                    Term::Changed => (
+                        &self.changed,
+                        self.changed.args.kept,
+                        self.strain,
+                        before,
+                        after,
+                        changed_sums,
+                        changed_losses,
+                    ),
+                    Term::Born => (
+                        &self.back,
+                        lossy.total,
+                        self.born_strain,
+                        born_before,
+                        born_after,
+                        born_sums,
+                        born_losses,
+                    ),
+                };
+                let args = Args {
+                    f: on.args.f,
+                    e,
+                    kept,
                     before,
                     after,
                     sums,
-                    losses,
-                ),
-                Term::Changed => (
-                    &self.changed,
-                    self.changed.args.kept,
-                    self.strain,
-                    before,
-                    after,
-                    changed_sums,
-                    changed_losses,
-                ),
-                Term::Born => (
-                    &self.back,
-                    lossy.total,
-                    self.born_strain,
-                    born_before,
-                    born_after,
-                    born_sums,
-                    born_losses,
-                ),
-            };
-            let args = Args {
-                f: on.args.f,
-                e,
-                kept,
-                before,
-                after,
-                sums,
-                lost,
-                lit: self.lit,
-                ..self.base
-            };
-            return self.back.sweep_with(Kernel::CorrelateRelaxed, &args);
-        }
+                    lost,
+                    lit: self.lit,
+                    ..self.base
+                };
+                return self.back.sweep_with(Kernel::CorrelateRelaxed, &args);
+            }
+        };
         let (on, ea, e, before, after, sums) = match term {
             Term::Gradient => (
                 &self.back,
-                self.adjoint_strain,
+                e.adjoint_strain,
                 self.strain,
                 before,
                 after,
@@ -505,7 +549,7 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
             ),
             Term::Changed => (
                 &self.changed,
-                self.changed_adjoint_strain,
+                e.changed_adjoint_strain,
                 self.strain,
                 before,
                 after,
@@ -513,7 +557,7 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
             ),
             Term::Born => (
                 &self.back,
-                self.adjoint_strain,
+                e.adjoint_strain,
                 self.born_strain,
                 born_before,
                 born_after,
@@ -534,12 +578,15 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
     }
 
     fn add_adjoint_strain(&mut self, run: Adjoint, n: usize) -> Result<()> {
+        let Medium::Elastic(arrays) = self.medium else {
+            unreachable!("{WHOLE}");
+        };
         let (v, e, r) = match run {
-            Adjoint::Adjoint => (self.back.velocities(), self.adjoint_strain, 0),
-            Adjoint::Changed => (self.changed.velocities(), self.changed_adjoint_strain, 1),
+            Adjoint::Adjoint => (self.back.velocities(), arrays.adjoint_strain, 0),
+            Adjoint::Changed => (self.changed.velocities(), arrays.changed_adjoint_strain, 1),
         };
         self.back.strain(v, e, 1)?;
-        let (terms, residuals) = (&self.pressure_args[r], &self.pressure[r]);
+        let (terms, residuals) = (&arrays.pressure_args[r], &self.pressure[r]);
         add_pressure(&mut self.device, terms, residuals, n, Some(e))
     }
 }
@@ -572,11 +619,10 @@ pub fn hessian_block<D: Device>(
     let Replayed {
         run,
         sums,
-        losses,
         forward: mut born,
         kept: [forward_kept, adjoint_kept],
         kept_at: [forward_at, adjoint_at],
-        lossy,
+        medium,
     } = replay(sim, adjoint_source, checkpoint_every, device, &points)?;
     // The forward run's arrays take the Born runs, without its sources and keeping nothing
     // of what their relaxations make.
@@ -587,8 +633,8 @@ pub fn hessian_block<D: Device>(
     // The forward run's rows as the Born runs take them: the velocities' change.
     arrays.device.upload(forward_at, bytes(&forward_kept))?;
     let held = 4 * 9 * (forward_kept.len() + adjoint_kept.len())
-        + lossy.as_ref().map_or(0, |(l, _)| {
-            4 * 6 * (l.kept[0].len() + l.kept[1].len()) + 40 * l.curved.len()
+        + medium.as_ref().lossy().map_or(0, |l| {
+            4 * 6 * (l.kept.kept[0].len() + l.kept.kept[1].len()) + 40 * l.kept.curved.len()
         });
     drop((forward_kept, adjoint_kept));
     let change_at = arrays.zeros(4 * 8 * np)?;
@@ -596,7 +642,7 @@ pub fn hessian_block<D: Device>(
     let born_sums_at = arrays.zeros(64 * np)?;
     // In a medium that attenuates under a free surface a Born run notes ∂z vz there, as its
     // steps' condition and the scattering fix it, for its correlations.
-    if lossy.is_some() && sim.solver.free_surface() {
+    if medium.is_lossy() && sim.solver.free_surface() {
         let plane = arrays.zeros(4 * g.n[0] * g.n[1])?;
         born.note(plane);
     }
@@ -614,25 +660,30 @@ pub fn hessian_block<D: Device>(
     // In a medium that attenuates the stresses' scattering and the correlations read the
     // material itself, the change with that of 1/Q (thirteen a position), both runs' rows
     // of six, and the sums for 1/Q (five a position).
-    let relaxed = match &lossy {
-        Some((_, [forward_lost, adjoint_lost])) => Some(Args {
+    let relaxed = match &medium {
+        Medium::Lossy(l) => Some(Args {
             m: born.args.m,
             moved: arrays.zeros(4 * 13 * np)?,
-            stepped: *forward_lost,
-            kept: *adjoint_lost,
+            stepped: l.rows[0],
+            kept: l.rows[1],
             lost: arrays.zeros(40 * np)?,
             ..base
         }),
-        None => None,
+        Medium::Elastic(()) => None,
     };
 
     let forward = &sim.solver;
     let blank = forward.blank_state();
-    let side = if lossy.is_some() { 5 } else { 3 } * nodes.len();
+    let side = if medium.is_lossy() { 5 } else { 3 } * nodes.len();
     let kept = Kept {
         sums: &sums,
-        losses: &losses,
-        curved: lossy.as_ref().map(|(l, _)| l.curved.as_slice()),
+        medium: medium.as_ref().map(
+            |_| (),
+            |l| KeptLosses {
+                losses: &l.losses,
+                curved: &l.kept.curved,
+            },
+        ),
     };
     let mut columns = Vec::with_capacity(side);
     for column in 0..side {
@@ -706,7 +757,8 @@ pub fn hessian_block<D: Device>(
     let (mut block, traces) = Block::assemble(nodes, run.gradient, run.misfit, columns, curvature)?;
     // On the host beside the run: the gradient, its sums and the values kept, a column under
     // way, and every column's traces, twice while they are assembled, and the matrices.
-    let sums = std::mem::size_of_val(sums.as_slice()) + std::mem::size_of_val(losses.as_slice());
+    let lost = medium.as_ref().lossy().map(|l| l.losses.as_slice());
+    let sums = std::mem::size_of_val(sums.as_slice()) + lost.map_or(0, std::mem::size_of_val);
     let second = sim.memory_bytes()
         + gradient_bytes
         + sums

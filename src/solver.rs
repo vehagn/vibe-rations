@@ -50,6 +50,7 @@ use crate::attenuation::{MAX_MECHANISMS, Mechanisms, Stepping, TERMS};
 use crate::cpml::{CpmlAxis, PmlSettings, Stagger, layer_widths};
 use crate::fd::Stencil;
 use crate::grid::{AsPoint, Grid};
+use crate::medium::{Attenuating, Medium};
 use crate::model::Model;
 use crate::receiver::Component;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -772,6 +773,29 @@ impl Solver {
     /// How the model relaxes, if it attenuates.
     pub fn relaxation(&self) -> Option<&Relaxation> {
         self.material.relaxation.as_ref()
+    }
+
+    /// Whether its medium attenuates, and if so how its moduli relax and the model's 1/Q.
+    pub fn medium(&self) -> Medium<(), Attenuating<'_>> {
+        match &self.material.relaxation {
+            None => Medium::Elastic(()),
+            Some(relaxation) => Medium::Lossy(Attenuating {
+                relaxation,
+                // The material relaxes only where it was made from the model's 1/Q.
+                loss: (self.model.loss.as_ref()).expect("a model that attenuates"),
+            }),
+        }
+    }
+
+    /// `parts` made for this solver's medium, with how it attenuates beside a lossy medium's:
+    /// the one place where parts made for one medium meet a solver of the other, which
+    /// is a fault.
+    pub fn medium_with<E, L>(&self, parts: Medium<E, L>) -> Medium<E, (Attenuating<'_>, L)> {
+        match (self.medium(), parts) {
+            (Medium::Elastic(()), Medium::Elastic(e)) => Medium::Elastic(e),
+            (Medium::Lossy(medium), Medium::Lossy(l)) => Medium::Lossy((medium, l)),
+            _ => panic!("parts made for one medium met a solver of the other"),
+        }
     }
 
     /// The relaxation mechanisms of each modulus: none unless the model attenuates.

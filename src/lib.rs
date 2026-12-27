@@ -26,6 +26,7 @@ pub mod image;
 pub mod inversion;
 pub mod machine;
 pub mod maths;
+pub mod medium;
 pub mod memory;
 pub mod misfit;
 pub mod model;

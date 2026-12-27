@@ -52,9 +52,10 @@
 
 use anyhow::{Result, bail, ensure};
 
+use crate::medium::Medium;
 use crate::receiver::Component;
 use crate::simulation::Simulation;
-use crate::solver::{Fields, PointOp, Relaxed, Solver, StrainOp};
+use crate::solver::{Fields, PointOp, Relaxation, Relaxed, Solver, StrainOp};
 
 /// A run of the adjoint wavefield for a forward [`Simulation`]'s receivers.
 pub struct Adjoint {
@@ -72,9 +73,9 @@ pub struct Adjoint {
     /// them as stresses.
     strains: Vec<StrainOp>,
     residuals: Vec<Vec<f32>>,
-    /// What the gradient needs of the relaxations in a medium that attenuates, if kept
-    /// ([`Adjoint::keeping`]).
-    pub relaxed: Option<Relaxed>,
+    /// What the gradient needs of the relaxations in a medium that attenuates, where the run
+    /// keeps it ([`Adjoint::keeping`], which alone sets it).
+    relaxed: Option<Relaxed>,
 }
 
 impl Adjoint {
@@ -95,9 +96,21 @@ impl Adjoint {
     }
 
     /// [`Adjoint::new`] in a medium that attenuates, keeping what a gradient needs of the
-    /// relaxations ([`Relaxed`], in [`Adjoint::relaxed`]) from the run's start on.
-    pub fn keeping(sim: &Simulation, residuals: Vec<Vec<f32>>) -> Result<Self> {
-        Self::set_up(sim, residuals, true)
+    /// relaxations ([`Relaxed`], [`Keeping::kept`]) from the run's start on.
+    pub fn keeping(sim: &Simulation, residuals: Vec<Vec<f32>>) -> Result<Keeping> {
+        Self::set_up(sim, residuals, true).map(Keeping)
+    }
+
+    /// The adjoint run a gradient takes in `sim`'s medium: [`Adjoint::new`] where it is
+    /// elastic, [`Adjoint::keeping`] where it attenuates.
+    pub fn in_medium(
+        sim: &Simulation,
+        residuals: Vec<Vec<f32>>,
+    ) -> Result<Medium<Adjoint, Keeping>> {
+        match sim.solver.medium() {
+            Medium::Elastic(()) => Self::new(sim, residuals).map(Medium::Elastic),
+            Medium::Lossy(_) => Self::keeping(sim, residuals).map(Medium::Lossy),
+        }
     }
 
     fn set_up(sim: &Simulation, residuals: Vec<Vec<f32>>, keep: bool) -> Result<Self> {
@@ -242,24 +255,6 @@ impl Adjoint {
         });
     }
 
-    /// [`Adjoint::step_stress_adding`] in a medium that attenuates, `scatter` given the
-    /// solver and what the run keeps of its relaxations after the residuals have entered:
-    /// what a change of the model scatters there changes both (`crate::hessian`).
-    pub(crate) fn step_stress_scattering(
-        &mut self,
-        scatter: impl FnOnce(&mut Solver, Option<&mut Relaxed>),
-    ) {
-        let n = self.steps - 1 - self.solver.step;
-        let (solver, at, relaxed) = self.parts();
-        solver.step_stress_keeping(relaxed, None, |solver, mut relaxed, _| {
-            if let Some(earlier) = n.checked_sub(1) {
-                at.inject(&mut solver.fields, earlier, true);
-                at.strain(solver, relaxed.as_deref_mut(), earlier);
-            }
-            scatter(solver, relaxed);
-        });
-    }
-
     /// What the run injects, as a GPU takes it (crate::cuda): the operators of the velocity
     /// residuals, which enter with the velocities, then those of the pressure residuals, which
     /// enter with the stresses, each in the order [`Adjoint::step`] adds them; and for each
@@ -321,16 +316,6 @@ impl Adjoint {
         }
     }
 
-    /// [`Adjoint::add_to_start`] in a medium that attenuates, `add` given the solver and
-    /// what the run keeps of its relaxations ([`Adjoint::step_stress_scattering`]).
-    pub(crate) fn scatter_to_start(&mut self, add: impl FnOnce(&mut Solver, Option<&mut Relaxed>)) {
-        assert_eq!(self.solver.step, 0, "the adjoint run has started");
-        add(&mut self.solver, self.relaxed.as_mut());
-        if self.solver.free_surface() {
-            self.solver.mirror_stress();
-        }
-    }
-
     /// The solver, the residuals borrowed apart from it, and what is kept of the
     /// relaxations.
     fn parts(&mut self) -> (&mut Solver, Samples<'_>, Option<&mut Relaxed>) {
@@ -371,6 +356,86 @@ impl Adjoint {
             after(n, &self.solver);
         }
         Ok(())
+    }
+}
+
+/// An adjoint run in a medium that attenuates that keeps what its relaxations make of its
+/// strain, from its start on ([`Adjoint::keeping`]): what a gradient's correlations read
+/// there in the adjoint strain's place. It steps as an [`Adjoint`] does, keeping as it goes.
+pub struct Keeping(Adjoint);
+
+impl Keeping {
+    /// What the run's relaxations have made of its strain so far.
+    pub fn kept(&self) -> &Relaxed {
+        // Only `Adjoint::keeping` makes one, and it sets the run keeping.
+        self.0.relaxed.as_ref().expect("a run made keeping keeps")
+    }
+
+    pub(crate) fn kept_mut(&mut self) -> &mut Relaxed {
+        self.0.relaxed.as_mut().expect("a run made keeping keeps")
+    }
+
+    /// How its solver's moduli relax.
+    pub fn relaxation(&self) -> &Relaxation {
+        // `Adjoint::keeping` refuses a medium that doesn't attenuate.
+        (self.0.solver.relaxation()).expect("a run that keeps relaxes")
+    }
+
+    /// [`Adjoint::step_stress_adding`], `scatter` given the solver and what the run keeps of
+    /// its relaxations after the residuals have entered: what a change of the model scatters
+    /// there changes both (`crate::hessian`).
+    pub(crate) fn step_stress_scattering(
+        &mut self,
+        scatter: impl FnOnce(&mut Solver, &mut Relaxed),
+    ) {
+        let n = self.steps - 1 - self.solver.step;
+        let (solver, at, relaxed) = self.0.parts();
+        solver.step_stress_keeping(relaxed, None, |solver, relaxed, _| {
+            let relaxed = relaxed.expect("a run made keeping keeps");
+            if let Some(earlier) = n.checked_sub(1) {
+                at.inject(&mut solver.fields, earlier, true);
+                at.strain(solver, Some(&mut *relaxed), earlier);
+            }
+            scatter(solver, relaxed);
+        });
+    }
+
+    /// [`Adjoint::add_to_start`], `add` given the solver and what the run keeps of its
+    /// relaxations ([`Keeping::step_stress_scattering`]).
+    pub(crate) fn scatter_to_start(&mut self, add: impl FnOnce(&mut Solver, &mut Relaxed)) {
+        let run = &mut self.0;
+        assert_eq!(run.solver.step, 0, "the adjoint run has started");
+        add(
+            &mut run.solver,
+            run.relaxed.as_mut().expect("a run made keeping keeps"),
+        );
+        if run.solver.free_surface() {
+            run.solver.mirror_stress();
+        }
+    }
+}
+
+impl std::ops::Deref for Keeping {
+    type Target = Adjoint;
+
+    fn deref(&self) -> &Adjoint {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Keeping {
+    fn deref_mut(&mut self) -> &mut Adjoint {
+        &mut self.0
+    }
+}
+
+impl Medium<Adjoint, Keeping> {
+    /// The run, whichever the medium.
+    pub fn run(&self) -> &Adjoint {
+        match self {
+            Medium::Elastic(run) => run,
+            Medium::Lossy(run) => run,
+        }
     }
 }
 
@@ -501,7 +566,7 @@ mod tests {
         assert!(Adjoint::keeping(&setup(BASE), zeros(&sim)).is_err());
         let mut adjoint = Adjoint::keeping(&sim, residuals).unwrap();
         adjoint.run(|_, _| {}).unwrap();
-        let (s, kept) = (&adjoint.solver, adjoint.relaxed.as_ref().unwrap());
+        let (s, kept) = (&adjoint.solver, adjoint.kept());
         let (g, m, f) = (s.grid(), s.material(), &s.fields);
         let [nx, ny, nz] = g.n;
         let peak = |v: &[f32]| v.iter().fold(0.0f32, |a, x| a.max(x.abs()));

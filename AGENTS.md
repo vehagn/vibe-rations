@@ -110,6 +110,9 @@ src/
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
                  machine
+  medium.rs      whether a medium attenuates, decided once where a run is set up (Medium:
+                 what a run holds for an elastic medium or for one that attenuates;
+                 Attenuating, `Solver::medium`), so that no two parts can disagree
   misfit.rs      misfits and their exact derivatives: L2, time shifts, phase, envelopes,
                  optimal transport along time, AWI's matching filters; zero-phase low-pass,
                  mutes and windows
