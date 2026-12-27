@@ -102,7 +102,7 @@ count with what a run holds (\cref{sec:numerics:reverse}).
   \label{fig:large:memory}
 \end{figure}
 
-A run holds the nine fields, the eight arrays of the staggered medium, the model and the
+A run holds the nine fields, the eight arrays of the staggered medium, the model, and the
 memory of the layers, all in single precision. A gradient adds the adjoint run, which is a
 second solver of the same size, and the sums of the gradient in double precision. It also
 adds whatever holds the forward field until the adjoint run needs it.
@@ -169,8 +169,8 @@ replayed, and adjoint.
 the absorbing layers, $L$ nodes deep (\cref{fig:large:stores}). At \qty{25}{m} it is
 \lm{band_mb_per_step}~MB a step, against \lm{state_mb_25}~MB for the nine fields of a
 checkpoint. Kept for all \lmi{steps_25} steps it would take \lm{band_whole_run_gib}~GiB, more
-than the whole replayed gradient, so the solver keeps it for one segment at a time. The forward run records the last
-segment's band on its way, and the field is stepped back from the last state beside the
+than the whole replayed gradient, so the solver keeps it for one segment at a time. The
+forward run records the last segment's band on its way, and the field is stepped back from the last state beside the
 adjoint run.
 
 Every other segment is first replayed from its checkpoint to record its band
@@ -289,9 +289,10 @@ step its half.
 
 A split cuts the grid into slabs along one axis and gives each slab to a device
 (\cref{fig:large:slabs}). Each device steps its own nodes and keeps copies of its
-neighbours' planes nearest the cut, which its stencils read. These copies are refreshed
-twice a step. The velocities go after their update, the force and the mirror, and the
-stresses after their update, the moment, the sponge and the mirror. Since the copies are
+neighbours' planes nearest the cut, which its stencils read.
+
+These copies are refreshed twice a step. The velocities go after their update, the force, and the mirror. The stresses
+go after their update, the moment, the sponge, and the mirror. Since the copies are
 exact and every node keeps its own arithmetic, a split run gives the undivided run's bits.
 
 \begin{figure}[htb]
@@ -306,7 +307,7 @@ exact and every node keeps its own arithmetic, a split run gives the undivided r
 \end{figure}
 
 Six fields are differentiated across a cut along $x$, namely the three velocities and the
-stresses $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$. A stencil of half-length $L$ reads
+stresses $\sigma_{xx}$, $\sigma_{xy}$, and $\sigma_{xz}$. A stencil of half-length $L$ reads
 $L$ planes on one side of a derivative and $L$ on the other. One slab therefore needs $L$
 of its neighbour's planes of a field, and the neighbour needs $L - 1$ of the first slab's.
 
@@ -327,7 +328,7 @@ rates of two faster ones.
     nodes of the cut, the megabytes sent each way a step, the time a GTX 1080 takes to step
     one slab, and the time the copies take on three links, all in milliseconds a step.
     The links carry \qty{100}{MB/s} (gigabit Ethernet through \code{ssh}, measured),
-    \qty{1.25}{GB/s} (\qty{10}{Gbit/s}) and \qty{25}{GB/s} (Slingshot, \qty{200}{Gbit/s}).
+    \qty{1.25}{GB/s} (\qty{10}{Gbit/s}), and \qty{25}{GB/s} (Slingshot, \qty{200}{Gbit/s}).
     \source{large/memory}}
   \label{tab:large:halo}
   \pgfplotstabletypeset[
@@ -378,10 +379,10 @@ In one process the split was slower. On \file{examples/layered.toml} the undivid
 \qty{13.4}{s} on four threads and three slabs \qty{19.1}{s}, of which the swaps took
 \qty{1.25}{s}. The rest is most likely the slabs' shorter rows, since $x$ is the fastest
 axis of the arrays, but we have not traced it. A cut along $y$ keeps the rows whole, though
-on the Marmousi2 grids of \cref{tab:large:halo} it cuts over three times as many nodes. The research log has the details in its
-entry of 2026-12-10.
+on the Marmousi2 grids of \cref{tab:large:halo} it cuts over three times as many nodes. The
+research log has the details in its entry of 2026-12-10.
 
-The prototype has no snapshots, gradients, GPU or second machine yet. A gradient will add
+The prototype has no snapshots, gradients, GPU, or second machine yet. A gradient will add
 one plane of the neighbour's sums for its last step, which takes the sums to the nodes.
 The checkpoints and the band stay with each slab, and the optimiser stays in one
 process.

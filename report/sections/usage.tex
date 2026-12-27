@@ -48,20 +48,20 @@ The program has one subcommand per task, and \cref{tab:usage:commands} lists the
 
 \begin{table}[htb]
   \centering
-    \caption{The subcommands of \vr. Each takes a configuration file, except \code{extrude},
+  \caption{The subcommands of \vr. Each takes a configuration file, except \code{extrude},
     \code{gathers}, \code{worker}, \code{serve}, and \code{remote}.}
   \label{tab:usage:commands}
   \begin{tabularx}{\linewidth}{@{}lX@{}}
     \toprule
     Subcommand & What it does\\
     \midrule
-        \code{plan} & Plans a run from the configuration alone, however large: its grid, time
+    \code{plan} & Plans a run from the configuration alone, however large: its grid, time
       step, accuracy, warnings, and the memory of each way to run it.\\
     \code{check} & Sets a run up without running it, and prints its grid, time step,
       sampling, and memory.\\
     \code{memory} & Itemises the memory a run needs, from the configuration alone.\\
     \code{run} & Runs a simulation and writes its traces, gathers, and snapshots.\\
-        \code{gradient} & Computes the gradient of a misfit to observed traces with respect to
+    \code{gradient} & Computes the gradient of a misfit to observed traces with respect to
       $\vp$, $\vs$, and $\rho$, and to $1/Q_p$ and $1/Q_s$ where the model attenuates.\\
     \code{invert} & Inverts observed traces for the model with L-BFGS.\\
     \code{worker} & Takes shots of an inversion which runs elsewhere
@@ -140,9 +140,9 @@ with distance, and at the two largest offsets a second, slower arrival follows i
 The run also draws the section through the source every \qty{50}{ms}, and
 \cref{fig:usage:snapshots} shows three of those snapshots. The figure takes them from the
 same example on a grid \val{usage/explosion/finer_factor} times as fine, at
-\valqty{usage/explosion/finer_spacing}{m}, so that they show more detail. We see the P wave reach the free
-surface and return as a P wave and an S wave. We also see that nothing comes back from the
-sides and the bottom, where the absorbing layers take what reaches them.
+\valqty{usage/explosion/finer_spacing}{m}, so that they show more detail. We see the P wave
+reach the free surface and return as a P wave and an S wave. We also see that nothing comes
+back from the sides and the bottom, where the absorbing layers take what reaches them.
 
 \begin{figure}[htb]
   \centering
@@ -168,11 +168,11 @@ sides and the bottom, where the absorbing layers take what reaches them.
         ymax=\val{usage/explosion/extent_z}] {\data/usage/explosion/snapshot_c.png};
     \end{groupplot}
   \end{tikzpicture}
-  \caption{The vertical velocity on the vertical section through the source, as the solver's
+  \caption{The vertical velocity on the $x$--$z$ section through the source, as the solver's
     snapshots draw it, on a grid of \valqty{usage/explosion/finer_spacing}{m} instead of the
-    example's \valqty{usage/explosion/spacing}{m}. Red is downwards, and the colour follows the square root of the
-    amplitude, so weak arrivals show. The darker band along the sides and the bottom is the
-    absorbing layers. \source{usage/explosion}}
+    example's \valqty{usage/explosion/spacing}{m}. Red is downwards, and the colour follows
+    the square root of the amplitude, so weak arrivals show. The darker band along the sides
+    and the bottom is the absorbing layers. \source{usage/explosion}}
   \label{fig:usage:snapshots}
 \end{figure}
 
@@ -213,8 +213,8 @@ Two details matter when the traces are compared with other data. The first is th
 velocities are staggered in time against the stresses (\cref{sec:numerics:step}). The first
 velocity sample is therefore at half a time step and not at zero. The second is that the solver
 removes the time error of its scheme from the traces by default, though not from the
-snapshots (\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme computes it,
-whereas a trace shows it corrected.
+snapshots (\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme
+computes it, whereas a trace shows it corrected.
 
 \subsection{Describing a run}
 \label{sec:usage:configuration}
@@ -242,12 +242,12 @@ key is an error, so a misspelt setting does not pass silently.
     \code{[[model.layer]]} & A horizontal layer by its top, $\vp$, $\vs$, and $\rho$. A layer
       with $\vs = 0$ is a fluid. With \code{qp} or \code{qs} it attenuates
       (\cref{sec:attenuation:medium}).\\
-    \code{[attenuation]} & The number of relaxation mechanisms, the band over which they
-      hold $Q$, and the frequency which the model's speeds belong to.\\
-        \code{[[model.sphere]]} & A sphere painted over the layers, which attenuates with
+    \code{[[model.sphere]]} & A sphere painted over the layers, which attenuates with
       \code{qp} or \code{qs} as a layer does.\\
     \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead, and
       of $Q_p$ and $Q_s$ where it attenuates.\\
+    \code{[attenuation]} & The number of relaxation mechanisms, the band over which they
+      hold $Q$, and the frequency which the model's speeds belong to.\\
     \code{[[source]]} & A source by its position, its wavelet, and its mechanism, which is an
       explosion, a moment tensor, a double couple, or a force.\\
     \code{[receivers]} & The recorded components, and the receivers as lines and points.\\
@@ -262,17 +262,18 @@ key is an error, so a misspelt setting does not pass silently.
 
 Sources and receivers do not have to sit on grid nodes. A position between nodes is
 interpolated with weights as long as the stencil (\cref{sec:numerics:points}), so we place
-them where the survey has them. The wavelet is the moment rate of a moment-tensor source and the
-force of a force source. A Ricker wavelet peaks at one, which makes a moment tensor's
-size its peak moment rate and a force's size its peak force. A Gaussian has unit area
-instead, so a moment tensor's size is the moment it releases and a force's is its
-impulse.
+them where the survey has them.
+
+The wavelet is the moment rate of a moment-tensor source and the force of a force source.
+A Ricker wavelet peaks at one, which makes a moment tensor's size its peak moment rate and a
+force's size its peak force. A Gaussian has unit area instead, so a moment tensor's size is
+the moment it releases and a force's is its impulse.
 
 There are three ways to describe the model, and they combine. Horizontal layers suit
 simple tests, and spheres add an anomaly to them. For anything else, \code{[model.files]}
 names three arrays shaped $(n_z, n_y, n_x)$, or $(n_z, n_x)$ for a section that is the same
 at every $y$. The subcommand \code{extrude} makes such files from a 2D section stored as
-SEG-Y, which is how the Marmousi2 model \citep{martin2006} of
+SEG-Y or Seismic Unix files, which is how the Marmousi2 model \citep{martin2006} of
 \cref{sec:benchmarks:models} enters.
 
 \subsection{Sizing a run}
@@ -306,9 +307,9 @@ vibe-rations memory examples/explosion.toml
 \end{lstlisting}
 which prints the list below for the explosion.
 \lstinputlisting[style=output]{\data/usage/explosion/memory.txt}
-The last line is what the machine has free, and \code{run} refuses a run that needs more. With \code{--gradient} or \code{--invert}, the same subcommand counts a
-gradient run or an inversion, which hold considerably more
-(\cref{sec:usage:gradient}).
+The last line is what the machine has free, and \code{run} refuses a run that needs more.
+With \code{--gradient} or \code{--invert}, the same subcommand counts a gradient run or an
+inversion, which hold considerably more (\cref{sec:usage:gradient}).
 
 The absorbing layers are part of the grid, so they take room too. Sources and receivers
 belong outside them, and \code{check} warns when one sits inside. Note that the layers are
@@ -327,8 +328,7 @@ we make observed traces and compute the gradient.
 
 To compute a gradient we need observed traces, a model to start from, and one survey for
 both. Two configurations kept beside the tutorial's experiment provide them. The true model
-in
-\file{report/experiments/usage/inversion/truth.toml} is a half-space with a sphere
+in \file{report/experiments/usage/inversion/truth.toml} is a half-space with a sphere
 \valqty{usage/inversion/sphere_diameter}{m} across, in which $\vp$ and $\vs$ are
 \valqty[round-mode=places,round-precision=0]{usage/inversion/vs_contrast_percent}{\percent}
 higher. The starting model in \file{report/experiments/usage/inversion/start.toml} is the
@@ -412,7 +412,7 @@ inversion below therefore preconditions the gradient and holds the model above
   \end{tikzpicture}
   \caption{The gradient of the misfit with respect to $\vs$ at the starting model, on the
     plane of nodes at $y = \valqty{usage/inversion/plane_y}{m}$. Each square is a node, the
-    circle is the true model's sphere and the triangles are the sources, a vertical force on
+    circle is the true model's sphere, and the triangles are the sources, a vertical force on
     the left and a horizontal one on the right. The dotted line lies
     \valqty{usage/inversion/fixed_above}{m} down, and the dashed line is where the absorbing
     layers begin. The colours stop at the gradient's largest size below the dotted line. They
@@ -425,10 +425,11 @@ inversion below therefore preconditions the gradient and holds the model above
 \subsection{An inversion}
 \label{sec:usage:inversion}
 
-An inversion repeats the gradient for every source, and steps the model with the
+An inversion repeats the gradient for every source and steps the model with the
 limited-memory quasi-Newton method L-BFGS \citep{nocedal1980,liu1989} until the simulated
-traces fit the observed ones (\cref{sec:theory:inverse,sec:theory:hessian}). From the starting model of
-\cref{sec:usage:gradient}, \val{usage/inversion/iterations} iterations bring the misfit to
+traces fit the observed ones (\cref{sec:theory:inverse,sec:theory:hessian}). From the
+starting model of \cref{sec:usage:gradient}, \val{usage/inversion/iterations} iterations
+bring the misfit to
 \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} of its
 start, whereas
 \valqty[round-mode=places,round-precision=0]{usage/inversion/vs_error_percent}{\percent} of
@@ -454,7 +455,9 @@ which ends by printing the lines below.
 {\data/usage/inversion/invert.txt}
 Its starting misfit is not the gradient's above, for two reasons. The inversion takes each
 shot alone, and by default it weighs each component of each shot by the inverse of its
-observed energy, the balanced misfit of \cref{sec:theory:inverse}. After every iteration, \code{invert} writes the model as \code{vp.npy}, \code{vs.npy}, and
+observed energy, the balanced misfit of \cref{sec:theory:inverse}.
+
+After every iteration, \code{invert} writes the model as \code{vp.npy}, \code{vs.npy}, and
 \code{rho.npy}, ready for \code{[model.files]}, and the log \code{inversion.json}.
 
 The misfit should fall with every iteration, and the top left panel of
@@ -575,14 +578,12 @@ set the 2D run up and compare its cost with the 3D run's, before we compare thei
 Nothing varies along $y$, so a source is a line along $y$ and its strength is per metre of
 that line. The file \file{report/experiments/usage/plane/explosion.toml} is the first run's
 survey with one node across $y$. Besides the grid and the $y$ coordinates, it differs only
-in writing no snapshot. We see
-the difference in the first three lines of what \code{check} prints for it.
+in writing no snapshot. We see the difference in the first three lines of what \code{check}
+prints for it.
 \lstinputlisting[style=output,lastline=3]{\data/usage/plane/check.txt}
 
 The 2D run has \valnum{usage/plane/line_nodes} nodes where the 3D run has
-\valnum{usage/plane/point_nodes}, and needs
-\valqty[round-mode=places,round-precision=1]{usage/plane/line_memory_mib}{MiB} against
-\valqty[round-mode=places,round-precision=0]{usage/plane/point_memory_mib}{MiB}. Its time
+\valnum{usage/plane/point_nodes}, which accounts for the difference in memory. Its time
 step is \valnum[round-mode=places,round-precision=3]{usage/plane/dt_ratio} times longer,
 since the stability limit of a 2D grid is $\sqrt{3/2}$ times that of a cube with the same
 spacing (\cref{sec:numerics:2d}). Gradients and inversions work on a 2D grid unchanged, which
@@ -596,9 +597,9 @@ broader, and its largest swing comes
 be explained by the line itself, whose parts farther along $y$ reach the receiver later.
 
 Note that a 2D trace also takes longer to die out than a 3D one, for the same reason. The
-solver removes the time error from the whole record at once, so a 2D run should
-record past the time that matters. The configuration here runs for twice the
-\qty{0.4}{s} that \cref{fig:usage:plane} shows.
+solver removes the time error from the whole record at once, so a 2D run should record past
+the time that matters. The configuration here runs for twice the \qty{0.4}{s} that
+\cref{fig:usage:plane} shows.
 
 \begin{figure}[htb]
   \centering
@@ -621,9 +622,9 @@ record past the time that matters. The configuration here runs for twice the
 \subsection{Other machines}
 \label{sec:usage:machines}
 
-The commands above run anywhere the container does. A few other places are worth knowing.
-They need hardware a reader may not have, so the tutorial does not run them. The research
-log in \file{docs/research-log.md} holds the measurements behind them.
+The commands above run anywhere the container does. A few other ways to run it are worth
+knowing. They need hardware a reader may not have, so the tutorial does not run them. The
+research log in \file{docs/research-log.md} holds the measurements behind them.
 
 On a Mac with Apple silicon, the container is a virtual machine with part of the host's
 cores and memory. Running \code{just in mac} builds the program for macOS, and the host then
@@ -648,15 +649,17 @@ vibe-rations invert <config> --gpu --cpu \
 
 The other machine needs only the same build, since the configuration and the model travel
 with each job. The models and the misfits are those of one worker, bit for bit
-(\cref{sec:numerics:backends}). In the research log's trial of five shots, of 2026-11-30, a
-second card on another machine made the inversion 1.71 times faster.
+(\cref{sec:numerics:backends}). In a trial of five shots, which the research log's entry of
+2026-11-30 records, a second card on another machine made the inversion 1.71 times faster.
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
-configuration over SSH, follows the run, and writes the results locally. A run carries on
-if the connection drops, and \code{vibe-rations remote <host> attach <id>} picks it up
-again. The same server hosts the solver's web page, where the solver also runs in the
-browser as WebAssembly.
+configuration over SSH, follows the run, and writes the results locally. The development
+container has no SSH keys, so from inside it we open the tunnel on the host with
+\code{just tunnel <host>} and give \code{--remote http://host.docker.internal:8089} instead.
+A run carries on if the connection drops, and \code{vibe-rations remote <host> attach <id>}
+picks it up again. The same server hosts the solver's web page, where the solver also runs
+in the browser as WebAssembly.
 
 \subsection{Troubleshooting}
 \label{sec:usage:troubleshooting}

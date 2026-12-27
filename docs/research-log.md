@@ -11219,9 +11219,10 @@ inversion on both cards and the CPU.
 **Decision.** The solver and the inversion reproduce a published elastic long-offset
 inversion in kind, so the long-offset Marmousi2 failure is most likely the problem's (its
 soft seabed, a start far off), not the code's. Time damping from the first arrivals is the
-remedy to try first on long offsets; an offset ladder adds little to it. Not run: the
+remedy to try first on long offsets; an offset ladder adds little to it. Not run then: the
 undamped control (`start-undamped.toml`, 30 iterations, about 3 hours on the cards at this
-pace), which would show whether this problem, like the paper's, needs the damping; and a
+pace), which would show whether this problem, like the paper's, needs the damping (run
+since: the entry of 2026-12-27, "The Overthrust without time damping"); and a
 gain with offset (not in the code) and longer stages, which would test the gap in $v_p$ at
 depth.
 
@@ -11379,6 +11380,81 @@ keeps the slow sediments, would let L2 follow. What comes next is the maintainer
 
 **Reproduce.** As the first run, with `examples/go_3d_obs/elastic.toml` as it is on main
 (`fixed_fluids`, `source_taper`).
+
+## 2026-12-27 — The Overthrust without time damping
+
+**Question.** Brossier et al.'s inversion of the Overthrust didn't converge on raw data
+without time damping [@brossier2009], and ours with the damping worked in kind (2026-12-24,
+"A long-offset inversion that worked, replicated"). Does ours need the damping too, or does
+the plain L2 misfit get there in this solver's hands?
+
+**Method.** `examples/overthrust-elastic/start-undamped.toml`, written beside `start.toml` by
+`make_configs.py`: the same start, survey, operator and preconditioner, low-passed to 3.5 Hz
+for 20 iterations and then to 7.2 Hz for 10, with no mute. 30 iterations, the damped run's
+first 30 being its first three stages, all at 3.5 Hz. `scores.py` scores every iteration of
+both runs. Like the damped run, our bands hold everything below their corner, the
+frequencies under 1.7 Hz too, where the paper's groups hold a few frequencies from 1.7 Hz up.
+
+**Results.** Run on gauss 2026-12-27 from 13:22 to 16:34 UTC (3 h 12 min, 11,500 s) with
+`invert --gpu` on both GTX 1080s, noether's as a worker, gauss's CPU not taking shots. It was
+the damped run's binary (75de070 with c6d6cfa), and the library's six real-card tests passed
+on both cards before it. A gradient shot took 13.9–14.3 s on gauss's card and 12.4–13.3 s on
+noether's, so an iteration took 383 s. 29 of the 30 iterations took the full step at the
+first trial; the 19th took 0.41 of it after two.
+
+| stage | corner | misfit, start → end |
+|---|---|---|
+| 1 | 3.5 Hz, undamped | 59.91 → 2.880 (4.8%) |
+| 2 | 7.2 Hz, undamped | 17.35 → 5.751 (33.1%) |
+
+The misfits compare only within a stage, and not with the damped run's, whose mutes differ.
+The model's error against the truth, both runs from the same start (mean of
+$\lvert\delta m\rvert/m$ and RMS of $\delta m/m$ over the model, RMS by depth band at 0–1.5,
+1.5–3 and 3–4.675 km):
+
+| | $v_p$ mean, RMS | $v_s$ mean, RMS | $v_p$ RMS by depth | $v_s$ RMS by depth |
+|---|---|---|---|---|
+| start | 0.0806, 0.0964 | 0.0806, 0.0964 | 0.1127, 0.1072, 0.0656 | 0.1127, 0.1072, 0.0656 |
+| undamped, iteration 10 | 0.0800, 0.0958 | 0.0762, 0.0916 | 0.1112, 0.1069, 0.0656 | 0.1031, 0.1036, 0.0653 |
+| damped, iteration 10 | 0.0784, 0.0938 | 0.0770, 0.0928 | 0.1065, 0.1062, 0.0656 | 0.1029, 0.1069, 0.0656 |
+| undamped, iteration 20 | 0.0793, 0.0949 | 0.0715, 0.0861 | 0.1092, 0.1065, 0.0656 | 0.0913, 0.1010, 0.0638 |
+| damped, iteration 20 | 0.0748, 0.0896 | 0.0701, 0.0835 | 0.0969, 0.1041, 0.0656 | 0.0778, 0.1046, 0.0652 |
+| undamped, iteration 30 (end) | 0.0786, 0.0941 | 0.0704, 0.0843 | 0.1074, 0.1061, 0.0656 | 0.0885, 0.0990, 0.0634 |
+| damped, iteration 30 | 0.0734, 0.0879 | 0.0641, 0.0775 | 0.0933, 0.1028, 0.0654 | 0.0671, 0.0983, 0.0638 |
+| damped, iteration 100 (end) | 0.0637, 0.0780 | 0.0473, 0.0601 | 0.0716, 0.0973, 0.0626 | 0.0455, 0.0775, 0.0532 |
+
+- **Without the damping it didn't fail as theirs did, but it moved slowly.** No band ended
+  worse than the start, and every stage lowered its misfit. But after 30 iterations its $v_p$
+  is where the damped run's was after 10 (RMS 0.0941 against 0.0938), and its $v_s$ about
+  where the damped run's was after 20 (0.0843 against 0.0835). At 30 iterations each the
+  damped run had cut the RMS error 3.7 times as far in $v_p$ (0.0085 against 0.0023) and 1.6
+  times as far in $v_s$ (0.0189 against 0.0121).
+- **Its first iterations made $v_s$ worse.** After the second iteration its $v_s$ RMS rose,
+  from 0.0962 to 0.0968 at the fourth, and from 0.1121 to 0.1143 in the top 1.5 km, while
+  the misfit fell to 40% of its start; from the fifth it turned and fell.
+- **The gap is in the top 1.5 km.** There the damped run is ahead in $v_p$ from the tenth
+  iteration and in $v_s$ from the twentieth. Deeper the two are close: at 1.5–3 km the
+  undamped $v_s$ was ahead at iteration 20 (0.1010 against 0.1046), most likely because its
+  records keep the later arrivals that the damping cuts, and the damped run caught up by 30
+  (0.0983 against 0.0990). Below 3 km neither run
+  moves $v_p$ in 30 iterations.
+- **The misfit says little about the model.** The first stage cut its misfit to 4.8% of its
+  start while $v_s$'s RMS error fell by 11% and $v_p$'s by 1.6%. The second stage, at
+  7.2 Hz, cut its misfit to a third and moved the model less still: its first two iterations
+  moved no score by more than 0.0001.
+
+**Decision.** In our setting the damping isn't needed for the inversion to go the right way,
+but it makes each iteration count several times over, most of all for $v_p$. So time damping
+from the first arrivals stays the first remedy for long offsets, as the entry of 2026-12-24
+decided. That the plain misfit didn't fail here, where it did for Brossier et al., most
+likely owes to our bands' frequencies below 1.7 Hz (untested): a control that starts at
+1.7 Hz needs a high-pass the code lacks. Still untested: a gain with offset and longer
+stages, for $v_p$ at depth.
+
+**Reproduce:** as the entry of 2026-12-24, then `vibe-rations invert --gpu --worker "ssh
+<host> vibe-rations worker --gpu" examples/overthrust-elastic/start-undamped.toml` (with the
+same watcher copying each iteration's `vp.npy` and `vs.npy`), and `python3
+examples/overthrust-elastic/scores.py out/overthrust-elastic/start-undamped`.
 
 ## Open questions
 
