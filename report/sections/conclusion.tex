@@ -36,9 +36,10 @@ two limits to this. A card whose driver does not keep the CPU's arithmetic gives
 Between Linux and macOS we have not checked since the solver took its own maths library
 (\cref{sec:reproducibility:exact}).
 
-The third is that a change to the solver can be judged by numbers. Every value in this
+The third is that a change to the solver can be judged by numbers. Nearly every value in this
 report comes from an experiment which can be rerun. A change therefore shows up as a
-difference in the report's own tables (\cref{sec:reproducibility}).
+difference in the report's own tables (\cref{sec:reproducibility}). The results quoted from
+the research log are the exception, as the report cannot tell when they go stale.
 
 The fourth is that, on a disk, the exact Hessian buys no better model than L-BFGS for the
 same work. At a contrast of 20\% seen from every side, L-BFGS recovers $\vs$ to an error of
@@ -46,30 +47,54 @@ same work. At a contrast of 20\% seen from every side, L-BFGS recovers $\vs$ to 
 and truncated Gauss--Newton to
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget}
 (\cref{sec:hessian:models}). Nor do its steps help after 200 iterations of L-BFGS, from the
-top or from every side (\cref{sec:hessian:after-lbfgs}). What the Hessian adds is the
-coupling of the parameters, which L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
+top or from every side (\cref{sec:hessian:after-lbfgs}). On two disks up to twice as fast as the rock
+around them, where waves scatter back and forth, L-BFGS stays ahead too, and the full Hessian
+turns indefinite (\cref{sec:hessian:contrast}).
+
+As a preconditioner, the Gauss--Newton diagonal
+does worse than the illumination with the top held fixed. With nothing fixed it fits the data
+better, without recovering the target better (\cref{sec:hessian:diagonal}).
+
+What the Hessian adds is the coupling of the parameters, which L-BFGS never states. Its columns
+tie $\vs$ to $\rho$ at a correlation of
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
 side (\cref{sec:hessian:columns}).
 
 That coupling belongs to the survey. Between two wells it falls to
 \valnum[round-mode=places,round-precision=2]{hessian/transmission-crosswell/20_start_gn_vs_rho},
 and their error bars can be read one parameter at a time
-(\cref{sec:hessian:transmission,sec:error-bars:wells}).
+(\cref{sec:hessian:transmission,sec:error-bars:wells}). Under a free surface and under water it
+stays near the top's, and no choice of unknowns takes density apart from the speeds on every
+survey (\cref{sec:hessian:surveys}).
 
-Between the nodes of a column under a source, the Hessian is its Gauss--Newton part to about
+Between the nodes of a column under a source, the Hessian's entries are its Gauss--Newton
+part's to about
 \valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
 when the boundaries absorb (\cref{sec:hessian:between-nodes}). Its second-order part sits on
 the diagonal as $-3g_a/\vp$, a node screening its own change, and grows against the
-Gauss--Newton part as the cells shrink. Where the residual is large, the curvature along the
+Gauss--Newton part as the cells shrink. Summed along the change to the true model, these
+small entries still take most of the curvature away. Where the residual is large, the curvature along the
 true change turns negative.
 
 With a prior and a noise level, the Hessian also gives error bars and cross-talk
 (\cref{sec:error-bars}). At \qty{30}{\percent} noise the data pin $\vs$ at the disk
 down to \hpn{edges-start}{start_30_std_vs_target} of the prior's standard deviation from
-every side, but only to \hpn{top}{start_30_std_vs_target} from the top. Where the prior is
-right, these error bars hold once the inversion has converged. Under LOH.1's free surface
-they grow with depth, and below its interface $\vp$ and $\rho$ trade
-(\cref{sec:error-bars:loh1}). On Marmousi2 and Gullfaks a window needs a halo of about
+every side, but only to \hpn{top}{start_30_std_vs_target} from the top.
+
+Where the prior is right, these error bars hold once the inversion has converged. Over truths drawn from the
+prior they cover the errors at least as often as they claim at \qty{10}{\percent} and
+\qty{30}{\percent} noise (\cref{sec:error-bars:calibration}). At \qty{3}{\percent} from the top
+they are too narrow along the best-resolved directions until the posterior is linearised at
+its own mean. A low-rank Hessian which misses curvature makes some of them too wide.
+
+Under LOH.1's free surface the error bars grow with depth, and below its interface $\vp$
+correlates with $\vs$ and $\rho$ (\cref{sec:error-bars:loh1}). With the receivers on a seabed under \qty{225}{m}
+of water, they come out at 0.39--0.84 of their size on land in the rock's top kilometre.
+Neither posterior is firm at that noise level, though.
+
+Over the disk, a free surface widens them only as its surface waves raise the noise at the same relative
+level. Water widens them more than its noise does (\cref{sec:error-bars:surveys}). On
+Marmousi2 and Gullfaks a window needs a halo of about
 \qty{1}{km}, and alone it gives $\rho$ as little as
 \hpp{gullfaks}{100_alone_over_halo_rho_min} of its error bar (\cref{sec:error-bars:sections}).
 
@@ -85,11 +110,20 @@ stencil. On the coarsest grid of \cref{sec:verification:interface}, a reflected 
 misfits by \vpct{interface/S_band_limited_reflected_percent}, and the error falls at
 second order.
 
+An interface which dips costs more as a staircase. Against a grid eight times
+finer, its stairs misfit a reflection on a \qty{10}{m} grid by up to \qty{24.7}{\percent},
+against \qty{18.2}{\percent} flat. Band-limited, the same interface misfits by
+\qty{6.0}{\percent} at most (\cref{sec:verification:dipping}). The solver's layers are flat, so such an interface
+reaches it only through model files, sampled as they were made.
+
 A medium that attenuates is as exact as the elastic one where a closed form can tell. In
-a full space with $Q$ the solver's misfit stays at
+a full space with $Q$ the solver's misfit stays within
 \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/explosion_percent_most}{\percent}
-(\cref{sec:attenuation:closed-forms}). The two references of LOH.3 differ by
-\valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/file_em_mean}{\percent}
+for an explosion and
+\valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/force_percent_most}{\percent}
+for a force (\cref{sec:attenuation:closed-forms}). The two references of LOH.3 differ by
+\valnum[round-mode=places,round-precision=1]{attenuation/loh3-axitra/file_em_r}--%
+\valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/file_em_t}{\percent}
 in their envelopes, though. That is more than the solver differs from the nearer one, and we have
 not settled which is right (\cref{sec:attenuation:loh3}).
 
@@ -105,25 +139,40 @@ The comparison with published work is narrower than we would like. LOH.1 and LOH
 only tests with an independent reference, and the solver's traces for LOH.1 tend to a limit
 a few per cent from that reference (\cref{sec:benchmarks:loh1}). A second reference, computed with Axitra,
 shows that the organisers' reference is \lohax{peer_deficit_mean}\% too small on average,
-and a second code, SW4, converges to it (\cref{sec:benchmarks:loh1-codes}). The solver does
+and a second code, SW4, converges to Axitra's (\cref{sec:benchmarks:loh1-codes}). The solver does
 too once an error of first order, most likely the free surface's, is allowed for, though we
 have not isolated that error.
 
 The solver's elastic inversions of Marmousi2 do not yet match the published ones either
 (\cref{sec:benchmarks:inversion}). Offsets to \qty{16}{km} do not change that at \qty{1.2}{Hz} with L2 (\cref{sec:benchmarks:long-offset}).
 From a start smoothed over \qty{1}{km} only traveltimes let them help, and the envelope,
-Wasserstein, and AWI misfits do not (\cref{sec:benchmarks:cycle-skipping}).
+Wasserstein, and AWI misfits do not (\cref{sec:benchmarks:cycle-skipping}). No setting we tried
+is best, or harmless, on both the central and the western part (\cref{sec:benchmarks:west}).
+Nor is the start's error under the seafloor what limits the centre
+(\cref{sec:benchmarks:true-top}).
 
-The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
-boundaries which absorb. A free surface, a 3D target, or a layered model may change it
-(\cref{sec:error-bars:open}). Its error bars rest on a prior, a noise level, and a
-linearisation. On LOH.1 they are firm only at \qty{100}{\percent} noise, and on larger
+Where a published L2 inversion fails, the solver's fails too. Its plain L2 inversion of the 2D
+Overthrust ends at the published error of $\vp$, about 0.213
+(\cref{sec:benchmarks:l2-baselines}).
+
+The Hessian's verdict rests on small targets in a homogeneous start, in 2D, with boundaries
+which absorb. Two disks which scatter waves between them did not change it. A pair five to
+thirteen times as fast, a free surface, a 3D target, or a layered model still may
+(\cref{sec:hessian:contrast,sec:error-bars:open}). Its error bars rest on a prior, a noise
+level, and a linearisation, and only the disk's have been calibrated. On LOH.1 they are firm only at \qty{100}{\percent} noise, and on larger
 models only local estimates are affordable.
 
+Ocean-bottom gathers become an inversion's shots by reciprocity to a few parts in a million
+of the peak, where each hydrophone sits on a node in the water. They have not met field
+data yet, and the misfit does not yet skip the shots a gather lacks
+(\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:limits}).
+
 Lastly, the checks leave gaps, which \cref{sec:inversion-checks:limits} lists. No closed form
-covers a heterogeneous 3D model. We have measured neither the error of an interface which
-dips nor that of a fluid over a solid. The solver models neither anisotropy nor
-topography, so the report says nothing about them.
+covers a heterogeneous 3D model. An interface which dips is measured only against a finer
+grid. A fluid over a solid is shown to be stable, with exact gradients, but its waves have
+met no reference. The solver models neither anisotropy nor topography, so the report says
+nothing about them.
 
 What remains follows from these caveats. It is the free surface, LOH.1's error of first
-order, Marmousi2 on a hard seabed, and the Hessian on more surveys and larger models.
+order, Marmousi2 at the published frequencies on the hard seabed, and the Hessian on stronger
+scatterers and larger models.

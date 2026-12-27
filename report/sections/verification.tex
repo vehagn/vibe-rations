@@ -42,7 +42,8 @@ whatever the stencil. \Cref{tab:verification:summary} collects the results.
 \centering\small
 \caption{The checks of this section at a glance. The misfit is that of
   \eqref{eq:verification:misfit}, and the differences are relative. Every number is read
-  from the data of the experiment behind the subsection named in the last column.}
+  from the data of the experiment behind the subsection named in the last column, except
+  the dipping interface's, which are the research log's.}
 \label{tab:verification:summary}
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xl>{\raggedright\arraybackslash}p{4.4cm}l@{}}
 \toprule
@@ -61,7 +62,7 @@ Line explosion in 2D & Misfit &
 Line force in 2D & Misfit &
   \vnum{line-sources/force_percent_least}--\vpct{line-sources/force_percent_most} &
   \ref{sec:verification:line-sources} \\
-Plane P and S waves reflected by an interface & Misfit &
+Plane P and S waves reflected by an interface midway between nodes & Misfit &
   \vpct{interface/P_midway_reflected_percent} and
   \vpct{interface/S_midway_reflected_percent} &
   \ref{sec:verification:interface} \\
@@ -69,6 +70,11 @@ Lamb's problem, at \vnum{lamb/coarse_points_per_wavelength} and
   \vnum{lamb/fine_points_per_wavelength} points & Misfit &
   up to \vpct{lamb/mirror_coarse_percent_most} and \vpct{lamb/mirror_fine_percent_most} &
   \ref{sec:verification:lamb} \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Against a grid eight times finer}} \\
+A line force's reflection from an interface dipping \ang{2.5}--\ang{10}, on \qty{10}{m} &
+  Misfit & 23.5--\qty{24.7}{\percent} at the nodes, 5.9--\qty{6.0}{\percent} band-limited &
+  \ref{sec:verification:dipping} \\
 \addlinespace
 \multicolumn{4}{@{}l}{\emph{Against the analysis of the scheme}} \\
 Convergence in space, orders 2, 4, and 8 & Order &
@@ -88,6 +94,16 @@ Growth \qty{1}{\percent} above the stability limit & Per step &
 Energy in a closed box & Change &
   at most \vsci{energy/change} &
   \ref{sec:verification:energy} \\
+Water on soft sediment under a free surface, inside absorbing layers, after
+  \qty{9.4}{s} & Left of the peak &
+  \vsci{drain/left_order_4} and \vsci{drain/left_order_8} at orders 4 and 8 &
+  \ref{sec:verification:energy} \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{The absorbing layers}} \\
+Reflection from layers \val{verification/absorbing-layers/default_width} nodes thick, without and with a
+  free surface & Of the peak &
+  \vsci{absorbing-layers/default_without} and \vsci{absorbing-layers/default_with} &
+  \ref{sec:verification:layers} \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -98,14 +114,16 @@ first define how we measure an error. We then compare the solver with closed for
 and in 2D, before we measure how its error falls with the grid spacing and the time step.
 
 Next, we test the dispersion relation, the stability limit, and the conservation of
-energy. Lastly, we turn to the three places where the scheme is not smooth, which are the
-absorbing layers, an interface, and the free surface.
+energy. Lastly, we turn to the places where the scheme is not smooth. These are the
+absorbing layers, an interface which is flat or dips, and the free surface.
 
 \subsection{How we measure}
 \label{sec:verification:method}
 
 Every check in this section is a test of the repository which writes its numbers to files.
-The report reads those files, so no result below is typed by hand.
+The report reads those files, so none of their results is typed by hand. The one exception is
+the dipping interface of \cref{sec:verification:dipping}. Its study takes hours, and we quote
+its numbers from the research log.
 
 Most checks compare a recorded trace $s$ with an exact trace $\hat s$ at the same samples.
 We measure their difference by the \emph{misfit}
@@ -454,8 +472,9 @@ both receivers.
 ]{\data/verification/convergence-2d/plane-orders.csv}
 \end{table}
 
-The stencils of order 2 and 4 converge at their order to within \num{0.02}, in 2D and in
-3D, for S and for P waves. The stencil of order 8 gives
+The stencils of order 2 and 4 converge at their order to within \num{0.03}. The largest
+gap is that of P waves at order 4 in 3D, \vnum[3]{convergence-space/P_order_4_far}, and in
+2D, where we measure S waves alone, both lie within \num{0.02}. The stencil of order 8 gives
 \vnum[3]{convergence-2d/S_order_8_far} in 2D and \vnum[3]{convergence-space/S_order_8_far}
 in 3D. The higher floor in 3D ends its fit one grid earlier, where the slope has not
 settled yet.
@@ -562,7 +581,9 @@ from the traces, the relation to test is $\omega h/\vs = K(kh)$ instead.
 predicted error of the phase velocity. With the time error kept, the two errors of
 \cref{sec:numerics:dispersion} compete. At orders 2 and 4 the error in space wins, and
 every wave is too slow. At order 8 only the shortest waves are too slow, and the rest are
-slightly too fast. With the time error removed, every wave is too slow again, and the
+slightly too fast.
+
+With the time error removed, every wave is too slow again, and the
 optimised stencil keeps the error small down to shorter waves than the Taylor stencil
 does. \Cref{tab:verification:dispersion} gives the largest difference between the
 measurement and the relation for each scheme.
@@ -784,7 +805,7 @@ to \vsci{absorbing-layers/default_with}.
 
 This is the price of stability. Without the damping, a run with a soft layer under a free
 surface grows without bound, as \cref{sec:numerics:cpml} describes. The runs here last
-\qty{0.3}{s} in a homogeneous medium, and do not test that. \Cref{sec:benchmarks:loh1}
+\qty{0.3}{s} in a homogeneous medium, and do not test that. \Cref{sec:benchmarks:loh1-depends}
 shows what the damping costs where a layer traps surface waves.
 
 \begin{figure}[htb]
@@ -895,6 +916,129 @@ is not a small difference of two impedances.
   \label{fig:verification:interface}
 \end{figure}
 
+\subsection{A dipping interface}
+\label{sec:verification:dipping}
+
+An interface which dips becomes a staircase on the grid. On a \qty{10}{m} grid in 2D, at dips of
+\ang{2.5} to \ang{10}, its stairs misfit the reflected wave by 23.5--\qty{24.7}{\percent},
+against \qty{18.2}{\percent} for the same interface flat. Band-limited along its normal, the
+interface misfits by 5.9--\qty{6.0}{\percent} at those dips, and it is the best sampling at
+every dip we tried.
+
+No closed form exists here, so the reference is a grid of \qty{1.25}{m}, eight times
+finer than the coarser grid we test. The study takes
+about three and a half hours on four cores, and its numbers are those of the research log's
+entry of 2026-12-05. It also tries morphological anti-aliasing (MLAA)
+\citep{reshetov2009}, which a proof of concept from 2018 applies to models given cell by
+cell \citep{hagen2018mlaa}. MLAA finds the stairs which a sloping edge leaves and guesses a
+straight edge through them. It then blends each cell by the area that edge cuts off.
+
+\paragraph{The test.} A line force along the normal sits \qty{500}{m} above a planar
+interface which dips by \ang{0} to \ang{45}. Two lines of 41 two-component receivers run
+parallel to the interface, \qty{300}{m} above and below it. The survey turns with the
+interface, so every dip poses the same problem. The media are those of
+\cref{sec:verification:interface}. For a strong contrast we also put the upper medium on rock
+with $\vp = \qty{4500}{m/s}$, $\vs = \qty{2600}{m/s}$ and $\rho = \qty{2600}{kg/m^3}$, whose
+compliances are 6.6 times smaller than the upper medium's.
+
+The source is a \qty{10}{Hz} Ricker wavelet. Grids of 10 and \qty{5}{m} give the shortest S
+wavelength 4.6 and 9.2 points, and the reference is the band-limited interface on a grid of
+\qty{1.25}{m}. We compare scattered fields, i.e.\ each run less the run in the upper medium
+alone on the same grid, which takes the direct wave's own error out. Every run steps at the
+finest grid's time step with the time error kept, so that the time error is common to all.
+
+We sample the interface five ways. The first is at the nodes. Two are by MLAA, with the 2018
+code's limit of five cells a step and without it. The last two are each cell's exact share
+and the step band-limited along the normal \citep{mittet2017}. A cell which holds both media
+takes the arithmetic mean of their densities and the harmonic mean of their moduli, as
+\eqref{eq:numerics:averaging} does.
+
+\paragraph{What we should see.} A step of the staircase is $1/\tan\theta$ cells long, e.g.\
+23 cells at \ang{2.5} and 6 at \ang{10}. Where a step is a wavelength long or longer, it
+should diffract on its own. Shorter steps should act together, as a smooth layer would.
+
+\paragraph{What we see.} \Cref{tab:verification:dipping} lists the misfit of the reflected
+field at the contrast of \cref{sec:verification:interface}. On \qty{10}{m} the steps at
+\ang{2.5} to \ang{10} are 57 to \qty{229}{m} long. They are longer than the S wavelength at
+the top of the band, \qty{46}{m}, and they cost the most. On \qty{5}{m} the steps are half
+as long, and the cost falls between \ang{5} and \ang{7.5}, from 11--\qty{12}{\percent} to
+3.3--\qty{5.1}{\percent}. From \ang{20} on the steps act as a smooth layer.
+
+Flat or at \ang{45}, the stairs are regular but put the interface in the wrong place. Flat, it acts
+midway between the nodes, \qty{2}{m} below where it lies, as
+\cref{sec:verification:interface} found. The transmitted field misfits by a tenth as much,
+in the same order.
+
+\begin{table}[htb]
+\centering\small
+\caption{The misfit of the field reflected by a planar interface which dips, at the contrast
+  of \cref{sec:verification:interface}, on grids of 10 and \qty{5}{m} against the band-limited
+  interface on \qty{1.25}{m}. The interface is sampled at the nodes, by MLAA with the 2018
+  code's limit of five cells a step and without it, by each cell's exact share, and
+  band-limited along its normal. The 2018 code's MLAA was not run on \qty{5}{m}. From the research log's
+  entry of 2026-12-05, which \code{just in staircase} reproduces.}
+\label{tab:verification:dipping}
+\begin{tabular}{@{}l*{9}{S[table-format=2.1]}@{}}
+\toprule
+& \multicolumn{5}{c}{\qty{10}{m} grid (\%)} & \multicolumn{4}{c@{}}{\qty{5}{m} grid (\%)} \\
+\cmidrule(lr){2-6}\cmidrule(l){7-10}
+Dip & {Nodes} & {MLAA 2018} & {MLAA} & {Cells} & {Band} & {Nodes} & {MLAA} & {Cells}
+  & {Band} \\
+\midrule
+\ang{0}   & 18.2 & 18.2 & 18.2 &  7.5 & 5.3 &  4.4 & 4.4 & 2.0 & 2.4 \\
+\ang{2.5} & 24.1 & 23.4 &  8.6 &  8.6 & 5.9 & 11.8 & 3.5 & 3.3 & 2.0 \\
+\ang{5}   & 24.1 & 22.7 &  8.9 &  8.6 & 6.0 & 11.3 & 3.3 & 3.3 & 2.1 \\
+\ang{7.5} & 24.7 & 22.8 &  9.0 &  8.7 & 6.0 &  5.1 & 3.4 & 3.1 & 2.1 \\
+\ang{10}  & 23.5 & 20.2 &  9.8 &  8.6 & 6.0 &  3.3 & 3.8 & 3.2 & 2.2 \\
+\ang{20}  & 11.9 & 11.6 & 11.6 &  8.9 & 6.5 &  4.7 & 4.9 & 3.6 & 2.6 \\
+\ang{30}  & 14.6 & 14.3 & 14.3 & 10.1 & 7.8 &  4.4 & 5.0 & 4.0 & 3.1 \\
+\ang{45}  & 15.8 & 18.1 & 18.1 & 10.9 & 8.9 &  3.6 & 4.2 & 4.3 & 3.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+MLAA helps only at shallow dips, and only without the 2018 code's limit on a step's length.
+Below \ang{10} the limit leaves the stairs as they are. Without it MLAA gives what the exact
+shares give, to half a point, e.g.\ \qty{24}{\percent} to \qty{9}{\percent} on \qty{10}{m}.
+Elsewhere it changes nothing or makes things worse, e.g.\ 15.8 to \qty{18.1}{\percent} at
+\ang{45}. Its shares are close to the exact ones, but what is left repeats with the stairs
+and diffracts as they do.
+
+The band-limited interface is the best at every dip on \qty{10}{m}. It lies
+28--\qty{78}{\percent} below the stairs at either contrast, and 31--\qty{46}{\percent}
+below MLAA at the shallow dips. On \qty{5}{m} it is best too, except at \ang{45}, where the
+stairs tie it, and for the flat interface, where the cell shares beat it.
+
+At the strong contrast MLAA halves the stairs' error on \qty{10}{m} below \ang{10}, from
+20--\qty{24}{\percent} to 11.5--\qty{12.8}{\percent}. On \qty{5}{m} it is worse than the stairs
+from \ang{7.5}, and so are the exact cell shares. Averaging cells across such a contrast
+costs more than the stairs once the steps are short.
+
+The band-limited interface still beats
+the cell shares at every dip. Its overshoot stiffens the rock beside the interface, though, and
+the reference had to step \qty{22}{\percent} shorter. To avoid that, the solver's flat layers
+average the cells at such a contrast (\cref{sec:numerics:material}). Whether that is too
+cautious we have not tested.
+
+A curved interface behaves alike. Sampled at the nodes on \qty{10}{m}, the disk of radius
+\qty{100}{m} of \cref{sec:hessian:setup} scatters a field which misfits the reference's by
+9.2 and \qty{12.2}{\percent}, at contrasts of 2 and \qty{20}{\percent}. Band-limiting its edge
+cuts this 2.5 to 3.5 times on \qty{10}{m} and 4 to 13 times on \qty{5}{m}. MLAA cuts it by
+only 4--\qty{21}{\percent} on either grid.
+
+On Marmousi2's central \qty{6}{km}, given at the grid's own spacing, MLAA wins back little.
+Against cell averages on \qty{2.5}{m}, the whole traces misfit by 22.4, 21.7, and
+\qty{17.4}{\percent} on \qty{25}{m}, with samples at the nodes, MLAA, and cell averages.
+A model given at the grid's own spacing mostly misses thin layers and misplaces flat
+interfaces, and MLAA sees neither.
+
+\paragraph{What follows.} The solver therefore has no MLAA. Where the geometry is known, the
+band-limited step beats it at every dip and spacing we tried. Where a model is finer than the
+grid, the cell averages of \code{vibe-rations extrude} beat it. The solver's layers are flat,
+though, so a dipping interface reaches it only through model files, sampled as they were
+made. Its spheres are still sampled at the nodes, and band-limiting their edges as the disk's
+would cut their error 2.5 to 13 times.
+
 \subsection{Lamb's problem}
 \label{sec:verification:lamb}
 
@@ -931,6 +1075,11 @@ on three grids, and \cref{tab:verification:lamb} lists its misfit. With the mirr
 observed order is \vnum[3]{lamb/mirror_order_least} to \vnum[3]{lamb/mirror_order_most}
 over the four receivers, which is less than the second order we hoped for. With the slope
 it is \vnum[3]{lamb/slope_order_least} to \vnum[3]{lamb/slope_order_most}.
+
+A stencil of order 16 moves the mirror's misfit by less than a point on the \qty{10}{m} and \qty{5}{m} grids.
+Keeping the time error moves it by less than 0.6 of a point. Those two results are from the research
+log's entry of 2026-11-22, which \code{just in accuracy lambs_problem_on_finer_grids}
+reproduces.
 
 The error has two parts, which \cref{tab:verification:lamb} separates. The Rayleigh wave
 arrives early, and its largest swing is too large. With the mirror the wave is

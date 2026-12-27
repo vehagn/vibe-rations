@@ -48,6 +48,9 @@
 //!   CPU in this process or on a card (`LONG_OFFSET_2D_DEVICE=cuda`, for this and the two
 //!   below), about a seventieth of the cost: to screen remedies before running them in 3D,
 //!   once 2D ranks the ones already run as 3D did.
+//! - `long_offset_2d_ladder`: Petrov & Newman's (2017) recipe for long offsets in 2D: an
+//!   offset ladder with time damping from the first breaks, on their vs-floored model and on
+//!   ours, and their failure (every offset at once) as a control.
 //! - `long_offset_2d_curvature`: what the Hessian says of each offset group's data at a
 //!   start, in 2D: the full and Gauss–Newton curvature down the gradient and towards the
 //!   truth, whether it flags the groups a cycle off.
@@ -66,7 +69,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use vibe_rations::config::{Config, MuteConfig, WaveletConfig};
+use vibe_rations::config::{Config, MuteConfig, StageConfig, WaveletConfig};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
 use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::misfit::{mute_weight, offsets};
@@ -1778,6 +1781,480 @@ fn long_offset_2d() {
     }
 }
 
+/// The record of `long_offset_2d_ladder`, s: the diving S wave crosses 9 km within it (the
+/// log's "How long the record is").
+const LADDER_DURATION: f64 = 14.0;
+/// Petrov & Newman's (2017) offset ladder on elastic Marmousi-2: each rung's largest offset
+/// (m) and the rate (per second) at which its time damping decays from the first breaks.
+const LADDER: [(f64, f64); 4] = [(5000.0, 3.0), (6200.0, 2.0), (7500.0, 1.0), (9000.0, 0.5)];
+/// Iterations in each of the ladder's stages.
+const LADDER_ITERATIONS: usize = 3;
+/// Petrov & Newman's floor on Marmousi-2's vs, m/s.
+const VS_FLOOR: f64 = 1000.0;
+/// Where the floor raises vs, vp is raised to at least this times the floor, so that λ stays
+/// positive with room (Marmousi2 has solid nodes slower than √2 × 1000 m/s).
+const VP_OVER_FLOOR: f64 = 1.5;
+
+/// One of `long_offset_2d_ladder`'s inversions.
+struct Ladder {
+    name: &'static str,
+    /// Petrov & Newman's model and start: vs floored at `VS_FLOOR`, a 3 Hz Ricker, a start
+    /// growing linearly with depth; else the survey's truth, its 1.2 Hz Ricker and the 1 km
+    /// start.
+    floored: bool,
+    /// Up the ladder and back; else every offset to the ladder's last at once, undamped, as
+    /// many iterations in all.
+    ladder: bool,
+    /// Each rung's traces damped in time from the first breaks.
+    damped: bool,
+    /// The low-pass corners each rung goes through, low to high (None: as recorded).
+    bands: &'static [Option<f64>],
+}
+
+const LADDERS: [Ladder; 4] = [
+    Ladder {
+        name: "floored",
+        floored: true,
+        ladder: true,
+        damped: true,
+        bands: &[Some(1.5), Some(3.0), Some(6.0)],
+    },
+    Ladder {
+        name: "floored-ladder",
+        floored: true,
+        ladder: true,
+        damped: false,
+        bands: &[Some(1.5), Some(3.0), Some(6.0)],
+    },
+    Ladder {
+        name: "floored-all",
+        floored: true,
+        ladder: false,
+        damped: false,
+        bands: &[Some(1.5), Some(3.0), Some(6.0)],
+    },
+    Ladder {
+        name: "1km",
+        floored: false,
+        ladder: true,
+        damped: true,
+        bands: &[Some(1.5), None],
+    },
+];
+
+/// Petrov & Newman's (2017) recipe for long offsets, on the long-offset survey cut to 2D
+/// (`long_offset_in_2d`) with a 14 s record: an offset ladder of 5, 6.2, 7.5 and 9 km, each
+/// rung's traces damped in time from their first breaks at 3, 2, 1 and 0.5 per second and
+/// gone through from low frequencies to high, then once more at 9 km and 0.5 per second (their
+/// "reverse loop"). With every offset to 9 km at once they stalled at 40% of the misfit; with
+/// the ladder they reached under 4%. Each variant named in `LADDER` (comma-separated, from
+/// `floored`, `floored-ladder`, `floored-all`, `1km`; all four by default):
+///
+/// - `floored`: their model and start, as far as they say: Marmousi2's vs raised to 1000 m/s
+///   (vp to 1.5 times that where it was slower), a 3 Hz Ricker for their 1.5–6 Hz, a start
+///   growing linearly with depth below the seabed (vp 1500 to 2500 m/s and vs 1000 to
+///   1600 m/s over the model's 3.5 km; the water and density the 1 km start's), bands to 1.5,
+///   3 and 6 Hz in each rung.
+/// - `floored-ladder`: the same ladder undamped, as our ladder without damping was
+///   (`long-offset-1km-grow`), to tell the ladder's share from the damping's.
+/// - `floored-all`: their failure, the same with every offset to 9 km at once and undamped.
+/// - `1km`: the ladder and damping alone on our problem: the survey's truth, its 1.2 Hz
+///   Ricker, the 1 km start, bands to 1.5 Hz and as recorded.
+///
+/// The damping is an exponential mute after a straight line, one per rung, fitted to the
+/// observed traces' first breaks within the rung's offsets (`ladder_line`); the rung's offset is a
+/// mute sparing it (`offset_cut`). Prints the lines, each iteration, `region_table` against
+/// the variant's own start every five iterations and at the end, and the relative RMS error
+/// against the truth by depth band (`relative_rms`), so that variants from different starts
+/// compare; outputs in `out/marmousi2/2d/ladder-<variant>`.
+#[test]
+#[ignore = "a study: `LADDER=<variants> just marmousi2-study long_offset_2d_ladder` (hours a variant; `LONG_OFFSET_2D_DEVICE=cuda` for a card)"]
+fn long_offset_2d_ladder() {
+    let base = PathBuf::from("examples/marmousi2");
+    let wanted: Vec<String> = std::env::var("LADDER")
+        .unwrap_or_else(|_| "floored,floored-ladder,floored-all,1km".into())
+        .split(',')
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    for name in &wanted {
+        let variant = LADDERS
+            .iter()
+            .find(|l| l.name == name)
+            .unwrap_or_else(|| panic!("LADDER: {name} is none of {:?}", LADDERS.map(|l| l.name)));
+        let t = Instant::now();
+        let frequency = variant.floored.then_some(3.0);
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(base.join(format!("{name}.toml"))).unwrap();
+            long_offset_in_2d(
+                Config::from_toml(&text).unwrap(),
+                frequency,
+                Some(LADDER_DURATION),
+            )
+        };
+        let mut cfg = read("long-offset-1km");
+        let truth_cfg = read("long-offset-true");
+        let case = Case {
+            start: cfg.clone(),
+            truth: truth_cfg.clone(),
+            bands: long_offset_case(&base).bands,
+            base: base.clone(),
+        };
+        let one_km = case.model(&cfg);
+        let mut truth = case.model(&truth_cfg);
+        let start = if variant.floored {
+            let (raised, vp_raised) = floor_vs(&mut truth);
+            println!(
+                "ladder-{name}: vs raised to {VS_FLOOR} m/s at {raised} nodes, vp with it at \
+                 {vp_raised}"
+            );
+            linear_start(&truth, &one_km)
+        } else {
+            one_km.clone()
+        };
+        let observed: Vec<Observed> = (0..truth_cfg.sources.len())
+            .map(|s| {
+                let mut sim =
+                    Simulation::with_model(&truth_cfg.shot(s).unwrap(), truth.clone()).unwrap();
+                sim.run(None, false).unwrap();
+                sim.receivers.traces.into()
+            })
+            .collect();
+        println!(
+            "ladder-{name}: the truth's {} shots recorded in {:.0} s",
+            observed.len(),
+            t.elapsed().as_secs_f64()
+        );
+        let period = 1.0 / frequency.unwrap_or(1.2);
+        let picks = onsets(&cfg, &observed);
+        let lines: Vec<(f64, f64)> = LADDER
+            .iter()
+            .map(|&(offset, rate)| {
+                let (v, d, lead) = ladder_line(&picks, offset, period);
+                let against = if lead <= 0.0 {
+                    format!("every first break at least {:.3} s before it", -lead)
+                } else {
+                    format!(
+                        "a first break {lead:.3} s after it, {:.0}% of that onset kept",
+                        100.0 * (-lead * rate).exp()
+                    )
+                };
+                println!(
+                    "ladder-{name}: to {:.1} km, damped from t = |x| / {v:.0} m/s + {d:.3} s, \
+                     {against}",
+                    offset / 1000.0
+                );
+                (v, d)
+            })
+            .collect();
+        let stages = ladder_stages(variant, &lines);
+        let mut settings = cfg.inversion.clone().expect("an [inversion] section");
+        settings.iterations = None;
+        settings.stages = stages;
+        cfg.inversion = Some(settings.clone());
+        let case = Case {
+            start: cfg.clone(),
+            ..case
+        };
+        let mut inv =
+            Inversion::new(&cfg, start.clone(), observed, &settings, compute_2d()).unwrap();
+        let label = format!("ladder-{name}");
+        let out = PathBuf::from("out/marmousi2/2d").join(&label);
+        println!(
+            "{label} in 2D: {} unknowns; misfit {:.6e}",
+            inv.unknowns(),
+            inv.misfit()
+        );
+        relative_rms(&case, &format!("{label}, its start"), &start, &truth);
+        inv.write_outputs(&out, None).unwrap();
+        let stages = inv.stages().to_vec();
+        let mut iterations = 0;
+        for (s, stage) in stages.iter().enumerate() {
+            if s > 0 {
+                inv.begin_stage(s).unwrap();
+                inv.write_outputs(&out, None).unwrap();
+            }
+            let first = inv.misfit();
+            println!(
+                "stage {}: misfit{}, {} iteration(s); misfit {first:.6e}",
+                s + 1,
+                stage
+                    .max_frequency
+                    .map_or(String::new(), |f| format!(" below {f} Hz")),
+                stage.iterations
+            );
+            for _ in 0..stage.iterations {
+                let Some(it) = inv.iterate().unwrap() else {
+                    println!("no step lowers the misfit further; ending the stage");
+                    break;
+                };
+                iterations += 1;
+                println!(
+                    "iteration {:>3}: misfit {:.6e} ({:.1}% of the stage's start), step {:.2} \
+                     after {} trial(s), largest change {:.1}%, {:.0} s",
+                    it.iteration,
+                    it.misfit,
+                    100.0 * it.misfit / first,
+                    it.step,
+                    it.trials,
+                    100.0 * it.largest_change,
+                    t.elapsed().as_secs_f64()
+                );
+                inv.write_outputs(&out, None).unwrap();
+                if iterations % 5 == 0 {
+                    write_model(&out.join(format!("it{iterations}")), inv.model());
+                    let at = format!("{label} in 2D, iteration {iterations}");
+                    region_table(&case, &at, inv.model(), &start, &truth);
+                }
+            }
+        }
+        let at = format!("{label} in 2D, as it ends ({iterations} iterations)");
+        region_table(&case, &at, inv.model(), &start, &truth);
+        relative_rms(&case, &at, inv.model(), &truth);
+        println!("{label} in 2D: {:.0} s", t.elapsed().as_secs_f64());
+    }
+}
+
+/// `variant`'s stages, given each rung's damping line (`ladder_line`): up the ladder and
+/// once more at its last rung, each rung through `variant.bands`, damped if `variant` is; or,
+/// off the ladder, each band with every offset to the last rung's at once, undamped, for as
+/// many iterations.
+fn ladder_stages(variant: &Ladder, lines: &[(f64, f64)]) -> Vec<StageConfig> {
+    let last = LADDER.len() - 1;
+    if !variant.ladder {
+        return variant
+            .bands
+            .iter()
+            .map(|&band| StageConfig {
+                max_frequency: band,
+                iterations: (LADDER.len() + 1) * LADDER_ITERATIONS,
+                misfit: None,
+                mutes: vec![offset_cut(LADDER[last].0)],
+            })
+            .collect();
+    }
+    (0..LADDER.len())
+        .chain([last])
+        .flat_map(|r| {
+            let (offset, rate) = LADDER[r];
+            variant.bands.iter().map(move |&band| StageConfig {
+                max_frequency: band,
+                iterations: LADDER_ITERATIONS,
+                misfit: None,
+                mutes: if variant.damped {
+                    vec![offset_cut(offset), damping(lines[r], 1.0 / rate)]
+                } else {
+                    vec![offset_cut(offset)]
+                },
+            })
+        })
+        .collect()
+}
+
+/// The ladder's stages are what Petrov & Newman's recipe and its control mean, with as many
+/// iterations in all, their mutes keep what they should, and a rung's line runs behind the
+/// first breaks it is fitted to.
+#[test]
+fn the_ladders_stages_mutes_and_lines() {
+    let lines = [(3000.0, 0.4); LADDER.len()];
+    for (name, stages, iterations) in [
+        ("floored", 15, 45),
+        ("floored-ladder", 15, 45),
+        ("floored-all", 3, 45),
+        ("1km", 10, 30),
+    ] {
+        let variant = LADDERS.iter().find(|l| l.name == name).unwrap();
+        let s = ladder_stages(variant, &lines);
+        assert_eq!(s.len(), stages, "{name}");
+        assert_eq!(
+            s.iter().map(|s| s.iterations).sum::<usize>(),
+            iterations,
+            "{name}"
+        );
+        let mutes = if variant.damped { 2 } else { 1 };
+        assert!(s.iter().all(|s| s.mutes.len() == mutes), "{name}");
+    }
+    let cut = offset_cut(5000.0);
+    for (offset, weight) in [
+        (0.0, 1.0),
+        (-4999.0, 1.0),
+        (5000.0, 1.0),
+        (5250.0, 0.0),
+        (-6000.0, 0.0),
+    ] {
+        for t in [0.0, 3.0, 13.0] {
+            assert_eq!(mute_weight(&cut, t, offset), weight, "{offset} m at {t} s");
+        }
+    }
+    assert!((mute_weight(&cut, 3.0, 5125.0) - 0.5).abs() < 1e-12);
+    let damped = damping((3000.0, 0.4), 0.5);
+    assert_eq!(mute_weight(&damped, 1.4, 3000.0), 1.0);
+    assert!((mute_weight(&damped, 1.9, -3000.0) - (-1.0f64).exp()).abs() < 1e-12);
+    // First breaks of a 2.5 km/s refraction from 0.3 s, picked half a sample off here and there.
+    let picks: Vec<(f64, f64)> = (1..=40)
+        .map(|r| {
+            let x = 250.0 * r as f64;
+            (x, x / 2500.0 + 0.3 + if r % 3 == 0 { 0.001 } else { 0.0 })
+        })
+        .collect();
+    let (v, d, lead) = ladder_line(&picks, 6000.0, 0.25);
+    assert!((v - 2500.0).abs() <= 10.0, "{v}");
+    assert!(lead < -0.24, "{lead}");
+    for &(x, t) in picks.iter().filter(|p| p.0 <= 6000.0) {
+        let line = x / v + d;
+        assert!(
+            line >= t && line <= t + 0.25 + 1e-12,
+            "{x} m: {t} s against {line} s"
+        );
+    }
+}
+
+/// Raises `m`'s solid vs to `VS_FLOOR`, and vp to `VP_OVER_FLOOR` times it where that was
+/// slower: how many nodes' vs, and how many of those nodes' vp.
+fn floor_vs(m: &mut Model) -> (usize, usize) {
+    let (mut raised, mut vp_raised) = (0, 0);
+    let least_vp = (VP_OVER_FLOOR * VS_FLOOR) as f32;
+    for n in 0..m.vs.len() {
+        if m.vs[n] > 0.0 && m.vs[n] < VS_FLOOR as f32 {
+            m.vs[n] = VS_FLOOR as f32;
+            raised += 1;
+            if m.vp[n] < least_vp {
+                m.vp[n] = least_vp;
+                vp_raised += 1;
+            }
+        }
+    }
+    (raised, vp_raised)
+}
+
+/// Petrov & Newman's start on `truth`'s grid: in the solid (where the truth's vs is above 0),
+/// vp and vs growing linearly with depth from 1500 and 1000 m/s at the surface to 2500 and
+/// 1600 m/s at the grid's bottom; elsewhere, and density everywhere, `water`'s values.
+fn linear_start(truth: &Model, water: &Model) -> Model {
+    let g = truth.grid;
+    let depth = (g.n[2] - 1) as f64 * g.h[2];
+    let mut m = water.clone();
+    for k in 0..g.n[2] {
+        let s = k as f64 * g.h[2] / depth;
+        for j in 0..g.n[1] {
+            for i in 0..g.n[0] {
+                let n = g.interior_idx(i, j, k);
+                if truth.vs[n] > 0.0 {
+                    m.vp[n] = (1500.0 + 1000.0 * s) as f32;
+                    m.vs[n] = (1000.0 + 600.0 * s) as f32;
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Every shot's first breaks in `observed` (the onsets the tomography's first version
+/// picked, `TOMOGRAPHIES[0]`), as (offset, time) pairs, the offsets unsigned.
+fn onsets(cfg: &Config, observed: &[Observed]) -> Vec<(f64, f64)> {
+    use tomography::first_arrival;
+    use vibe_rations::fft::Fft;
+    let receivers = cfg.receivers.positions().unwrap().len();
+    let interval = cfg.time.dt.unwrap();
+    let quiet = (QUIET_SECONDS / interval) as usize;
+    let width = (PEAK_WIDTH / interval).round() as usize;
+    let picks = TOMOGRAPHIES[0].picks;
+    let mut pairs = Vec::new();
+    for (s, o) in observed.iter().enumerate() {
+        let x = offsets(&cfg.shot(s).unwrap()).unwrap();
+        let samples = o.traces[0].len() / receivers;
+        let fft = Fft::at_least(2 * samples);
+        for (r, &x) in x.iter().enumerate() {
+            let c = |k: usize| &o.traces[k][r * samples..(r + 1) * samples];
+            let arrival = first_arrival(
+                &[c(0), c(1)],
+                interval,
+                picks.fraction,
+                quiet,
+                picks.margin,
+                width,
+                &fft,
+            );
+            if let Some(a) = arrival {
+                pairs.push((x.abs(), a.onset));
+            }
+        }
+    }
+    pairs
+}
+
+/// The line t = x / v + d where a rung's damping begins: among the lines no more than `late`
+/// (the wavelet's period: its main lobe, from onset past peak) after any first break within
+/// `offset`, the one whose largest lead on a first break is least, since a line before a first
+/// break damps that arrival itself. (v, d, that lead).
+fn ladder_line(picks: &[(f64, f64)], offset: f64, late: f64) -> (f64, f64, f64) {
+    let within: Vec<(f64, f64)> = picks.iter().copied().filter(|p| p.0 <= offset).collect();
+    assert!(!within.is_empty(), "no first breaks within {offset} m");
+    let mut best = (0.0, 0.0, f64::INFINITY);
+    for v in (140..=800).map(|v| v as f64 * 10.0) {
+        let d = within
+            .iter()
+            .map(|&(x, t)| t + late - x / v)
+            .fold(f64::INFINITY, f64::min);
+        let worst = within
+            .iter()
+            .map(|&(x, t)| t - x / v - d)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if worst < best.2 {
+            best = (v, d, worst);
+        }
+    }
+    best
+}
+
+/// A mute keeping every trace within `offset` of its shot, gone over 250 m beyond.
+fn offset_cut(offset: f64) -> MuteConfig {
+    toml::from_str(&format!(
+        "keep = \"before\"\ndelay = -1.0\ntaper = 0.01\nspare = [{}, {offset}]\nspare_taper = 250.0",
+        -offset
+    ))
+    .unwrap()
+}
+
+/// Time damping exp(-(t - t₀) / `tau`) after the line t₀ = x / v + d.
+fn damping((v, d): (f64, f64), tau: f64) -> MuteConfig {
+    toml::from_str(&format!(
+        "keep = \"before\"\nvelocity = {v}\ndelay = {d}\ntaper = {tau}\nshape = \"exponential\""
+    ))
+    .unwrap()
+}
+
+/// By depth band, `m`'s RMS relative error against `truth` in vp and vs over the free nodes,
+/// which compares variants from different starts.
+fn relative_rms(case: &Case, label: &str, m: &Model, truth: &Model) {
+    let bands = case.banded(m);
+    let rms = |a: &[f32], t: &[f32], nodes: &[usize]| {
+        let sum: f64 = nodes
+            .iter()
+            .map(|&n| ((a[n] - t[n]) as f64 / t[n] as f64).powi(2))
+            .sum();
+        (sum / nodes.len().max(1) as f64).sqrt()
+    };
+    let cells: Vec<String> = case
+        .bands
+        .iter()
+        .zip(&bands)
+        .map(|(band, nodes)| {
+            format!(
+                "{:.0}–{:.0}: vp {:.3}, vs {:.3}",
+                band[0],
+                band[1],
+                rms(&m.vp, &truth.vp, nodes),
+                rms(&m.vs, &truth.vs, nodes)
+            )
+        })
+        .collect();
+    println!(
+        "{label}: RMS relative error by depth (m): {}",
+        cells.join(" | ")
+    );
+}
+
 /// The long-offset survey's offsets in three groups, as mutes: within 4.5 km (as
 /// `long-offset-near.toml`), 4.5–9 km, and beyond 9 km.
 fn offset_groups() -> Vec<(&'static str, Vec<MuteConfig>)> {
@@ -2000,7 +2477,7 @@ fn admission_stops_where_the_lags_grow() {
 #[test]
 #[ignore = "a study: `just marmousi2-study long_offset_2d_admitted` (about an hour on six cores)"]
 fn long_offset_2d_admitted() {
-    use vibe_rations::config::{MisfitKind, StageConfig};
+    use vibe_rations::config::MisfitKind;
     let base = PathBuf::from("examples/marmousi2");
     let rounds_text =
         std::env::var("LONG_OFFSET_2D_ROUNDS").unwrap_or("tt:5,l2:5,tt:5,l2:5".into());

@@ -15,16 +15,20 @@ recovers $\vs$ to an error of \hde{20_lbfgs_vs_error_at_budget}, against
 \hde{20_gn_vs_error_at_budget} for truncated Gauss--Newton and
 \hde{20_newton_vs_error_at_budget} for truncated full Newton. Seen from the top alone the gap
 to Gauss--Newton is wider, \hdt{20_lbfgs_vs_error_at_budget} against
-\hdt{20_gn_vs_error_at_budget}, and full Newton reaches \hdt{20_newton_vs_error_at_budget}. What the Hessian does add is something L-BFGS never
-states: how the parameters trade off. Its columns at the disk couple $\vs$ and $\rho$ at a
+\hdt{20_gn_vs_error_at_budget}, and full Newton reaches \hdt{20_newton_vs_error_at_budget}.
+The verdict holds on two disks up to twice as fast as the background, where waves scatter
+between them and the full Hessian turns indefinite.
+
+What the Hessian does add is something L-BFGS never states: how the parameters trade off. Its columns at the disk couple $\vs$ and $\rho$ at a
 correlation of \hde{2_start_gn_vs_rho} from every side and \hdt{2_start_gn_vs_rho} from the
-top, while $\vp$ stands nearly apart.
+top, while $\vp$ stands nearly apart. The trade-off belongs to the survey and to the unknowns,
+and no choice of unknowns removes it on every survey.
 
 \Cref{sec:theory:hessian} leaves open whether the exact Hessian adds information which the
 gradient and L-BFGS miss, and at what cost.
 
 We postulate that we can use the extra information provided by the Hessian to draw better
-conclusions about parameter crosstalk, and give error estimates on the inversion.
+conclusions about parameter cross-talk, and give error estimates on the inversion.
 
 This section takes a first look at that question on the simplest model we could think of,
 and splits it in three. Does a step on the Hessian recover a better model for the same work?
@@ -33,12 +37,12 @@ Hessian's columns say about resolution and about the coupling of $\vp$, $\vs$, a
 \Cref{sec:error-bars} then turns the Hessian into error estimates.
 
 We first take one step with each method on the survey of \cref{sec:theory:hessian}. Next,
-we describe the disk, the two surveys, and the three methods, and compare the models that
-the methods reach for the same work. We also check that the verdict holds when the Newton
-steps solve their equations less exactly. Lastly, we read the Hessian's columns, try
-Newton's steps after L-BFGS's, put the disk between wells, and take the Hessian between the
-nodes of a column under a source. There we sort what
-belongs to the survey from what belongs to the grid and the boundaries.
+we describe the disk, its two surveys, and the three methods, and compare their models at equal
+work and with less exact Newton steps. We then read the Hessian's columns, try Newton's steps
+after L-BFGS's and on two fast disks, and try the Hessian's diagonal as a preconditioner on a
+3D sphere. Next, we put the disk between wells, under a free surface, and under water,
+describe it in other unknowns, and add noise to its data. Lastly, the Hessian between the nodes of a column under a source sorts what belongs to
+the survey from what belongs to the grid and the boundaries.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
 \fi
@@ -127,13 +131,15 @@ The sources are line forces with a \qty{10}{Hz} Ricker wavelet, along $z$ and $x
 eight to a side and \qty{50}{m} inside the layers. Two-component receivers sit every
 \qty{20}{m} on the same lines. The first survey has shots and receivers on all four sides
 (32 shots), the second only those on the top (8 shots). Its top still absorbs, so the
-two surveys differ in their aperture alone. A free surface on top comes later.
+two surveys differ in their aperture alone. \Cref{sec:hessian:surveys} adds a free surface and
+water.
 
 Each inversion starts from the homogeneous background. It inverts $\vp$, $\vs$, and $\rho$
 as relative changes $m/m_0 - 1$ inside a circle of radius \qty{400}{m} about the disk, and
-holds them fixed elsewhere, clear of the sources and receivers. The misfit is L2, the
-preconditioner is the illumination of \cref{sec:theory:hessian}, and the time step, layers,
-and coefficients are those of the start, as in every inversion of \vr{}.
+holds them fixed elsewhere, clear of the sources and receivers. The misfit is L2, and the
+preconditioner is the illumination of \cref{sec:numerics:gradient}. The start and the truth
+share one operator, with the faster model's time step and layers' damping and the slower
+model's band of coefficients.
 
 We compare three methods. The first, \emph{L-BFGS}, is the method of \code{invert}, run for
 200 iterations. The other two, \emph{truncated Gauss--Newton} and \emph{truncated full
@@ -146,13 +152,18 @@ relative residual of 0.1, or as soon as the curvature along a search direction i
 positive. The step then goes through the same backtracking line search as L-BFGS. We run 12
 such steps, in \code{Inversion::newton_iterate}.
 
-The methods' costs differ, so we count their work in one unit, the gradient run of one shot.
-Timed on the machine that ran the survey from every side, a forward run costs
+The methods' costs differ, so we count their work in one unit, a gradient run of every shot,
+and give it in gradient runs a shot. Every other run counts as the fraction of that unit
+which it takes. Timed on the machine that ran the survey from every side, a forward run costs
 \hde{cost_forward_gradients} of these, a Gauss--Newton product
 \hde{cost_gauss_newton_gradients}, and a full product \hde{cost_full_gradients}. On the one
 that ran the top they cost \hdt{cost_forward_gradients}, \hdt{cost_gauss_newton_gradients},
-and \hdt{cost_full_gradients}. We count from the start, since the observed traces and the first
-gradient are the same for all three.
+and \hdt{cost_full_gradients}.
+
+We count from the start, since the observed traces and the first gradient are the same for
+all three. Each trial of L-BFGS's searches counts as a forward run of every
+shot. The solver now makes a search's first trial the gradient run
+(\cref{sec:numerics:gradient}), so this count errs against L-BFGS.
 
 We score a model over the disk and \qty{100}{m} about it. With $r = m/m_0 - 1$ and the
 truth's $a$, the error of $\vp$ is $\lVert r - a\rVert / \lVert a\rVert$, and the same for
@@ -176,7 +187,7 @@ of $\vs$ falls with the work.
     \toprule
     Survey & Contrast & Method & $\vp$ error & $\vs$ error & $\rho$ cross-talk \\
     \midrule
-    \hdrow{All edges}{2}{lbfgs}{e} \\
+    \hdrow{Every side}{2}{lbfgs}{e} \\
     & (work \hde{2_budget}) & gn & \hdeT{2_gn_vp_error_at_budget} & \hdeT{2_gn_vs_error_at_budget} & \hdeT{2_gn_rho_crosstalk_at_budget} \\
     & & newton & \hdeT{2_newton_vp_error_at_budget} & \hdeT{2_newton_vs_error_at_budget} & \hdeT{2_newton_rho_crosstalk_at_budget} \\
     \addlinespace
@@ -184,7 +195,7 @@ of $\vs$ falls with the work.
     & (work \hde{20_budget}) & gn & \hdeT{20_gn_vp_error_at_budget} & \hdeT{20_gn_vs_error_at_budget} & \hdeT{20_gn_rho_crosstalk_at_budget} \\
     & & newton & \hdeT{20_newton_vp_error_at_budget} & \hdeT{20_newton_vs_error_at_budget} & \hdeT{20_newton_rho_crosstalk_at_budget} \\
     \midrule
-    \hdrow{Top alone}{2}{lbfgs}{t} \\
+    \hdrow{Top}{2}{lbfgs}{t} \\
     & (work \hdt{2_budget}) & gn & \hdtT{2_gn_vp_error_at_budget} & \hdtT{2_gn_vs_error_at_budget} & \hdtT{2_gn_rho_crosstalk_at_budget} \\
     & & newton & \hdtT{2_newton_vp_error_at_budget} & \hdtT{2_newton_vs_error_at_budget} & \hdtT{2_newton_rho_crosstalk_at_budget} \\
     \addlinespace
@@ -195,7 +206,7 @@ of $\vs$ falls with the work.
   \end{tabular}
   \caption{The disk's models at equal work: L-BFGS (lbfgs), truncated Gauss--Newton (gn),
     and truncated full Newton (newton), each survey and contrast at the smallest final work
-    of its three methods, in gradient runs of one shot. The scores are over the disk and
+        of its three methods, in gradient runs a shot. The scores are over the disk and
     \qty{100}{m} about it, and interpolated in the work between iterations. \source{hessian/disk-edges}
     \source{hessian/disk-top}}
   \label{tab:hessian:equal}
@@ -208,23 +219,23 @@ of $\vs$ falls with the work.
     \begin{groupplot}[
         group style={group size=2 by 2, horizontal sep=1.2cm, vertical sep=2.2cm},
         width=0.47\linewidth, height=0.36\linewidth,
-        xmin=0, ymin=0, ymax=1.05, xlabel={Work (gradient runs of one shot)},
+        xmin=0, ymin=0, ymax=1.05, xlabel={Work (gradient runs a shot)},
         ylabel={$\vs$ error}, legend style={font=\footnotesize}, legend pos=north east,
       ]
-      \nextgroupplot[title={All edges, 2\%}]
+      \nextgroupplot[title={Every side, 2\%}]
       \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_lbfgs.csv};
       \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_gn.csv};
       \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_newton.csv};
       \legend{L-BFGS, Gauss--Newton, full Newton}
-      \nextgroupplot[title={All edges, 20\%}]
+      \nextgroupplot[title={Every side, 20\%}]
       \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_lbfgs.csv};
       \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_gn.csv};
       \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_newton.csv};
-      \nextgroupplot[title={Top alone, 2\%}]
+      \nextgroupplot[title={Top, 2\%}]
       \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_lbfgs.csv};
       \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_gn.csv};
       \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_newton.csv};
-      \nextgroupplot[title={Top alone, 20\%}]
+      \nextgroupplot[title={Top, 20\%}]
       \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_lbfgs.csv};
       \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_gn.csv};
       \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_newton.csv};
@@ -239,9 +250,10 @@ of $\vs$ falls with the work.
 From every side the three methods end near the same model. At 2\% the errors of $\vp$ and
 $\vs$ settle at about \hde{2_lbfgs_vp_error} and \hde{2_lbfgs_vs_error} after 200 L-BFGS
 iterations, and at \hde{2_gn_vp_error} and \hde{2_gn_vs_error} after 12 Gauss--Newton steps.
-That floor is the data's resolution, not the optimiser's. A disk \qty{200}{m} across is
-little more than one S wavelength at \qty{10}{Hz}, and no method can sharpen it beyond what
-the survey's wavenumbers hold.
+Since methods this different reach about the same floor, it is most likely set by the data's
+resolution, not by the optimiser. A disk \qty{200}{m} across is little more than one S
+wavelength at \qty{10}{Hz}, and no method can sharpen it beyond what the survey's wavenumbers
+hold.
 
 From the top the steps on the Hessian fall behind. After a few steps their inner solves use
 all 10 products and still end far from a solution, so each step gains little. L-BFGS, which
@@ -253,10 +265,10 @@ L-BFGS puts about as much into $\rho$ as full Newton at 20\%, and less than eith
 at 2\%.
 
 Full Newton costs \hde{cost_full_gradients} gradients a product against
-\hde{cost_gauss_newton_gradients} for Gauss--Newton. It is the better of the two only from
-the top at 20\%, and only for $\vs$: \hdt{20_newton_vs_error_at_budget} against
-\hdt{20_gn_vs_error_at_budget}, while its $\vp$ error is \hdt{20_newton_vp_error_at_budget}
-against \hdt{20_gn_vp_error_at_budget}. From every side at 20\% its first steps met negative
+\hde{cost_gauss_newton_gradients} for Gauss--Newton. Its error beats Gauss--Newton's only from the top at 20\%, and only for $\vs$:
+\hdt{20_newton_vs_error_at_budget} against \hdt{20_gn_vs_error_at_budget}, while its $\vp$
+error is \hdt{20_newton_vp_error_at_budget} against \hdt{20_gn_vp_error_at_budget}. From the
+top it also leaves a little less $\rho$ cross-talk at both contrasts. From every side at 20\% its first steps met negative
 curvature
 (\valnum[round-mode=places,round-precision=0]{hessian/disk-edges/20_newton_negative_curvature}
 times), which the second-order part brings in at the
@@ -279,22 +291,22 @@ before it fell.
         tick label style={font=\footnotesize}, title style={font=\small},
         colormap name=viridis, point meta min=-1, point meta max=1,
       ]
-      \nextgroupplot[title={$\vp$, all edges}]
+      \nextgroupplot[title={$\vp$, every side}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-vp.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
-      \nextgroupplot[title={$\vs$, all edges}]
+      \nextgroupplot[title={$\vs$, every side}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-vs.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
-      \nextgroupplot[title={$\rho$, all edges}, colorbar]
+      \nextgroupplot[title={$\rho$, every side}, colorbar]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-rho.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
-      \nextgroupplot[title={$\vp$, top alone}]
+      \nextgroupplot[title={$\vp$, top}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-vp.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
-      \nextgroupplot[title={$\vs$, top alone}]
+      \nextgroupplot[title={$\vs$, top}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-vs.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
-      \nextgroupplot[title={$\rho$, top alone}, colorbar]
+      \nextgroupplot[title={$\rho$, top}, colorbar]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-rho.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
     \end{groupplot}
@@ -337,13 +349,13 @@ the top.
     \cmidrule(l){4-6}
     Survey, contrast & Method & Work & 5 products, adaptive & 10 products, 0.1 & L-BFGS \\
     \midrule
-    All edges, 20\% & \hdbudget{gn}{20}{gn5}{e} \\
+    Every side, 20\% & \hdbudget{gn}{20}{gn5}{e} \\
     & \hdbudget{newton}{20}{newton5}{e} \\
     \addlinespace
-    Top alone, 2\% & \hdbudget{gn}{2}{gn5}{t} \\
+    Top, 2\% & \hdbudget{gn}{2}{gn5}{t} \\
     & \hdbudget{newton}{2}{newton5}{t} \\
     \addlinespace
-    Top alone, 20\% & \hdbudget{gn}{20}{gn5}{t} \\
+    Top, 20\% & \hdbudget{gn}{20}{gn5}{t} \\
     & \hdbudget{newton}{20}{newton5}{t} \\
     \bottomrule
   \end{tabular}
@@ -355,11 +367,14 @@ the top.
 \end{table}
 
 \Cref{tab:hessian:budgets} shows that Gauss--Newton ends close to where the fixed budget
-took it, and L-BFGS still leads in every case. Full Newton gains the most: from every side
+took it, and L-BFGS still has the smallest errors of $\vp$ and $\vs$ in every case. Full Newton gains the most: from every side
 at 20\% its first two steps met negative curvature after a few products instead of 10, so
 they stayed short. Its $\rho$ cross-talk ends at \hde{20_newton5_rho_crosstalk} against
-\hde{20_newton5_fixed_rho_crosstalk} with the fixed budget at the same work, but it still
-trails L-BFGS. From the top at 2\% the two kinds of Newton step take the same path to within
+\hde{20_newton5_fixed_rho_crosstalk} with the fixed budget at the same work, and below
+L-BFGS's \hde{20_newton5_lbfgs_rho_crosstalk}, though its errors of $\vp$ and $\vs$ still trail
+L-BFGS's.
+
+From the top at 2\% the two kinds of Newton step take the same path to within
 0.001. The second-order part is negligible there, so full Newton only pays more a product.
 
 Neither budget solves the inner equations from the top. After a few steps the adaptive
@@ -386,12 +401,12 @@ correlations $H_{ab}/\sqrt{H_{aa}H_{bb}}$.
     \toprule
     Survey & Hessian & $\vp$--$\vs$ & $\vp$--$\rho$ & $\vs$--$\rho$ \\
     \midrule
-    All edges & Gauss--Newton, start & \hde{2_start_gn_vp_vs} & \hde{2_start_gn_vp_rho} & \hde{2_start_gn_vs_rho} \\
+    Every side & Gauss--Newton, start & \hde{2_start_gn_vp_vs} & \hde{2_start_gn_vp_rho} & \hde{2_start_gn_vs_rho} \\
     & Gauss--Newton, truth at 20\% & \hde{20_truth_gn_vp_vs} & \hde{20_truth_gn_vp_rho} & \hde{20_truth_gn_vs_rho} \\
     & full, start, 2\% & \hde{2_start_full_vp_vs} & \hde{2_start_full_vp_rho} & \hde{2_start_full_vs_rho} \\
     & full, start, 20\% & \hde{20_start_full_vp_vs} & \hde{20_start_full_vp_rho} & \hde{20_start_full_vs_rho} \\
     \midrule
-    Top alone & Gauss--Newton, start & \hdt{2_start_gn_vp_vs} & \hdt{2_start_gn_vp_rho} & \hdt{2_start_gn_vs_rho} \\
+    Top & Gauss--Newton, start & \hdt{2_start_gn_vp_vs} & \hdt{2_start_gn_vp_rho} & \hdt{2_start_gn_vs_rho} \\
     & Gauss--Newton, truth at 20\% & \hdt{20_truth_gn_vp_vs} & \hdt{20_truth_gn_vp_rho} & \hdt{20_truth_gn_vs_rho} \\
     & full, start, 2\% & \hdt{2_start_full_vp_vs} & \hdt{2_start_full_vp_rho} & \hdt{2_start_full_vs_rho} \\
     & full, start, 20\% & \hdt{20_start_full_vp_vs} & \hdt{20_start_full_vp_rho} & \hdt{20_start_full_vs_rho} \\
@@ -399,15 +414,18 @@ correlations $H_{ab}/\sqrt{H_{aa}H_{bb}}$.
   \end{tabular}
   \caption{The coupling of the parameters at the disk's centre, as correlations in the
     $3 \times 3$ block of the Hessian between bumps of $\vp$, $\vs$, and $\rho$ there. The
-    Gauss--Newton Hessian at the start is the same at both contrasts. Where the full
+        rows of the Gauss--Newton Hessian at the start are those of the survey at 2\%. At 20\%
+    they move by at most \num{0.012}, since the truth sets the time step, the layers'
+    damping, and the misfit's weights, one over each component's observed energy in a
+    shot. Where the full
     Hessian's diagonal is negative, the correlation is taken with its magnitude.
     \source{hessian/disk-edges} \source{hessian/disk-top}}
   \label{tab:hessian:coupling}
 \end{table}
 
 \Cref{tab:hessian:coupling} gives the correlations at the centre. From every side $\vs$ and
-$\rho$ correlate at \hde{2_start_gn_vs_rho} and $\vp$ at little more than \hde{2_start_gn_vp_rho}
-with either. From the top the coupling of $\vs$ and $\rho$ rises to \hdt{2_start_gn_vs_rho}.
+$\rho$ correlate at \hde{2_start_gn_vs_rho}, while $\vp$ correlates with them at only
+\hde{2_start_gn_vp_vs} and \hde{2_start_gn_vp_rho}. From the top the coupling of $\vs$ and $\rho$ rises to \hdt{2_start_gn_vs_rho}.
 Data that see the disk mostly in reflection constrain the impedance, a product of speed and
 density, and that is where the top survey's $\rho$ cross-talk in \cref{tab:hessian:equal}
 comes from. L-BFGS builds its curvature from the same gradients, but it never states such a
@@ -429,13 +447,13 @@ trade-off.
         tick label style={font=\footnotesize}, title style={font=\small},
         colormap name=viridis, point meta min=-1, point meta max=1,
       ]
-      \nextgroupplot[title={Its $\vs$ part, all edges}]
+      \nextgroupplot[title={Its $\vs$ part, every side}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/column-edges_2_psf-start-gn-vs-vs.png}};
-      \nextgroupplot[title={Its $\rho$ part, all edges}, colorbar]
+      \nextgroupplot[title={Its $\rho$ part, every side}, colorbar]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/column-edges_2_psf-start-gn-vs-rho.png}};
-      \nextgroupplot[title={Its $\vs$ part, top alone}]
+      \nextgroupplot[title={Its $\vs$ part, top}]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/column-top_2_psf-start-gn-vs-vs.png}};
-      \nextgroupplot[title={Its $\rho$ part, top alone}, colorbar]
+      \nextgroupplot[title={Its $\rho$ part, top}, colorbar]
       \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/column-top_2_psf-start-gn-vs-rho.png}};
     \end{groupplot}
   \end{tikzpicture}
@@ -454,8 +472,9 @@ of its $\vs$ part. The resolution and the trade-off are both there to read, whic
 gradient-based optimiser gives.
 
 The second-order part matters at the disk and little elsewhere: \qty{250}{m} from the
-centre the two Hessians agree. From every side at 2\% the full Hessian's diagonal at the
-centre differs from the Gauss--Newton one, as the cell's own change screens itself. At 20\% from
+centre the two Hessians agree. From every side at 2\% the full Hessian's diagonal of $\vs$ at the
+centre is \hde{2_start_full_vs_diagonal} against \hde{2_start_gn_vs_diagonal}, as the cell's
+own change screens itself (\cref{sec:hessian:between-nodes}). At 20\% from
 every side the full Hessian's diagonal of $\vs$ at the centre is negative,
 \hde{20_start_full_vs_diagonal} against \hde{20_start_gn_vs_diagonal} for Gauss--Newton, and
 so is that of $\rho$. The full Hessian is indefinite there, which is what turned full
@@ -468,9 +487,14 @@ smaller second-order part than waves passing through the disk.
 Steps on the Hessian do no better from where L-BFGS has got to than from the start. One
 might invert with L-BFGS first and let the Hessian fine-tune, to take $\rho$ apart from
 $\vs$ where L-BFGS left them tangled. We tested that on the disk at 20\%. After 200
-iterations of L-BFGS we spent about 480 gradient runs more on truncated Gauss--Newton,
-truncated full Newton, or more L-BFGS. Each Newton step took at most 20 products, to a
-relative residual of 0.01.
+iterations of L-BFGS we spent 480 to 530 gradient runs a shot more on truncated
+Gauss--Newton, truncated full Newton, or more L-BFGS. Each Newton step took at most 20
+products, to a relative residual of 0.01.
+
+Here the work counts each run at fixed costs, a
+forward run 0.25 of a gradient run, a Gauss--Newton product 1.70, and a full product 2.88.
+They put L-BFGS's 200 iterations 1--2 runs below the timed costs of
+\cref{tab:hessian:equal}.
 
 \begin{table}[htb]
   \centering\small
@@ -478,11 +502,11 @@ relative residual of 0.01.
     \toprule
     Survey & Continuation & Work & Misfit & $\vp$ error & $\vs$ error & $\rho$ cross-talk \\
     \midrule
-    All edges & none, L-BFGS's 200th model & 253 & \num{2.40e-6} & 0.233 & 0.150 & 0.0505 \\
+    Every side & none, L-BFGS's 200th model & 253 & \num{2.40e-6} & 0.233 & 0.150 & 0.0505 \\
     & full Newton, 9 steps & 782 & \num{9.79e-7} & 0.219 & 0.143 & 0.0436 \\
     & L-BFGS, 380 iterations more & 733 & \num{2.20e-7} & 0.188 & 0.129 & 0.0435 \\
     \midrule
-    Top alone & none, L-BFGS's 200th model & 251 & \num{1.54e-3} & 0.680 & 0.715 & 0.473 \\
+    Top & none, L-BFGS's 200th model & 251 & \num{1.54e-3} & 0.680 & 0.715 & 0.473 \\
     & Gauss--Newton, 14 steps & 745 & \num{8.16e-4} & 0.638 & 0.681 & 0.440 \\
     & full Newton, 9 steps & 781 & \num{9.49e-4} & 0.651 & 0.692 & 0.449 \\
     & L-BFGS, 382 iterations more & 732 & \num{1.61e-4} & 0.518 & 0.560 & 0.333 \\
@@ -517,14 +541,219 @@ second-order part is negligible, and a full product only costs 1.7 times as much
 Twenty products are too few for these equations. From the top every solve used all 20 and
 ended at a relative residual of 0.70--1.16. The Rayleigh quotients of the conjugate
 gradients' directions were still falling at the twentieth, so the steps reach only the
-Hessian's strong directions. With 100 products their spread grows from 32--53 to 144--173,
-and they still fall at the hundredth.
+Hessian's strong directions. With 100 products the ratio of the first quotient to the last grows from 32--53 to
+144--173, and they still fall at the hundredth.
 
 The coupling does not move. At L-BFGS's model the blocks at four points give $\vs$--$\rho$
 correlations of 0.77--0.84 from the top and 0.58--0.61 from every side. After every
 continuation they are the same within 0.03, as at the start in \cref{tab:hessian:coupling}.
 The trade-off belongs to the survey, so no optimiser removes it. The Hessian measures it, in
 its columns and in the posterior of \cref{sec:error-bars}, but does not undo it.
+
+\subsection{Two fast disks}
+\label{sec:hessian:contrast}
+
+L-BFGS stays ahead where waves scatter back and forth between two disks \qty{50}{\percent} or
+\qty{100}{\percent} faster than the background. At equal work it reaches the smallest misfit and the smallest errors of $\vp$ and
+$\vs$ in all four cases of \cref{tab:hessian:contrast}. The full Hessian turns indefinite on
+the way, and that costs full Newton its first steps instead of helping it.
+
+\citet{metivier2013} found the opposite on two concrete foundations, 13 times as fast as the
+soil around them and seen from all sides. Only full Newton converged there, while L-BFGS and
+Gauss--Newton stopped in their line searches. Their reason is that waves which scatter between
+strong bodies make the full Hessian indefinite. Neither L-BFGS's curvature nor the
+Gauss--Newton Hessian can follow that, since both are positive.
+
+We keep the set-up of \cref{sec:hessian:setup} in everything but the target. Two disks of
+radius \qty{60}{m} have their centres \qty{100}{m} left and right of the centre, with
+\qty{80}{m} of background between them. Their $\vp$ and $\vs$ are 20\%, 50\%, or 100\% higher
+than the background's, while $\rho$ is unchanged, so any $\rho$ is cross-talk.
+
+The inversions may take the speeds to 2.5 times the background's. The start and the truth
+share one time step, which the faster truth sets. Each method runs until its work
+reaches 250 gradient runs a shot, with the truncated steps of \cref{sec:hessian:setup}. The
+work is counted at the fixed costs of \cref{sec:hessian:after-lbfgs}.
+
+\paragraph{How far from linear.} We measure it in two ways for each target. The \emph{Born
+error} is $\lVert\Delta\vect d - \tens J\,\Delta\vect m\rVert / \lVert\Delta\vect d\rVert$
+over every trace, where $\Delta\vect m$ is the truth less the start and $\Delta\vect d$ the
+difference of their traces. Along the straight path $\vect m_0 + t\,\Delta\vect m$ we also take
+the curvature $k^*$ of the parabola which has the start's misfit and slope and vanishes at the
+truth. We set the curvatures $\Delta\vect m\T\tens G\,\Delta\vect m$ and $\Delta\vect m\T\tens
+H\,\Delta\vect m$ beside it, all relative to the start's misfit.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    & & & \multicolumn{3}{c}{Curvature along the path} \\
+    \cmidrule(l){4-6}
+    Target & Survey & Born error & The path's, $k^*$ & Gauss--Newton & Full \\
+    \midrule
+    One disk, 20\% & every side & 0.94 & 0.01 & 1.78 & $-0.73$ \\
+    & top & 0.95 & 0.22 & 1.90 & 2.08 \\
+    \addlinespace
+    Two disks, 20\% & every side & 0.57 & 2.48 & 3.09 & 2.93 \\
+    & top & 0.63 & 1.29 & 2.08 & 0.57 \\
+    \addlinespace
+    Two disks, 50\% & every side & 1.30 & 2.54 & 5.70 & 2.61 \\
+    & top & 0.95 & 0.23 & 2.12 & $-0.46$ \\
+    \addlinespace
+    Two disks, 100\% & every side & 2.48 & 2.53 & 13.7 & 1.41 \\
+    & top & 1.02 & 0.40 & 2.60 & 2.22 \\
+    \bottomrule
+  \end{tabular}
+  \caption{How far from linear the data of the disk and of the two disks are. The Born error
+    is the part of the traces' difference which the Jacobian misses. The curvatures are along
+    the straight path from the start to the truth, relative to the start's misfit. From the
+    research log's entry of 2026-12-23, which \code{just in hessian-contrast
+    nonlinearity_<target>} reproduces with the targets \code{disk_20}, \code{pair_20},
+    \code{pair_50}, and \code{pair_100}.}
+  \label{tab:hessian:contrast-linear}
+\end{table}
+
+Sampled along the path, none of the misfits rises, so no case is cycle-skipped on its way to
+the truth. None is near linear either (\cref{tab:hessian:contrast-linear}), the disk of
+\cref{sec:hessian:setup} included, whose Born error is 0.94. Through \qty{200}{m} of $\vs$
+20\% low its S wave arrives \qty{29}{ms} late, a large part of a period at 10--\qty{25}{Hz}.
+From every side the Gauss--Newton curvature is 1.25, 2.2, and 5.4 times the path's as the two
+disks' contrast grows. The full Hessian comes within 18\% and 3\% of it at the first two
+contrasts, and falls 44\% short at the third.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Survey, contrast & Method & Misfit & $\vp$ error & $\vs$ error & $\rho$ cross-talk \\
+    \midrule
+    Every side, 50\% & L-BFGS & \num{1.3e-5} & 0.247 & 0.270 & 0.083 \\
+    & Gauss--Newton & \num{7.5e-5} & 0.331 & 0.292 & 0.098 \\
+    & full Newton & \num{1.2e-4} & 0.357 & 0.308 & 0.130 \\
+    \addlinespace
+    Every side, 100\% & L-BFGS & \num{1.9e-5} & 0.261 & 0.295 & 0.129 \\
+    & Gauss--Newton & \num{1.0e-4} & 0.307 & 0.323 & 0.127 \\
+    & full Newton & \num{6.8e-4} & 0.372 & 0.348 & 0.137 \\
+    \addlinespace
+    Top, 50\% & L-BFGS & \num{7.6e-4} & 0.790 & 0.694 & 0.303 \\
+    & Gauss--Newton & \num{4.0e-3} & 0.905 & 0.860 & 0.264 \\
+    & full Newton & \num{5.7e-3} & 0.958 & 0.857 & 0.247 \\
+    \addlinespace
+    Top, 100\% & L-BFGS & \num{1.0e-3} & 0.924 & 0.860 & 0.302 \\
+    & Gauss--Newton & \num{5.0e-3} & 0.960 & 0.931 & 0.239 \\
+    & full Newton & \num{6.4e-3} & 0.972 & 0.932 & 0.232 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The two disks after 250 gradient runs a shot of each method, with the misfit
+    relative to the start's and the scores within \qty{200}{m} of the centre, as in
+    \cref{tab:hessian:equal}. The Newton methods' rows hold their models at the step nearest
+    that work, between 238 and 259. From the research log's entry of 2026-12-23, which
+    \code{just in hessian-contrast <survey>_pair_<contrast>_<method>} reproduces with the
+    surveys \code{edges} and \code{top}, the contrasts \code{50} and \code{100}, and the methods
+    \code{lbfgs}, \code{gn}, and \code{newton}. A case takes 3.6--3.7 hours on one thread from
+    the top, and 11.5--21 hours from every side.}
+  \label{tab:hessian:contrast}
+\end{table}
+
+\Cref{tab:hessian:contrast} gives the models at equal work. L-BFGS reaches Gauss--Newton's last
+misfit at 86--120 gradient runs a shot, and full Newton's at 56--90. The Hessian's steps leave a
+few per cent less $\rho$ for the misfit they reach. From every side at 100\%, L-BFGS's
+cross-talk at Gauss--Newton's last misfit is 0.131, against Gauss--Newton's 0.127. From the top
+the cross-talk follows how far $\vs$ has moved, whichever method moves it.
+
+The full Hessian's indefiniteness hurt full Newton. In three of the four cases its first inner
+solves met negative curvature after three to nine products, and the steps were cut to the
+largest change allowed. Their quadratic models promised up to 11 times the fall they got.
+Gauss--Newton's first steps from every side fell up to 56\% further than it predicted, as its
+curvature is too large. Most inner solves of both methods used all ten products, so their steps
+fall short of Newton's step, and L-BFGS's cheap steps go further for the work.
+
+The two Hessians part at the start and meet at the end. At 100\% from every side, the full
+Hessian's $\vp$ diagonal at the disks is 2.7--2.8 times Gauss--Newton's at the start. Its
+$\vs$--$\rho$ correlation there is $-0.07$ and $-0.16$, against 0.58. At the last models of
+L-BFGS and Gauss--Newton the two agree to 2\%.
+
+So the verdict of \cref{sec:hessian:models} holds where the waves scatter many times, at these
+contrasts. Here too the Hessian is worth more as a probe of the coupling than as a way to the
+model. We have not tested a pair five to thirteen times as fast, up to the contrast of
+\citeauthor{metivier2013}. Nor have we tested a truncated Newton method which follows negative
+curvature instead of stopping at it.
+
+\subsection{The diagonal as a preconditioner}
+\label{sec:hessian:diagonal}
+
+With the top held fixed, the Gauss--Newton Hessian's diagonal preconditions worse than the
+illumination does. On a small sphere like the example of \cref{tab:benchmarks:models}, five
+iterations of L-BFGS leave an error of \qty{101}{\percent} of the anomaly in its $\vs$,
+against \qty{85}{\percent} with the illumination. With nothing fixed the diagonal fits the
+data best, but recovers the sphere no better.
+
+The illumination of \cref{sec:numerics:gradient} holds the source's side alone, and is the same
+for every parameter. The diagonal holds both sides, for each parameter
+\citep{fichtner2011hessian}. We estimate it from random probes. An adjoint source of
+independent random signs $\vect\xi$ gives $\mathrm{E}[(\tens J\T\vect\xi)^2] =
+\operatorname{diag}(\tens J\T\tens J)$ exactly \citep{bekas2007}, for one gradient run a shot
+and probe. With $n$ probes a node's estimate scatters by about $\sqrt{2/n}$ of its value, so we
+may smooth it within each parameter.
+
+The estimate takes the illumination's place in the preconditioner, divided by its largest value
+over all parameters, so that it also sets the parameters' shares. When it is \emph{balanced},
+it is divided by each parameter's own largest value, and only its shape differs from the
+illumination's. The
+survey has two forces \qty{30}{m} deep at \qty{12}{Hz}, recorded by three lines of receivers on
+the surface, and holds the top \qty{60}{m} fixed. The sphere, of radius \qty{40}{m} and
+\qty{115}{m} deep, has $\vp = \qty{2700}{m/s}$, $\vs = \qty{1500}{m/s}$, and $\rho =
+\qty{2300}{kg/m^3}$ in a background of 2400, 1300, and 2100.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Unknowns & Preconditioner & Misfit left & $\vs$ error & $\vp$ error & $\rho$ error \\
+    \midrule
+    $\vp$, $\vs$, $\rho$ & illumination & 6.6 & 85.4 & 100.3 & 79.8 \\
+    & 8 probes & 7.4 & 101.2 & 106.7 & 86.9 \\
+    & 8 probes, smoothed over \qty{10}{m} & 7.5 & 102.4 & 108.5 & 89.0 \\
+    & 8 probes, smoothed over \qty{20}{m} & 7.2 & 99.9 & 108.3 & 89.2 \\
+    & 16 probes, smoothed over \qty{10}{m} & 7.8 & 103.1 & 107.8 & 89.7 \\
+    & as above, water level \num{e-2} & 5.6 & 95.4 & 103.9 & 78.6 \\
+    & 8 probes, \qty{10}{m}, balanced & 6.5 & 102.3 & 100.6 & 87.3 \\
+    \addlinespace
+    $\vp$, $\vs$ & illumination & 6.7 & 83.3 & 100.8 & \\
+    & 8 probes, \qty{10}{m} & 9.2 & 99.9 & 114.4 & \\
+    & 8 probes, \qty{10}{m}, balanced & 8.8 & 96.4 & 101.9 & \\
+    \addlinespace
+    $\vp$, $\vs$, nothing fixed & the source's side & 14.1 & 92.6 & 100.5 & \\
+    & both sides & 9.7 & 89.0 & 100.6 & \\
+    & 8 probes, \qty{10}{m} & 5.9 & 91.1 & 103.4 & \\
+    \bottomrule
+  \end{tabular}
+  \caption{The sphere after five iterations of L-BFGS with each preconditioner, as the misfit
+    left and the error in the sphere relative to its anomaly, in per cent. Where only $\vp$ and
+    $\vs$ are inverted, the sphere has the background's density. With nothing fixed, the
+    illumination of both sides adds the receivers' side, estimated from eight runs driven at
+    the receivers. The water level is the fraction of the largest value added at every node
+    before the division, \num{e-3} by default. From the research log's entry of 2026-11-27, which
+    \code{just in study gauss_newton_diagonal} reproduces.}
+  \label{tab:hessian:diagonal}
+\end{table}
+
+The diagonal does worse than the illumination in every case with the top held fixed
+(\cref{tab:hessian:diagonal}). It falls far faster with depth. From \qtyrange{60}{170}{m} deep
+it falls 940 times for $\vs$, 600 times for $\rho$, and 28 times for $\vp$, while the
+illumination falls 6.5 times. Unbalanced, it therefore gives $\vp$ a large share, though the
+data barely constrain $\vp$, and that share turns into cross-talk.
+
+Balanced, $\vp$ is back where the illumination leaves it, but $\vs$ is still not recovered. The
+diagonal's shape pushes the updates to the sphere's deep side and below, where the misfit is
+barely sensitive. More probes and smoothing change little, so the estimate's noise is not the
+cause, and a higher water level, closer to the illumination's flatness, helps. With nothing
+fixed the diagonal lowers the misfit most, to \qty{5.9}{\percent} against \qty{9.7}{\percent},
+without recovering the sphere better.
+
+The illumination therefore stays the default, and the diagonal is an option
+(\code{hessian_probes}). Against columns of the Hessian from differences of the gradient, the
+estimate is unbiased within its noise, which is about \qty{35}{\percent} a node with 16 probes.
+So the diagonal is right, and it is its shape which does not suit L-BFGS on this survey.
 
 \subsection{Wells instead of the surface}
 \label{sec:hessian:transmission}
@@ -541,7 +770,7 @@ its columns and in the posterior of \cref{sec:error-bars}, but does not undo it.
 The coupling of $\vs$ and $\rho$ in \cref{tab:hessian:coupling} belongs to the survey, not to
 the disk. Put the disk between two wells, and the Gauss--Newton block at its centre
 correlates them at \htp{crosswell}{20_start_gn_vs_rho}, against \hdt{20_start_gn_vs_rho} from
-the top. With no more data than the top's, the wells also recover the disk's speeds far
+the top at the same contrast. With no more data than the top's, the wells also recover the disk's speeds far
 better.
 
 We add two surveys on the same disk, grid, start, and inversion (\cref{fig:hessian:wells}).
@@ -839,16 +1068,184 @@ same pattern, the VSP's coupling of $\vs$ and $\rho$ in \cref{tab:hessian:wells-
 
 \paragraph{The second-order part.} The full Hessian at the start is indefinite at the disk for
 both well surveys. The crosswell's diagonals of $\vs$ and $\rho$ are negative at all four
-points, at most \htp{crosswell}{20_start_full_vs_diagonal_max} and
-\htp{crosswell}{20_start_full_rho_diagonal_max}, where Gauss--Newton's are positive. The VSP's turn negative at some of them, down to
-\htpT{vsp}{20_start_full_vs_diagonal_min} for $\vs$. Waves
-that pass through the disk overlap the residual in time all the way across. So the
+points, from \htp{crosswell}{20_start_full_vs_diagonal_min} to
+\htp{crosswell}{20_start_full_vs_diagonal_max} for $\vs$ and from
+\htp{crosswell}{20_start_full_rho_diagonal_min} to
+\htp{crosswell}{20_start_full_rho_diagonal_max} for $\rho$. Gauss--Newton's are positive, at
+\htp{crosswell}{20_start_gn_vs_diagonal_min} to \htp{crosswell}{20_start_gn_vs_diagonal_max}
+and \htp{crosswell}{20_start_gn_rho_diagonal_min} to
+\htp{crosswell}{20_start_gn_rho_diagonal_max} in the same units. The VSP's turn negative at
+some of them, down to \htpT{vsp}{20_start_full_vs_diagonal_min} for $\vs$.
+
+Waves that pass through the disk overlap the residual in time all the way across. So the
 second-order part stays large until the model fits, as it did from every side at
 \qty{20}{\percent}.
 
 So what the Hessian says about cross-talk depends on the survey, and it says so before any
 inversion runs. Reflected and sideways-scattered waves tie $\vs$ to $\rho$, and transmitted
 waves do not. \Cref{sec:error-bars:wells} reads the same surveys' error bars.
+
+\subsection{Under a free surface, under water, and in other unknowns}
+\label{sec:hessian:surveys}
+
+No choice of unknowns takes density apart from the speeds on every survey. The impedances take
+it apart from the top, where $I_s$ and $\rho$ correlate at $-0.22$ against 0.84 for $\vs$ and
+$\rho$, at the start for the disk at 20\%. From the crosswell survey they couple it most, at
+$-0.88$ against 0.09.
+
+Marine data come with a free surface and water, while every survey so far absorbed on all
+sides. We add two surveys of the disk at 20\%. The first is the top survey under a free surface
+\qty{50}{m} above its line. The second puts \qty{255}{m} of water under the free surface, with
+explosions \qty{10}{m} down and receivers on the seabed, \qty{555}{m} above the disk's centre.
+Both turn off the side layers' plain damping, which reflects waves trapped under a free surface
+(\cref{fig:benchmarks:loh1-sponge}).
+
+The inversion can also take the impedances $I_p = \rho\vp$ and $I_s = \rho\vs$ with $\rho$, or
+the Lamé parameters $\lambda$, $\mu$, and $\rho$, as its unknowns. Each family's unknowns are
+the relative changes of its parameters, while the model stays $\vp$, $\vs$, and $\rho$. A block
+in a family comes from Born runs of that family's own bumps, so it needs no chain rule and is
+exact in any model. At the homogeneous start the Gauss--Newton blocks agree with the
+velocities' through the chain rule, to \num{3e-9}.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{S speed, impedance, or modulus} & \multicolumn{3}{c}{P speed,
+      impedance, or modulus} \\
+    \cmidrule(lr){2-4} \cmidrule(l){5-7}
+    Survey & $\vs$--$\rho$ & $I_s$--$\rho$ & $\mu$--$\rho$ & $\vp$--$\rho$ & $I_p$--$\rho$
+      & $\lambda$--$\rho$ \\
+    \midrule
+    Top & 0.843 & $-0.218$ & 0.660 & 0.227 & $-0.007$ & 0.187 \\
+    Top under a free surface & 0.849 & $-0.119$ & 0.707 & 0.234 & $-0.017$ & 0.189 \\
+    Seabed & 0.784 & $-0.013$ & 0.803 & 0.412 & $-0.028$ & 0.352 \\
+    Every side & 0.595 & $-0.736$ & $-0.195$ & 0.119 & $-0.129$ & $-0.023$ \\
+    VSP & 0.580 & $-0.744$ & $-0.239$ & 0.082 & $-0.140$ & $-0.059$ \\
+    Crosswell & 0.088 & $-0.882$ & $-0.783$ & $-0.005$ & $-0.253$ & $-0.222$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The coupling with density at the disk's centre in three parametrisations, as
+    correlations in the Gauss--Newton Hessian's block at the start, for the disk at 20\%. The
+    velocities' columns of the absorbing surveys are those of
+    \cref{tab:hessian:wells-coupling}. From the research log's entries of 2026-12-22 and
+    2026-12-24, which \code{just in surveys <survey>_psf} reproduces with the surveys
+    \code{top}, \code{surface}, \code{seabed}, \code{edges}, \code{vsp}, and
+    \code{crosswell}.}
+  \label{tab:hessian:surveys-coupling}
+\end{table}
+
+Each family takes density apart from some surveys and not from others
+(\cref{tab:hessian:surveys-coupling}). The impedances do it for reflection, and make
+transmission worse. The velocities do the opposite.
+
+From the top and between the wells the Lamé parameters sit between the two, as follows from
+what each family holds fixed. A change of density moves $\vs$ as $\rho^0$ at a fixed $\vs$, as
+$\rho^{-1/2}$ at a fixed $\mu$, and as $\rho^{-1}$ at a fixed $I_s$. From every side and from
+the VSP the Lamé parameters couple density least.
+
+A free surface over the top survey changes the coupling little. Under water $\vp$ couples with
+$\rho$ nearly twice as much as from the top, 0.41 against 0.23. There the impedances take density
+apart almost entirely, and the Lamé parameters couple it most in shear, 0.80 against 0.78 for
+$\vs$. At the truth the disk moves the
+couplings, by up to 0.29 on the surveys from above and 0.09 on the others. The impedances
+still couple least from above, and most from every side, from the VSP, and between the
+wells.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lccccccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{Velocities} & \multicolumn{3}{c}{Impedances}
+      & \multicolumn{3}{c}{Lamé parameters} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(l){8-10}
+    Survey & $\vp$ & $\vs$ & $\rho$ & $\vp$ & $\vs$ & $\rho$ & $\vp$ & $\vs$ & $\rho$ \\
+    \midrule
+    Top & 0.680 & 0.715 & 0.473 & 0.780 & 0.795 & 0.382 & 1.236 & 1.066 & 0.956 \\
+    Top under a free surface & 0.640 & 0.640 & 0.341 & 0.768 & 0.709 & 0.340 & 1.253 & 1.102
+      & 1.007 \\
+    Seabed & 0.587 & 0.694 & 0.412 & 0.711 & 0.776 & 0.385 & 1.286 & 1.146 & 1.062 \\
+    Every side & 0.233 & 0.150 & 0.050 & 0.265 & 0.160 & 0.024 & 0.367 & 0.188 & 0.592 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The disk at 20\% after 200 iterations of L-BFGS in each parametrisation, scored in
+    $\vp$, $\vs$, and $\rho$ as in \cref{tab:hessian:equal}: the errors of the speeds and the
+    cross-talk into density. The velocities' rows of the top and every side are the models of
+    \cref{tab:hessian:after-lbfgs}. From the research log's entries of 2026-12-22 and
+    2026-12-24, which \code{just in surveys <survey>_20_lbfgs<family>} reproduces with the
+    surveys \code{top}, \code{surface}, \code{seabed}, and \code{edges}, and the families
+    left out, \code{_impedances}, or \code{_lame}.}
+  \label{tab:hessian:surveys-lbfgs}
+\end{table}
+
+The coupling at the start does not predict what L-BFGS makes of it
+(\cref{tab:hessian:surveys-lbfgs}). The impedances cost the speeds on every survey, $\vp$ by
+14--21\% and $\vs$ by 7--12\%. They halve density's cross-talk from every side, where they
+couple it more than the velocities do. Under water they take 7\% off it, though they hardly
+couple it at all, and under a free surface nothing.
+
+From the top the impedances fit the data better, and their own two parameters come closer to
+the truth than either speed, with errors of 0.655 and 0.625. The data fix the impedances there,
+and how each splits into speed and density stays the weak direction. A free surface over the top survey takes a quarter off density's cross-talk, 0.34
+against 0.47, at the same coupling, and we have not traced why. Under water $\vp$ comes closest,
+most likely because explosions in water send P waves alone, which convert at the seabed.
+
+The Lamé parameters turn away from the truth on the three surveys from above, and converge only
+slowly from every side. That says more about relative unknowns than about the coupling. The disk's $+20\%$ in $\vp$ and $-20\%$ in $\vs$ is $+204\%$ in $\lambda$ and $-36\%$ in $\mu$.
+Its unknowns therefore have ten times as far to go in $\lambda$. A disk which changes $\lambda$
+and $\mu$ by 20\% would test the coupling.
+
+\paragraph{Noise.} Noise in the data hurts once the inversion has fitted what the target makes,
+and how soon that comes depends on the survey. We add Gaussian noise, white in the band, at a
+level of each component's rms in each shot, from fixed seeds. The direct waves, the surface
+waves, or the water's reverberations set that rms. Next to the disk's own signal, 10\% is 0.14
+of the signal's rms from the top, 3.6 times it under a free surface, and 1.5 times it under
+water.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Survey & Noise & Share of the start's misfit & $\vp$ error & $\vs$ error
+      & $\rho$ cross-talk \\
+    \midrule
+        Top & none & & 0.680 & 0.715 & 0.473 \\
+    & 3\% & 0.2\% & 0.674 & 0.715 & 0.472 \\
+    & 10\% & 2\% & 0.675 & 0.719 & 0.471 \\
+    & 30\% & 16\% & 0.676 & 0.734 & 0.484 \\
+    \addlinespace
+    Every side & none & & 0.233 & 0.150 & 0.050 \\
+    & 3\% & 0.8\% & 0.231 & 0.153 & 0.066 \\
+    & 10\% & 8.4\% & 0.290 & 0.212 & 0.149 \\
+    & 30\% & 45\% & 0.688 & 0.477 & 0.401 \\
+    \addlinespace
+    Top under a free surface & none & & 0.640 & 0.640 & 0.341 \\
+    & 10\% & 93\% & 1.625 & 1.681 & 1.535 \\
+    \addlinespace
+    Seabed & none & & 0.587 & 0.694 & 0.412 \\
+    & 10\% & 69\% & 0.755 & 0.957 & 0.69 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The disk at 20\% after 200 iterations of L-BFGS on noisy data, scored as in
+    \cref{tab:hessian:equal}. The noise is a fraction of each component's rms in each shot, and
+    its share is that of its energy in the start's misfit. From the research log's entries of
+    2026-12-22 and 2026-12-24, which \code{just in surveys <survey>_20_lbfgs_n<level>}
+    reproduces.}
+  \label{tab:hessian:surveys-noise}
+\end{table}
+
+From the top, 3, 10, and 30\% leave the inversion where it was without noise
+(\cref{tab:hessian:surveys-noise}), as 200 iterations do not fit what the disk makes. From every
+side, at 10\%, the misfit reaches the truth's within about 20 iterations, yet the model goes
+on improving, $\vp$ to iteration 123 and $\vs$ to 98. At 30\% $\vs$ is best at iteration 30 and
+$\vp$ at 54, after which the model is lost to the noise. Under a free surface 10\% is 93\% of the start's misfit, and the disk is gone under
+what was fitted.
+
+Under water the misfit falls below the truth's at iteration 23, where $\vp$ and $\vs$ have barely
+moved. Stopping where the misfit meets the noise would keep the start, while $\vp$ goes on
+improving to iteration 141. So when to stop decides the result, and the misfit cannot say when.
+We should compare surveys at noise relative to the target's signal, and report the share of the
+start's misfit which is noise with every noisy inversion.
 
 \subsection{The Hessian between nodes}
 \label{sec:hessian:between-nodes}
@@ -863,10 +1260,12 @@ waves do not. \Cref{sec:error-bars:wells} reads the same surveys' error bars.
 \providecommand{\hbnsci}[2][2]{\valnum[round-mode=figures,round-precision=#1,
   exponent-mode=scientific]{hessian/between-nodes/#2}}
 
-Between the nodes of a column under a source, the exact Hessian of a homogeneous survey is
-its Gauss--Newton part to about \hbnpct[1]{plain_second_over_gauss_newton}. What is left sits
-on the diagonal, where it is the gradient times a constant, and it grows as the cells shrink.
-Where the residual is large, the second-order part outgrows the Gauss--Newton part. The
+Between the nodes of a column under a source, the entries of the exact Hessian of a
+homogeneous survey are those of its Gauss--Newton part to about
+\hbnpct[1]{plain_second_over_gauss_newton}. What is left sits on the diagonal, where it is the
+gradient times a constant, and it grows as the cells shrink. Summed along the change to the
+true model, these small entries still take most of the curvature away. Where the residual is
+large, the second-order part outgrows the Gauss--Newton part. The
 curvature along the true change then turns negative, and a Newton step has no minimum to go
 to.
 
@@ -880,8 +1279,8 @@ per column, and each part comes at its own scale. The entries agree with whole p
 \qty{1500}{m/s}$, $\vs = \qty{1000}{m/s}$ and $\rho = \qty{1000}{kg/m^3}$. A pressure source
 with a \qty{10}{Hz} Ricker wavelet sits \qty{30}{m} under the top, at the middle, and
 pressure receivers line that depth every \qty{10}{m}. The observed data come from a disc of
-radius \qty{200}{m} at the centre, \num{100} higher in each of $\vp$, $\vs$ and $\rho$, with
-its edge smoothed over \qty{30}{m}.
+radius \qty{200}{m} at the centre, \qty{100}{m/s} faster in $\vp$ and $\vs$ and
+\qty{100}{kg/m^3} denser, with its edge smoothed over \qty{30}{m}.
 
 The grid is 2D with a spacing of \valqty{hessian/between-nodes/spacing}{m}, absorbing layers
 surround the square, and the record is
@@ -891,8 +1290,8 @@ parameter, which makes \val{hessian/between-nodes/columns} columns. A second ver
 reflecting half-space \qty{20}{m} under the square, so that the wave crosses the disc twice
 before it is recorded.
 
-The parts can be checked against closed forms in 3D, where a point scatterer's field is
-known (\cref{sec:verification:full-space}). We take a coarser 3D version of the survey, at
+The parts can be checked against closed forms in 3D, where a point scatterer's Born field
+follows from the closed forms of the full space (\cref{sec:verification:full-space}). We take a coarser 3D version of the survey, at
 \valqty{hessian/between-nodes/coarse_spacing}{m} and \qty{5}{Hz}. There the Born gathers of
 the nodes from \valqty{hessian/between-nodes/coarse_closed_from}{m} down lie within
 \hbnp{coarse_born_vp_worst_percent}, \hbnp{coarse_born_vs_worst_percent} and
@@ -961,7 +1360,7 @@ the coarse grid can hold, and the misfit rises to \hbc{near_worst_percent}.
     \valqty{hessian/born-closed-form/node_depth}{m} down scatters to the receiver
     \valqty{hessian/born-closed-form/offset}{m} from the source, over the closed form's
     peak. The last shows each node's whole gather against the closed form down the column.
-    Above the dotted line the node lies within five nodes of the source and the receivers.
+        Left of the dotted line the node lies within five nodes of the source and the receivers.
     \source{hessian/born-closed-form}}
   \label{fig:hessian:born-closed-form}
 \end{figure}
@@ -1045,8 +1444,8 @@ It grows against the Gauss--Newton diagonal as the cells shrink, as \cref{tab:he
 and the right of \cref{fig:hessian:grids} show. In 2D a node's Born gather scales with its
 cell's area $h^2$, so $G_{aa}$ falls as $h^4$ and $S_{aa}/G_{aa}$ grows as $1/h^2$. A picture of the matrix
 therefore has a diagonal which depends on the grid. Matrices from different grids compare as
-densities: $g_a\,\Delta t/h^2$ for the gradient, $X_{ab}\,\Delta t/h^4$ between different
-nodes, and $S_{aa}\,\Delta t/h^2$ for a node with itself.
+densities: $g_a\,\Delta t/h^2$ for the gradient, $X_{ab}\,\Delta t/h^4$ for an entry of
+either part between different nodes, and $S_{aa}\,\Delta t/h^2$ for a node with itself.
 
 \begin{table}[htb]
   \centering\small
@@ -1070,17 +1469,17 @@ nodes, and $S_{aa}\,\Delta t/h^2$ for a node with itself.
 \end{table}
 
 \paragraph{Along the true change.} The matrix shows the Hessian between nodes, but a step
-moves many nodes at once. Along the change from the start to the true model, $\vect v$, the
-two quadratic models of the misfit differ much more than their entries do. With absorbing
+moves many nodes at once. Along the change from the start to the true model, $\Delta\vect m$,
+the two quadratic models of the misfit differ much more than their entries do. With absorbing
 layers, Gauss--Newton's quadratic has its minimum at \hbn{plain_towards_gauss_newton_minimum}
 of the way, the full Hessian's at \hbn{plain_towards_newton_minimum}, and the misfit itself at
 \hbn{plain_towards_measured_minimum}. The second-order part's entries are small, but summed
 over the disc they take most of the curvature away.
 
-Over the floor $\vect v^T\tens H\vect v$
-is negative, $\hbnsci{floor_towards_curvature}$ against
-$\vect v^T\tens G\vect v = \hbnsci{floor_towards_gauss_newton}$. The start then lies where
-the misfit curves down along $\vect v$, and a Newton step has no minimum to aim at.
+Over the floor $\Delta\vect m\T\tens H\,\Delta\vect m$ is negative,
+$\hbnsci{floor_towards_curvature}$ against $\Delta\vect m\T\tens G\,\Delta\vect m =
+\hbnsci{floor_towards_gauss_newton}$. The start then lies where the misfit curves down along
+$\Delta\vect m$, and a Newton step has no minimum to aim at.
 Gauss--Newton's quadratic stops at \hbn{floor_towards_gauss_newton_minimum} of the way.
 
 \begin{figure}[htb]
@@ -1098,14 +1497,14 @@ Gauss--Newton's quadratic stops at \hbn{floor_towards_gauss_newton_minimum} of t
       \nextgroupplot[title={Diagonal, over the floor}, xlabel={Depth (m)}]
       \addplot[solver] table[x=z, y=second] {\data/hessian/between-nodes/floor-diagonal.csv};
       \addplot[reference] table[x=z, y=minus_three_g_over_vp] {\data/hessian/between-nodes/floor-diagonal.csv};
-      \nextgroupplot[title={Along $\vect v$, absorbing layers}, xlabel={Step along $\vect v$},
+            \nextgroupplot[title={Along $\Delta\vect m$, absorbing layers}, xlabel={Step along $\Delta\vect m$},
         ylabel={Misfit over the start's}, ymin=-0.2, ymax=2, legend pos=north east,
         legend style={font=\footnotesize}]
       \addplot[only marks, mark=*, black] table[x=step, y=misfit] {\data/hessian/between-nodes/plain-towards.csv};
       \addplot[vrorange, densely dashed] table[x=step, y=gauss_newton] {\data/hessian/between-nodes/plain-towards.csv};
       \addplot[vrgreen, solid] table[x=step, y=newton] {\data/hessian/between-nodes/plain-towards.csv};
       \legend{Measured, Gauss--Newton, Full}
-      \nextgroupplot[title={Along $\vect v$, over the floor}, xlabel={Step along $\vect v$},
+            \nextgroupplot[title={Along $\Delta\vect m$, over the floor}, xlabel={Step along $\Delta\vect m$},
         ymin=-0.2, ymax=2]
       \addplot[only marks, mark=*, black] table[x=step, y=misfit] {\data/hessian/between-nodes/floor-towards.csv};
       \addplot[vrorange, densely dashed] table[x=step, y=gauss_newton] {\data/hessian/between-nodes/floor-towards.csv};
@@ -1124,8 +1523,9 @@ column of fixed depths, with one thing changed at a time, as densities. On the
 \qty{10}{m} grid the gradient, the Gauss--Newton part and the second-order part between
 nodes lie within \hbnpct{trial_h10_gradient}, \hbnpct{trial_h10_gauss_newton} and
 \hbnpct{trial_h10_second_apart} of the \qty{2.5}{m} grid's. The differences fall by about
-four or five for each halving of the spacing, so they are second order. A difference from
-the \qty{2.5}{m} grid should fall as $h^2 - (\qty{2.5}{m})^2$, since that grid has an error
+four or five for each halving of the spacing, so they are second order.
+
+A difference from the \qty{2.5}{m} grid should fall as $h^2 - (\qty{2.5}{m})^2$, since that grid has an error
 of its own. This predicts a fall of \num{4.2} from \qty{20}{m} to \qty{10}{m} and of
 \num{5} from \qty{10}{m} to \qty{5}{m}. The left of \cref{fig:hessian:grids} shows the
 gradient and the second-order part following it closely. The Gauss--Newton part falls a
@@ -1135,8 +1535,9 @@ at the wavelet's peak frequency.
 At \qty{32}{Hz} the \qty{10}{m} grid fails. It carries nothing above $v/2h$, which is
 \qty{75}{Hz} for P and \qty{50}{Hz} for S, inside the wavelet's band. The residual is then \hbn{residual_f32_h10_over_h2_5} times the
 \qty{2.5}{m} grid's, mostly the difference of two runs' numerical errors. The second-order
-part between nodes has a cosine of \hbn{trial_f32_h10_second_apart_cosine} with the \qty{2.5}{m} grid's. On the
-\qty{5}{m} grid the cosine is \hbn{trial_f32_h5_second_apart_cosine}.
+part between nodes has a cosine of \hbn{trial_f32_h10_second_apart_cosine} with the
+\qty{2.5}{m} grid's. On the \qty{5}{m} grid the cosine is
+\hbn{trial_f32_h5_second_apart_cosine}.
 
 Rigid walls instead of absorbing layers turn every entry into an interference pattern. With
 walls two nodes outside the square and a record of
@@ -1163,7 +1564,7 @@ Hessian therefore needs layers which are checked to absorb.
   \caption{How far the matrix moves when one thing changes, as the relative difference of
     the densities from the matrix it is compared with, or as a multiple of its size: the gradient on the column, the
     Gauss--Newton part, and the second-order part between nodes at least two apart, with the
-    cosine of the last pair. The column runs from
+    cosine between the two second-order parts. The column runs from
     \valqty{hessian/between-nodes/trial_column_from}{m} to
     \valqty{hessian/between-nodes/trial_column_to}{m} every
     \valqty{hessian/between-nodes/trial_column_step}{m}, the wavelet is \qty{10}{Hz} unless
@@ -1232,14 +1633,18 @@ Hessian therefore needs layers which are checked to absorb.
 \providecommand{\hin}[2][0]{\valnum[round-mode=places,round-precision=#1]{hessian/inclusion/#2}}
 \providecommand{\hinp}[2][0]{\valqty[round-mode=places,round-precision=#1]{hessian/inclusion/#2}{\percent}}
 
-\paragraph{Between nodes.} Away from the diagonal the second-order part is
-$\tens B + \tens B\T$ alone, since $\tens L$ vanishes there. It is the wave scattered at one
-node and then at the other, weighed against the residual (\cref{sec:theory:hessian}). Its
-pattern shows most clearly for a small inclusion in place of the disc, a Gaussian
+\paragraph{Between nodes.} Between nodes at least two apart the second-order part is
+$\tens B + \tens B\T$ alone, since $\tens L$ couples a node only with itself and its
+neighbours. It is the wave scattered at one node and then at the other, weighed against the
+residual (\cref{sec:theory:hessian}).
+
+Its pattern shows most clearly for a small inclusion in place of the disc, a Gaussian
 \valqty{hessian/inclusion/inclusion_width}{m} wide at a depth of
-\valqty{hessian/inclusion/inclusion_depth}{m} below the source (\cref{fig:hessian:inclusion}).
-The residual is then the inclusion's echo. An entry is large only where a path through both
-nodes arrives together with that echo.
+\valqty{hessian/inclusion/inclusion_depth}{m}, under the source (\cref{fig:hessian:inclusion}).
+We run it with \qty{8}{Hz} and \qty{32}{Hz} Ricker wavelets, on grids of \qty{10}{m} and
+\qty{5}{m}, and quote the \qty{5}{m} grid at \qty{8}{Hz} unless we say otherwise. The residual
+is then the inclusion's echo. An entry is large only where a path through both nodes arrives
+together with that echo.
 
 So the pattern is made of lines, the inclusion's row and column of the matrix, each from the
 shallowest node down to the inclusion. Of the second-order part's sum of squares between

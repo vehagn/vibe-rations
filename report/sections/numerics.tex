@@ -372,16 +372,20 @@ a fixed fraction of a cell in one step.
 The fourth and fifth columns of \cref{tab:numerics:orders} give the limit for each order.
 At order 2 in 2D we recover the $1/\sqrt2$ of \citet{virieux1986}, and at order 4 the
 $0.606$ of \citet{levander1988}. In 3D at order 4 we recover the $6/(7\sqrt3) = 0.495$ of
-\citet{moczo2000}. A run takes a fixed fraction of the limit, \code{[time] courant}, which
+\citet{moczo2000}.
+
+A run takes a fixed fraction of the limit, \code{[time] courant}, which
 is \val{numerics/stencils/courant} by default. At order \val{numerics/stencils/order} on a
-cubic grid the fastest wave then crosses \val{numerics/stencils/courant3d_used} of a cell
-per step.
+cubic grid with Taylor coefficients the fastest wave then crosses
+\val{numerics/stencils/courant3d_used} of a cell per step. With the optimised coefficients of
+\cref{sec:numerics:optimised} it crosses a little less.
 
 \begin{table}[htb]
 \centering\small
 \caption{Each order at a glance, for Taylor coefficients on a grid of equal spacings $h$.
-  The columns give the reach of the stencil, $\sum\lvert c_n\rvert$, and the largest stable
-  $\vp\dt/h$ in 3D and in 2D from \eqref{eq:numerics:cfl}. The sixth column is the number of
+  The columns give the stencil's half-length $L$, the sum $\sum\lvert c_n\rvert$ which sets
+  its response to the shortest wave, and the largest stable $\vp\dt/h$ in 3D and in 2D from
+  \eqref{eq:numerics:cfl}. The sixth column is the number of
   points per wavelength at which the phase speed of every longer wave is within
   \qty{0.1}{\percent} in every direction, once the time error is removed. The last two
   columns are the points per shortest wavelength below which the solver warns. The sixth
@@ -468,7 +472,8 @@ is the slowest wave of the model at the highest frequency of the source. The sol
   \label{eq:numerics:sampling}
 \end{equation}
 points per shortest wavelength. Here $v_{\min}$ is the slowest S speed, or the slowest P
-speed in a fluid, and $f_0$ is the dominant frequency of the source. The solver reports
+speed in a fluid. Of the grid spacings, $h_{\max}$ is the largest, and $f_0$ is the dominant
+frequency of the source. The solver reports
 $N_{\min}$ on the \code{accuracy} line of \code{vibe-rations check}.
 
 An error of the phase speed accumulates with distance. After $D$ wavelengths a wave is out
@@ -488,9 +493,10 @@ and \citet{dablain1986} that higher orders pay for themselves.
 
 The coefficients of the stencil need not be Taylor's. At order 8, coefficients optimised for
 the waves of the run cut the largest phase error by a factor of
-\val{numerics/stencils/o8_gain}, at the price of a time step
-\val{numerics/stencils/o8_sum_ratio_percent}\% shorter. We first say what a run asks of
-the coefficients, before we state our design and compare it with Taylor's.
+\val{numerics/stencils/o8_gain}. The price is that their magnitudes sum to
+\val{numerics/stencils/o8_sum_ratio_percent}\% more, which shortens the stable time step in
+proportion. We first say what a run asks of the coefficients, before we state our design and
+compare it with Taylor's.
 
 Taylor coefficients make the stencil as accurate as possible for the \emph{longest} waves,
 $\xi \to 0$. A run needs something else, though. It needs an error which is small for every
@@ -536,9 +542,9 @@ make every wave worse.
 \Cref{tab:numerics:optimised} compares the result with Taylor coefficients. At order 8 the
 largest phase error falls from \valnum{numerics/stencils/o8_taylor_error} to
 \valnum{numerics/stencils/o8_optimised_error} per node, a factor of
-\val{numerics/stencils/o8_gain}, and the gain grows with the order. The price is a time step
-which is \val{numerics/stencils/o8_sum_ratio_percent}\% shorter through
-\eqref{eq:numerics:cfl}.
+\val{numerics/stencils/o8_gain}, and the gain grows with the order. The price is a sum of
+magnitudes $\sum\lvert c_n\rvert$ which is \val{numerics/stencils/o8_sum_ratio_percent}\%
+larger, and by \eqref{eq:numerics:cfl} the stable time step is shorter in proportion.
 
 The dashed curves of \cref{fig:numerics:dispersion} show the trade. An optimised stencil is
 less accurate than a Taylor stencil for long waves, where both are far better than needed.
@@ -761,8 +767,10 @@ forward run hold to round-off, which
 \paragraph{What it costs.} The even mirror is not what the boundary condition says. The
 true $v_z$ has the slope $\partial_z v_z = -\lambda/(\lambda + 2\mu)\,(\partial_x v_x +
 \partial_y v_y)$ at the surface, so its even image has a kink there, and a long stencil
-differentiates across the kink. We should therefore expect the surface to be second-order
-accurate whatever the order of the stencil. This is what we see. The free surface is the
+differentiates across the kink. We should therefore expect the surface to be at best second-order
+accurate, whatever the order of the stencil, and we see less. Against Lamb's problem the misfit
+falls at an order of \vnum{lamb/mirror_order_least} to \vnum{lamb/mirror_order_most}, and a
+longer stencil does not change it. The free surface is the
 largest error of the solver for surface waves, and \cref{sec:verification:lamb} measures it
 against the closed-form solution of \citet{pekeris1955} for Lamb's problem.
 
@@ -1140,25 +1148,45 @@ smoothed along the way, and the fourth requirement of \cref{sec:theory:asks} hol
 round-off. The test \code{the_gradient_matches_finite_differences} compares the result with
 differences of the misfit, and \cref{sec:inversion-checks:adjoint} reports how closely they agree.
 
-\paragraph{Scale.} The discrete misfit sums samples where the continuous misfit
-\eqref{eq:theory:misfit} integrates over time. A node also stands for a cell of volume $V$.
-The gradient of the solver at a node and the kernel of \eqref{eq:theory:dchi} there are
-therefore related as
+\paragraph{Scale.} The misfit \eqref{eq:theory:misfit} sums samples, where the continuous
+form behind the kernels of \eqref{eq:theory:dchi} would integrate the residual over time. A
+node also stands for a cell of volume $V$. The gradient of the solver at a node and the
+kernel there are therefore related as
 \begin{equation}
-  g = K\,\frac{V}{\dt} ,
+  g = K\,\frac{V}{\dt_{\mathrm s}} ,
   \label{eq:numerics:scale}
 \end{equation}
-up to the discretisation error. We use this relation when we compare gradients with
-closed-form kernels in \cref{sec:inversion-checks:kernels}.
+where $\dt_{\mathrm s}$ is the interval between the traces' samples, $\dt$ if they are
+recorded every step. The relation holds up to the discretisation error, and we use it when we
+compare gradients with closed-form kernels in \cref{sec:inversion-checks:kernels}.
 
 \paragraph{Illumination.} The pass which accumulates \eqref{eq:numerics:correlations} also
 sums the squared forward velocity at every node. An inversion divides the gradient by this
 \emph{illumination} as a preconditioner, after \citet{shin2001}.
 
+\paragraph{An iteration.} An iteration of L-BFGS is a backtracking line search along a
+direction, and the gradient where it ends. Each trial of the search is a forward run of every
+shot, and the gradient is a gradient run of every shot, which steps those forward runs again.
+L-BFGS scales the direction by the pairs of past steps and gradient changes that it keeps. A
+step so scaled is nearly always taken whole at the first trial. The solver therefore makes that
+trial the gradient run itself, whose misfit is that of the forward run.
+
+Over 28 small inversions a scaled step was taken whole at the first trial in 66 of 68 line
+searches. A stage's first step, the gradient scaled to a set largest change, was taken in 8
+of 31. It is therefore still tried with forward runs, as is every step after a scaled one
+which the search shortened. Counted in forward runs, the rule saves \qty{7}{\percent} of the
+work over the 28. Where every stage has four iterations or more and no scaled step is shortened,
+it saves \qtyrange{9}{14}{\percent}.
+
+The models are the same, bit for bit, which the test
+\code{a_first_trial_as_the_gradient_run_changes_the_runs_and_nothing_else} checks. The
+numbers are from the research log's entry of 2026-12-22.
+
 \paragraph{In the code.} \file{src/gradient.rs} holds the gradient, where
 \code{correlate} accumulates the sums in double precision and \code{to_nodes} applies the
 chain rule. The command \code{vibe-rations gradient} writes the gradient for $\vp$, $\vs$,
-and $\rho$ of a configuration against observed traces.
+and $\rho$ of a configuration against observed traces. \file{src/inversion.rs} holds the
+inversion, whose \code{Inversion::iterate} makes the line search.
 
 \subsection{Forward field in reverse}
 \label{sec:numerics:reverse}
@@ -1178,8 +1206,12 @@ the question in 3D. The solver offers two ways round this, and a third for compa
   \label{fig:numerics:reverse}
 \end{figure}
 
-\paragraph{Checkpoints.} The forward run saves its whole state, nine arrays, every $k$
-steps. The adjoint run then works through the segments from last to first. Before each
+\paragraph{Checkpoints.} The forward run saves its whole state every $k$ steps. That is
+nine arrays of fields, besides the layers' memory, which is small since it lives in the
+layers alone. A medium which attenuates adds its mechanisms' memory
+(\cref{sec:attenuation:gradients}).
+
+The adjoint run then works through the segments from last to first. Before each
 segment it restores the checkpoint, replays the $k$ forward steps, and keeps their
 velocities, which is all that \eqref{eq:numerics:correlations} reads
 (\cref{fig:numerics:reverse}). This is the simplest form of the checkpointing of
@@ -1227,8 +1259,10 @@ round-off, which restarting each segment from a checkpoint resets. The tests
 bound it, and \cref{sec:inversion-checks:adjoint} reports what we measure.
 
 Inside the layers the rebuilt field means nothing, as for the adjoint field. An inversion
-rebuilds by default, and \code{vibe-rations gradient} replays checkpoints unless given
-\code{--reconstruct}.
+alone on a CPU rebuilds by default. On a card or spread over workers it replays checkpoints
+unless told to rebuild, and so does \code{vibe-rations gradient} unless given
+\code{--reconstruct}. A medium that attenuates always replays checkpoints
+(\cref{sec:attenuation:gradients}).
 
 \paragraph{Inside a surface.} The third way records the field on a closed surface one node
 wide and injects it into a time-reversed run, after \citet{aaker2020gji}, building on
@@ -1302,10 +1336,11 @@ transpose of the Born run, which the test
 \end{equation}
 starting from $\delta\tilde{\tens\sigma}^{N} = \delta\tens C\,\tilde{\tens\varepsilon}^{\,N}
 - \tens C\,\tens W_\sigma^{-1}\,\delta\vect r_\sigma^{N}$. It is the adjoint step again
-with two kinds of source, as in \eqref{eq:theory:secondadjoint}. The change of the
-residuals, $\delta\vect r$, comes from the samples of the Born run. For the least-squares
-misfit it is those samples themselves. The other two sources are the adjoint field scattered
-by the model change, in the same way as the Born run scatters the forward field.
+with two kinds of source, as in \eqref{eq:theory:secondadjoint}. The first is the change of
+the residuals, $\delta\vect r$, which comes from the samples of the Born run. For the
+least-squares misfit it is those samples themselves. The second, the last term of each line,
+is the adjoint field scattered by the model change, in the same way as the Born run scatters
+the forward field.
 
 \paragraph{The product.} We write the gradient of \cref{sec:numerics:gradient} as $\vect g =
 \tens T\,\vect S(\vect w, \tilde{\vect w})$. Here $\vect S$ stands for the sums
@@ -1328,7 +1363,8 @@ m$ in three runs. The test \code{the_hessian_product_is_the_gradients_derivative
 the full product with differences of the gradient.
 
 Two limits apply. The products are implemented for the least-squares misfit only. They also
-always replay checkpoints, whatever an inversion does for its gradients. In a trial with the
+always replay checkpoints, which hold the Born field beside the forward field, whatever an
+inversion does for its gradients. In a trial with the
 rebuilt field, the drift of \cref{sec:numerics:reverse} made the Gauss--Newton products
 measurably asymmetric, which the research log records.
 
@@ -1357,8 +1393,8 @@ One rule governs both, which is that every backend gives the same bits by defaul
 then does not depend on the number of threads, the vector unit, or the card which computed
 it. A faster backend can also be tested against the plain one with no tolerance.
 
-We know of two exceptions, namely an option on the command line and the driver of a card.
-This subsection describes both. It ends with what makes two machines give the same bits,
+We know of three exceptions, namely two options on the command line and the driver of a
+card. This subsection describes all three. It ends with what makes two machines give the same bits,
 which lets an inversion spread its shots over several of them.
 
 \paragraph{Single precision.} All fields are 32-bit floats, which halves the memory and the
@@ -1375,6 +1411,11 @@ baseline instruction set and once with AVX2, and the solver picks at run time. B
 do the same operations in the same order. In particular, neither fuses a multiplication and
 an addition into one rounding, since a fused multiply-add rounds differently.
 
+Each derivative of a row adds its $L$ pairs of terms in one pass, with the sum held in a
+register. The nearest pair comes first and the others follow outwards, as the GPU's kernels add
+them at a node. One pass in place of one per term takes 4--\qty{5}{\percent} off a step at order
+8, and 10--\qty{12}{\percent} at orders 12 and 16.
+
 The traces are therefore identical whatever the number of threads, the split into bands,
 and the copy of the loops. The tests
 \code{any_split_into_blocks_steps_the_same_bit_for_bit} and
@@ -1385,6 +1426,19 @@ A third copy of the loops does fuse a product into the sum it feeds, and it runs
 \code{run --fma} asks for it. Its results are close to the default's and no longer the same
 bits, so it is not the default. The test
 \code{the_fused_loops_stay_close_to_the_plain_ones} bounds the difference.
+
+\paragraph{Subnormal numbers.} Ahead of every first arrival the stencils' precursors climb from
+zero through the subnormal numbers, those below $1.2 \times 10^{-38}$ in single precision. An
+Intel CPU leaves each operation on one to microcode, 100 to 170 times slower. In
+\file{examples/layered.toml} up to \qty{4.4}{\percent} of all values are subnormal at once, all
+within its first 216 steps of 1666.
+
+The option \code{--flush-subnormals} sets the processor's flags which flush them to zero. It
+takes \qty{21}{\percent} off the explosion example's time and \qty{11}{\percent} off the layered
+one's. A flushed run is round-off away from the default, at $3 \times 10^{-7}$ and
+$3 \times 10^{-5}$ of the peak after those two runs, and no longer the same bits. The option is
+therefore off by default, and \file{run.json} records it. It applies only where the solver's own
+CPU does all the stepping, on x86-64 under Linux.
 
 \paragraph{A GPU.} With \code{run --gpu} the whole step runs on an NVIDIA GPU, with one
 thread per node. Staggered-grid schemes have run on GPUs for some time
@@ -1404,6 +1458,15 @@ On any machine, two tests compare it with the CPU's, namely
 \code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} and
 \code{an_inversion_on_the_kernels_is_the_cpus_bit_for_bit}. On a machine with a card,
 \code{a_gpu_makes_the_solvers_gradient_bit_for_bit} does the same on the GPU.
+
+With \code{gradient --gpu --reconstruct}, or \code{reconstruct = true} in an inversion, the
+card rebuilds the forward field from the band instead, with the band's records on the host.
+It takes the CPU's segments and steps back in the CPU's order, so its gradient is the CPU's
+rebuilt gradient bit for bit. The tests
+\code{a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit} and
+\code{a_gpu_rebuilds_the_solvers_gradient_bit_for_bit} check it, and
+\cref{sec:large:reverse} gives its memory. A medium which attenuates cannot be rebuilt, on
+the card or on the CPU.
 
 The Born run and the Hessian of \cref{sec:numerics:hessian} run on the card as well, both
 as products and as entries between nodes. An inversion with \code{--gpu} takes its Hessian
@@ -1449,7 +1512,7 @@ exactly, such as the square root \citep{goldberg1991}. The update loops themselv
 add, subtract, multiply, and divide.
 
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
-\file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
+\file{src/simd.rs}, which also flushes subnormal numbers when asked. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
 loops, and \code{VIBE_RATIONS_SIMD=fma} the fused ones. \file{src/cuda.rs} and
 \file{src/cuda/kernels.cu} hold the GPU backend. \file{src/cuda/replay.rs} holds the
 gradient on it, \file{src/cuda/hessian.rs} the Hessian, and \file{src/cuda/opencl.rs}
@@ -1488,6 +1551,7 @@ The Hessian on the GPU kernels and on the CPU & \code{the_hessian_on_the_kernels
 An inversion's shots on one worker and spread over several & \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} \\
 A 2D step and a 3D slab constant along $y$ & \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} \\
 The gradient for any checkpoint interval & \code{checkpoint_intervals_give_identical_gradients} \\
+An inversion whose first trials are gradient runs, and one without & \code{a_first_trial_as_the_gradient_run_changes_the_runs_and_nothing_else} \\
 \addlinespace
 \multicolumn{2}{@{}l}{\emph{To single-precision round-off}} \\
 Reciprocity of sources and receivers & \code{swapping_source_and_receiver_gives_the_same_trace} \\
@@ -1512,6 +1576,7 @@ sharp as the differences themselves. In single precision they carry round-off of
 so those tests bound the error from above and do not measure it. The dot-product test and
 the reciprocity test have no such limit, which makes them the sharpest checks we have.
 
-With the scheme in place, we can now turn to how well it does. \Cref{sec:verification}
-compares the solver with closed-form solutions, \cref{sec:inversion-checks} checks what an
-inversion relies on, and \cref{sec:benchmarks} compares the solver with published results.
+With the scheme in place, \cref{sec:large} first asks what a gradient costs in memory as
+the grid grows. We then turn to how well the scheme does. \Cref{sec:verification} compares
+the solver with closed-form solutions, \cref{sec:inversion-checks} checks what an inversion
+relies on, and \cref{sec:benchmarks} compares the solver with published results.

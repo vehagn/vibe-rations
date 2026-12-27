@@ -4,7 +4,7 @@
 \label{sec:inversion-checks}
 
 The identities which full waveform inversion rests on hold to the round-off of single
-precision. The adjoint run is the transpose of the forward run to
+precision, or to the error of the finite differences we check them against. The adjoint run is the transpose of the forward run to
 \vsci{identities/dot_product}, and reciprocity holds to \vsci{identities/reciprocity}. The
 gradient differs from the exact kernels of the wave equation by
 \vpct{kernels/S_coarse_fields_percent} for $\vs$, at
@@ -23,7 +23,7 @@ alike, and the Hessian the same bits.
 \toprule
 Check & Measure & Result & In \\
 \midrule
-\multicolumn{4}{@{}l}{\emph{Identities, to round-off}} \\
+\multicolumn{4}{@{}l}{\emph{Identities, to round-off or the differences' error}} \\
 Reciprocity & Difference & at most \vsci{identities/reciprocity} &
   \ref{sec:inversion-checks:reciprocity} \\
 The adjoint run as a transpose & Difference & at most \vsci{identities/dot_product} &
@@ -95,7 +95,7 @@ test failed by exactly a factor of two.
 The model has two layers with a sphere in them under a free surface, so that the material
 averaging and the mirror take part. One of the points lies on the surface. For every pair
 of points and every pair of components we run both ways and compare the traces.
-\Cref{tab:inversion-checks:reciprocity} gives the largest difference by model.
+\Cref{tab:inversion-checks:reciprocity} gives the largest difference by case.
 
 The last row of the table treats the surface with the slope of
 \cref{sec:verification:lamb} instead of the even mirror. The slope is linear in the fields
@@ -113,9 +113,46 @@ and does not depend on the model, so reciprocity should survive it, and it does.
   columns/order/.style={int detect, column name={Order}},
   columns/surface/.style={vr text, column name={Surface}},
   columns/pairs/.style={int detect, column name={Pairs}},
-  columns/difference/.style={vr power, column name={\multicolumn{1}{c}{Largest difference}}},
+    columns/difference/.style={vr power, column name={\multicolumn{1}{c}{Largest difference}}},
 ]{\data/verification/identities/reciprocity.csv}
 \end{table}
+
+\paragraph{Receiver gathers.} Reciprocity also turns ocean-bottom data into shots which an
+inversion can take. A line of ocean-bottom seismometers records thousands of airgun shots
+at a few tens of stations, as one gather per station and component. An inversion steps a
+run per shot, with the same receivers in each. Each station therefore becomes a source,
+and every airgun shot a receiver of pressure \citep[section~2.3]{aki2002}. The subcommand
+\code{gathers} makes a hydrophone's gather an explosion at its station, and a geophone's
+gather a force along its component.
+
+Two pairs must then hold in the scheme. A geophone's velocity against a force holds
+wherever the station is, to $3.4 \times 10^{-5}$ of the peak at most. A hydrophone's
+pressure against an explosion holds only where the bulk modulus is the same over the nodes
+which the explosion spreads over.
+
+On a node \qty{20}{m} into the rock it holds to
+$1.1 \times 10^{-6}$, scaled by the ratio of the two bulk moduli. Between nodes
+\qty{5}{m} above the seabed the explosion spreads over water and rock, and the traces
+differ by 11.6\% even at the best scale. The command therefore warns of a hydrophone
+between nodes, which should be moved to a node in the water.
+
+End to end, from gathers written as SEG-Y to the reciprocal run, the traces agree to
+$1.6 \times 10^{-6}$ of the peak for a hydrophone and $2.8 \times 10^{-6}$ for a geophone.
+That needs the pressure's own times. At sample $m$ a run's pressure is of the time
+$(m r + 1)\dt$, with $r$ steps between samples. The file \code{time.npy} gives the
+velocities' times instead, half a step earlier, so the command reads a gather half a step
+after them.
+
+The command also resamples the gathers with a sinc under a Kaiser window. Under a Hann
+window the same resampling moved a Ricker wavelet's amplitude by $3.5 \times 10^{-5}$. With
+the time error removed, the traces agree only to $2.5$--$5.2 \times 10^{-4}$ in 2D. The two
+runs end at different times, and the un-warp spreads each record's cut end over it
+(\cref{sec:numerics:tdt}).
+
+These numbers are from the research log's entry of 2026-12-22. The command
+\code{just in physics receiver_gathers} reproduces the end-to-end ones, and the entry
+describes the runs of the two pairs.
+
 
 \subsection{The adjoint, the gradient, and the Hessian}
 \label{sec:inversion-checks:adjoint}
@@ -152,7 +189,10 @@ self-adjoint, and the solver warns about receivers next to them.
 \begin{table}[htb]
 \centering\small
 \caption{The dot-product test \eqref{eq:inversion-checks:dot}: the relative difference of its
-  two sides, by case. \source{verification/identities}}
+  two sides, by case. The residuals are white or band-limited noise, \emph{Every} is how
+  many steps lie between two samples of the traces, \emph{Points} says where the sources and
+  receivers lie, and \emph{Steps} is the length of the run.
+  \source{verification/identities}}
 \label{tab:inversion-checks:dot}
 \pgfplotstabletypeset[
   columns={dimensions,order,walls,surface,signal,every,positions,steps,difference},
@@ -210,8 +250,8 @@ at $\epsilon/2$, which shows what the extrapolation removes.
 ]{\data/verification/identities/gradient.csv}
 \end{table}
 
-\paragraph{The rebuilt wavefield.} An inversion does not store the forward field. It
-rebuilds it backwards in time while the adjoint run proceeds
+\paragraph{The rebuilt wavefield.} An inversion alone on a CPU does not store the forward
+field by default. It rebuilds it backwards in time while the adjoint run proceeds
 (\cref{sec:numerics:reverse}). The rebuilt field retraces the run to
 \vsci{identities/rebuilt_wavefield} of the peak of each array. Its gradient differs from
 the replayed one by at most \vsci{identities/rebuilt_gradient}. The rows marked rebuilt in
@@ -359,7 +399,9 @@ The last two columns of the table are for a smooth change of the model. It is a 
 with a standard deviation of \qty{60}{m}, centred at the middle of the path. The columns
 give the error of the derivative of the misfit along that change, which is the number a
 line search uses. On the coarsest grid it is \vpct{kernels/S_coarse_along_percent} for
-$\vs$ and \vpct{kernels/P_coarse_along_percent} for $\vp$.
+$\vs$ against the exact kernel at the nodes, and
+\vpct{kernels/S_coarse_along_fields_percent} sampled alike. For $\vp$ both are
+\vpct{kernels/P_coarse_along_percent}.
 
 Note that the sampling matters for any comparison of gradients. Take a gradient for $\vs$
 and a kernel from theory, or from a code which keeps its model elsewhere. On a coarse grid
@@ -544,8 +586,9 @@ $2\times2$ matrix
     + w\,\langle \vect d - \vect d_{\text{obs}},\, \partial_{ij} \vect d\,\rangle ,
   \label{eq:inversion-checks:lamb}
 \end{equation}
-where the first term is the Gauss--Newton part and the second the second-order part. We
-build the same matrix from the solver's traces in two ways. The first takes extrapolated
+where the first term is the Gauss--Newton part and the second the second-order part.
+
+We build the same matrix from the solver's traces in two ways. The first takes extrapolated
 central differences of the traces, with the time step, the layers and the operator held.
 The second takes the Born run and the Hessian's products. We run it on grids of
 \qty{10}{m} and \qty{5}{m} with the even mirror, and on the \qty{5}{m} grid with the slope.
@@ -571,8 +614,11 @@ The second-order part is less forgiving. Against Pekeris's data the residual hol
 solver's error in the traces as well as the change of the model. On the \qty{5}{m} grid the
 solver's residual is \vpct{lamb-hessian/residual_h5_percent} of the data, against the
 closed form's \vpct{lamb-hessian/pekeris_residual_percent_most}, and its error in the
-traces is a fair part of that. Over the three grids the second-order entries are then off
-by up to \vpct{lamb-hessian/second_percent_most}. The whole entry suffers where the
+traces is a fair part of that. Over the three cases, the two grids with the mirror and the
+finer with the slope, the second-order entries are then off by up to
+\vpct{lamb-hessian/second_percent_most}.
+
+The whole entry suffers where the
 second-order part is a large share of it. For the speeds and the density together the share
 is \vpct{lamb-hessian/second_share_percent_most}, and on the \qty{10}{m} grid that entry is
 off by \vpct{lamb-hessian/whole_percent_most}. With the solver's own data for the
@@ -582,7 +628,7 @@ Gauss--Newton part's error.
 
 The Born run agrees with the solver's own derivative to \vsci{lamb-hessian/born_least}
 to \vsci{lamb-hessian/born_most}, and the products with the entries from differences to
-\vsci{lamb-hessian/product_most}. That is not the round-off of
+\vsci{lamb-hessian/product_most}. That is coarser than the agreement in
 \cref{tab:inversion-checks:born,tab:inversion-checks:hessian}. A uniform change also fills
 the absorbing layers, and there the Born run's stress sources lack the layers' memory
 terms. An inversion keeps its unknowns outside the layers, where both are exact.
@@ -642,7 +688,7 @@ experiment checks them on a card.
 forward runs are the explosion of \cref{sec:usage:explosion}, the layered example, and the
 2D run of \cref{sec:usage:plane}. The gradient and the inversion are those of
 \cref{sec:usage:gradient,sec:usage:inversion}. Both replay the forward field from
-checkpoints, since that is what the GPU does.
+checkpoints, on the CPU too, since that is what a GPU does unless told to rebuild it.
 
 The inversion is the hardest of the five. It takes
 \val{verification/gpu/inversion_iterations} iterations, and each starts from the model of
@@ -662,8 +708,10 @@ Through OpenCL the same card names itself as follows, and the lines after it are
 
 \begin{table}[htb]
 \centering
-\caption{Runs on the CPU and on a GPU, compared byte for byte. The arrays are the traces,
-  the gradients, and the models which a run writes. The numbers are a gradient's misfit
+\caption{Runs on the CPU and on a GPU, compared byte for byte. The runs are the explosion
+  of \cref{sec:usage:explosion}, the tutorial's gradient and inversion, the layered example,
+  and the 2D run of \cref{sec:usage:plane}. The arrays are the traces, the gradients, and the
+  models which a run writes. The numbers are a gradient's misfit
   and an inversion's misfit, step, trials, and largest change at each iteration. The last
   two columns say whether all of them are the CPU's, through CUDA and through OpenCL.
   \source{verification/gpu}}
@@ -689,9 +737,12 @@ attenuation. The tests of the gradient and of the Hessian take a seventh model a
 full space which holds a sphere with quality factors of its own
 (\cref{sec:attenuation:gradients}).
 
-\Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which need
-a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
-the Born traces, the product, and both of its terms. A test of the Hessian between nodes
+\Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which
+compare a card's results with the CPU's, and \val{verification/gpu/tests_passed} of them
+pass. The library's four other tests on a card compare no bits. They check that fused
+multiply-adds stay close to the CPU's results, and that a card refuses what it cannot run.
+
+A test of a product compares the Born traces, the product, and both of its terms. A test of the Hessian between nodes
 compares every entry of its matrices. A test of a gradient rebuilt from the band
 (\cref{sec:numerics:reverse}) rebuilds the forward field in segments of seven steps. It
 takes the three elastic models alone, since a medium that attenuates is not rebuilt.
@@ -701,8 +752,8 @@ finds no card, or a card which does not keep the CPU's arithmetic.
 
 \begin{table}[htb]
 \centering
-\caption{The tests of the library which need a card, run on the GPU. Each compares what
-  it names with the CPU's result, bit for bit. \emph{Models} counts three small models,
+\caption{The tests of the library which compare a card's results with the CPU's, run on
+  the GPU. Each compares what it names with the CPU's result, bit for bit. \emph{Models} counts three small models,
   the same three with attenuation except for a rebuilt gradient, and for the gradient and
   the Hessian a sphere with quality factors of its own.
   \source{verification/gpu}}
@@ -731,11 +782,22 @@ and for a homogeneous half-space. There is no closed form for a heterogeneous 3D
 \Cref{sec:benchmarks} therefore compares the solver with published results for layered and
 complex models instead.
 
-An interface which dips or curves is sampled as a staircase, and we have not measured that
-error. Neither have we compared a fluid over a solid with a closed form. The water in the
-long run of \cref{sec:verification:energy} and in the gradient checks shows that such
-models are stable. It also shows that their gradients are exact, though not that their
+An interface which dips or curves has no closed form. \Cref{sec:verification:dipping}
+measures it in 2D against a grid of \qty{1.25}{m}, eight and four times finer than the
+grids it tests, with numbers from the research log. At a strong contrast the solver's flat
+layers average the cells, which that study found worse than band-limiting at every dip,
+though band-limiting needed a shorter time step there.
+
+We have not compared a fluid over a solid with a closed form either. The water in the long run
+of \cref{sec:verification:energy} and in the gradient checks shows that such models are
+stable. It also shows that their gradients are exact, though not that their
 waves are accurate.
+
+The receiver gathers of \cref{sec:inversion-checks:reciprocity} have not met field data
+yet. Three things are missing before they do. The misfit does not skip the shots a gather
+lacks or has dead, and no wavelet is estimated from the data. An inversion also holds
+every shot's observed traces, which for 75 stations of 2,500 shots each, \qty{60}{s} at
+\qty{4}{ms}, is \qty{10.5}{GiB}.
 
 The absorbing layers are measured in one geometry. At grazing incidence they return more,
 as the floors of \cref{sec:verification:convergence} show.

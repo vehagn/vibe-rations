@@ -4,19 +4,29 @@
 \label{sec:error-bars}
 
 With a prior and a noise level, the Hessian gives error bars and cross-talk, which no
-gradient-based optimiser states. On the disk the error bars hold once the inversion has
-converged (\cref{sec:error-bars:posterior}). Between wells they tell the
-parameters apart (\cref{sec:error-bars:wells}). Under LOH.1's free surface they grow with depth,
-and below its interface $\vp$ and $\rho$ trade (\cref{sec:error-bars:loh1}). On sections of
-Marmousi2 and Gullfaks a window's error bars need a halo of about \qty{1}{km}, density's
-most (\cref{sec:error-bars:sections}).
+gradient-based optimiser states. For a truth drawn from the prior, the error bars on the disk
+hold once the inversion has converged (\cref{sec:error-bars:posterior}). L-BFGS's error on the
+disk itself lies far outside them, since the prior all but rules out its sharp edge.
+
+We also test them against many truths drawn from the prior, with noise as a fraction of the whole
+survey's rms. From \qty{10}{\percent} such noise up they cover the errors at least as often as
+they claim (\cref{sec:error-bars:calibration}). Between wells they tell the parameters apart
+(\cref{sec:error-bars:wells}). At \qty{10}{\percent} noise a free surface or water above the disk
+leaves the data about half the degrees of freedom they hold without
+(\cref{sec:error-bars:surveys}).
+
+Under LOH.1's free surface the error bars grow with depth, and below its interface $\vp$
+correlates with $\vs$ and $\rho$. Under water they come out about half as wide in the rock's top kilometre,
+though at a noise level where the posterior is not firm (\cref{sec:error-bars:loh1}). On sections of Marmousi2 and Gullfaks a window's error bars need a
+halo of about \qty{1}{km}, density's most (\cref{sec:error-bars:sections}).
 
 This section takes up the second half of the question in \cref{sec:hessian}, the error
 estimates. We first take the linearised posterior on the disk of \cref{sec:hessian:setup},
-and test its error bars against the inversions' actual errors. We then take it from wells
-beside the disk. Next, we read the error bars
-by depth under LOH.1's free surface. Lastly, we take local error bars on sections of
-Marmousi2 and Gullfaks, where the whole posterior is out of reach.
+and test its error bars against the inversions' actual errors and against truths drawn from
+the prior. We then take it from wells beside the disk, and under a free surface and water above
+it. Next, we read the error bars by depth under LOH.1's free surface, and under water. Lastly,
+we take local error bars on sections of Marmousi2 and Gullfaks, where the whole posterior is
+out of reach.
 
 \subsection{Error bars and cross-talk on the disk}
 \label{sec:error-bars:posterior}
@@ -58,13 +68,14 @@ data and a Gaussian prior on the relative unknowns, the posterior is Gaussian to
 \end{equation}
 where $\tens{G}$ is the Gauss--Newton Hessian of the balanced L2 misfit at $\vect m$ and
 $\sigma^2 \tens{L} \tens{L}\T$ is the prior's covariance. We take $\tens{L}$ to smooth a white field on
-the whole grid by a Gaussian of width \qty{80}{m} and read it at the free nodes. The
+the whole grid by a Gaussian whose standard deviation is \qty{80}{m}, and read it at the free
+nodes. The
 prior is then a stationary field of standard deviation $\sigma = 0.1$, whose correlation
 falls to $1/e$ at \qty{160}{m}, about one S wavelength.
 
 The weight $c = N / \eta^2$ holds the noise. Here $\eta$ is the noise's rms relative to each component's, and $N$ counts the
-independent samples in the data's band up to \qty{25}{Hz}. Only $\sigma^2 c$ enters, so a
-level $\eta$ stands for every $\sigma / \eta$ alike. We try $\eta$ from \qty{1}{\percent}
+independent samples in the data's band up to \qty{25}{Hz}. Only $\sigma^2 c = N (\sigma / \eta)^2$ enters,
+so a result at one level holds for any prior and noise with the same ratio $\sigma / \eta$. We try $\eta$ from \qty{1}{\percent}
 to \qty{100}{\percent}.
 
 The prior is not a statement about the disk. It says which models we are willing to
@@ -85,12 +96,14 @@ at \hpd{edges-start}{start_rank} products from every side and \hpd{top}{start_ra
 the top, which is where both surveys stopped. The directions left out count as unresolved, so the error bars err
 large.
 
-That bound decides which noise levels we can trust. What the approximation leaves out is
-worth at most \hpd{edges-start}{start_100_left_out_dof} degrees of freedom at
-\qty{100}{\percent} noise from every side, against \hpd{edges-start}{start_100_dof} that
-it holds. At \qty{30}{\percent} the bound is \hpd{edges-start}{start_30_left_out_dof}, and at
-\qty{3}{\percent} it is useless. We therefore read the posterior at \qty{30}{\percent} and
-\qty{100}{\percent}, and treat the lower levels as bounds. The Gauss--Newton products are
+That bound decides which noise levels we can trust, and we call a level \emph{firm} where it
+lies below the degrees of freedom the data hold. From every side what the approximation leaves
+out is worth at most \hpd{edges-start}{start_100_left_out_dof} degrees of freedom at
+\qty{100}{\percent} noise, against \hpd{edges-start}{start_100_dof} that it holds. At
+\qty{30}{\percent} the bound is \hpd{edges-start}{start_30_left_out_dof} against
+\hpd{edges-start}{start_30_dof}, and at \qty{3}{\percent} it is useless, so only
+\qty{100}{\percent} is firm. We read the posterior at \qty{30}{\percent} as well, where its error
+bars err large, and treat the lower levels as bounds. The Gauss--Newton products are
 computed in single precision, so we expect directions whose curvature falls below about
 $10^{-6}$ of the largest to be lost in round-off at any noise level.
 
@@ -332,7 +345,8 @@ up to \hpd{drawn-edges}{drawn_10_left_out_dof} degrees of freedom.
 
 So the error bars bound
 the error of an inversion that has converged. For one that has not, they say only what the
-data could pin down.
+data could pin down. \Cref{sec:error-bars:calibration} tests them as a posterior should be
+tested, against many truths and with noise in the data.
 
 \newcommand{\hzrow}[4]{#1 & \hpp{#2}{#3_30_z_vp_target_rms} & \hpp{#2}{#3_30_z_vs_target_rms}
   & \hpp{#2}{#3_30_z_rho_target_rms} & \hpp{#2}{#3_100_z_vp_target_rms}
@@ -445,6 +459,160 @@ part of Marmousi2 would resolve of the order of ten thousand directions, and nee
 times as many products. There the posterior has to be local instead, read
 from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from a few
 columns, as in \cref{sec:hessian:columns}.
+
+\FloatBarrier
+\subsection{Calibrating the error bars}
+\label{sec:error-bars:calibration}
+
+Over truths drawn from the prior, with seeded noise, the error bars from the top cover the
+errors as often as they claim at \qty{30}{\percent} and \qty{10}{\percent} noise.
+At \qty{3}{\percent} the errors along the directions the data pin down best are 1.17 times the
+claimed standard deviation, until the posterior is linearised at its own mean. From every side
+those directions' error bars hold, but the ones in the middle of the spectrum are up to 1.27
+times too wide. Only a test along the eigenvectors shows either fault.
+
+The test of \cref{sec:error-bars:posterior} compared an L-BFGS model, made without the prior
+from data without noise, with error bars for noise those data never had. A calibration instead
+repeats the experiment the posterior describes, many times over \citep{talts2018}. We first
+describe one draw and the two tests, before we read the results from the top and from every
+side.
+
+\paragraph{A draw.} Each draw has a truth of its own, $\vect x = \sigma \tens{L} \vect z$ for a
+white $\vect z$, with $\sigma = 0.04$ and the prior's smoothing over \qty{80}{m}, as the drawn
+truth above. Its traces get Gaussian noise, white up to \qty{25}{Hz} and seeded by draw, shot,
+component, and receiver. The noise's rms is a level $\eta$ times the rms of the start's traces
+over the whole survey, fixed before any data are seen. Its levels are therefore not those of
+\cref{sec:error-bars:posterior}, which are fractions of each component's rms.
+
+The misfit is the plain L2 misfit, not the balanced one of \cref{sec:error-bars:posterior}. Its
+balancing weights come from the observed traces, so with them the noise would depend on the
+truth. A vertical force's $v_x$ along the line through it holds no direct wave, so it is nearly
+all the target's scattering. Its weight in a draw was a half to a fifth of the start's.
+
+The posterior's mean minimises $c\,\chi(\sigma \tens{L} \vect z) + \frac12 \|\vect z\|^2$, where
+$c$ is the weight the noise implies, and L-BFGS finds it in $\vect z$ to a Newton decrement of 1.
+The approximation is the start's, made once and kept for every draw. The plain misfit's
+Gauss--Newton Hessian at the start depends on neither the truth nor the noise. From the top it
+took 384 products and left out a trace of 0.45. At \qty{30}{\percent}, \qty{10}{\percent}, and
+\qty{3}{\percent} noise $\sigma^2 c$ is then 0.21, 1.9, and 21, and the data hold 23, 55, and 105
+degrees of freedom.
+
+\paragraph{Two tests.} Along each eigenvector $\vect u_i$ of the start's approximation, the
+scaled error of the posterior's mean $\bar{\vect z}$,
+\begin{equation}
+  \label{eq:error-bars:calibration}
+  t_i = \vect u_i\T (\bar{\vect z} - \vect z) \sqrt{1 + \sigma^2 c\, \mu_i} ,
+\end{equation}
+is a standard normal number if the error bars are right. We pool the $t_i$ of all draws into
+four bins by the data's share of their direction, $\sigma^2 c \mu_i / (1 + \sigma^2 c \mu_i)$.
+The mean square of $n$ such numbers lies within $1 \pm 1.96 \sqrt{2/n}$ with a probability of
+0.95. The second test counts the target's nodes whose error lies within one posterior standard
+deviation, which should be a share of 0.683.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llccccccc@{}}
+    \toprule
+    & & \multicolumn{4}{c}{Mean square of $t_i$, by the data's share}
+            & \multicolumn{3}{c}{\shortstack{Within one\\standard deviation}} \\
+    \cmidrule(lr){3-6} \cmidrule(l){7-9}
+    Survey & Noise & $< 0.1$ & 0.1--0.5 & 0.5--0.9 & $\geq 0.9$ & $\vp$ & $\vs$ & $\rho$ \\
+    \midrule
+    Top & 30\% & 0.96 & 0.95 & 0.84 & 0.66 & 0.76 & 0.68 & 0.61 \\
+    & 10\% & 0.97 & 0.90 & 1.10 & 0.93 & 0.75 & 0.74 & 0.60 \\
+    & 3\% & 0.93 & 1.03 & 0.99 & \textbf{1.36} & 0.84 & 0.86 & 0.58 \\
+    & 3\%, three draws & & & 1.11 & \textbf{1.39} & & & \\
+    & 3\%, at each mean & & & 1.04 & 0.96 & & & \\
+    \addlinespace
+    Top, \qty{5}{m} data & 30\% & 0.96 & 0.95 & 0.85 & 0.66 & 0.76 & 0.68 & 0.61 \\
+    & 10\% & 0.97 & 0.91 & 1.10 & 0.96 & 0.76 & 0.73 & 0.61 \\
+    & 3\% & 0.94 & 1.05 & 1.02 & \textbf{1.41} & 0.85 & 0.85 & 0.59 \\
+    \addlinespace
+    Every side & 30\% & 0.97 & \textbf{0.79} & 0.93 & 1.04 & 0.66 & 0.74 & 0.63 \\
+    & 10\% & 0.97 & \textbf{0.62} & \textbf{0.71} & 1.00 & 0.67 & 0.79 & 0.70 \\
+    & 10\%, three draws & 0.99 & \textbf{0.59} & \textbf{0.75} & 1.02 & 0.71 & 0.72 & 0.69 \\
+    & 10\%, at each mean & & & & 0.93 & 1.00 & 1.00 & 1.00 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The error bars against truths drawn from the prior, with seeded noise. The first four
+    columns pool the $t_i$ of \eqref{eq:error-bars:calibration} by the data's share of their
+    direction, and a mean square of $n$ of them should lie within $1 \pm 1.96\sqrt{2/n}$. Those
+    in bold lie outside it. The last three columns give the share of the target's nodes whose
+    error lies within one posterior standard deviation, 0.683 if the error bars are right. Seven
+    draws from the top and eight from every side, or the first three where named. The rows at
+    each mean take an approximation linearised at each draw's own mean, and the rows with
+    \qty{5}{m} data take observed traces from a grid of half the inversion's spacing. From the
+    research log's entries of 2026-12-23 and 2026-12-24, which
+    \code{just in posterior-calibration <case>} reproduces.}
+  \label{tab:error-bars:calibration}
+\end{table}
+
+\paragraph{From the top.} At \qty{30}{\percent} and \qty{10}{\percent} noise every bin lies
+within its range, the best-resolved directions' too (\cref{tab:error-bars:calibration}). The
+misfit at the truth exceeds its expectation by 113 on average, within the noise's own scatter of
+$\pm 314$. At the posterior's mean it lies below the truth's by the data's degrees of freedom, to
+within 20. So the mean fits as much of the noise as the posterior says it can, and no more.
+
+At \qty{3}{\percent} the start's Hessian claims too much along the directions the data hold nine
+tenths of. Their errors are 1.36 times the claimed variance, or 1.17 times the standard
+deviation, and every one of the seven draws shows it, at 1.07 to 1.78. The excess lies at ranks
+16 to 55, and from rank 56 on the error bars hold again. The mean's convergence is not the
+cause. A Newton decrement under 1 accounts for at most one unit of the $t_i$'s sum of squares,
+against an excess of 20 a draw.
+
+Linearised at each draw's own mean, the error bars hold at \qty{3}{\percent} too. The
+best-resolved directions' mean square is then 0.96, where the start's Hessian gave 1.39 on the
+same three draws. The two Hessians hardly differ in size. Along the start's first 55
+eigenvectors the mean's curvature is 0.88--1.38 of the start's, and the two subspaces share all
+but one or two directions.
+
+That small turn is enough. Where the data hold nine tenths of a direction, its claimed variance
+is a tenth to a hundredth of the prior's. A turn of a few per cent toward directions the data
+barely hold, each with the prior's variance, can then double it. The mean's approximation
+predicts errors of 1.38 times the start's claim along the best-resolved directions, against the
+1.39 observed.
+
+\paragraph{From every side.} The survey from every side holds 184 and 231 degrees of freedom at
+\qty{30}{\percent} and \qty{10}{\percent} noise, more than the top's at \qty{3}{\percent}. Yet its
+best-resolved directions' error bars hold from the start at both levels, at 1.04 and 1.00, and at
+each mean too. So the number of degrees of freedom does not say when the start's linearisation
+fails. We have not tested why the turn that spoilt the top's error bars does not show here. A
+turn of the same size would mix in a quarter as much, since $\sigma^2 c$ is 5.1 against 21.
+
+In the middle of the spectrum the error bars are too wide, and the errors smaller than they
+claim. At \qty{10}{\percent} the directions the data hold a tenth to nine tenths of have errors of
+0.79 and 0.84 times the claimed standard deviation. Every draw lies below 1 in both bins. A
+Nystr\"om approximation is a lower bound on the operator, so a direction where it claims $\mu$
+may hold $\mu + \delta$. The errors' variance is then $(1 + \sigma^2 c \mu) / (1 + \sigma^2 c
+(\mu + \delta))$ of the claim, which falls further as $\sigma^2 c$ grows.
+
+This approximation took the survey's cap of 768 products and left out a trace of 126, against
+0.45 from the top. Times $\sigma^2 c$, that bounds the degrees of freedom it misses at 71 at
+\qty{30}{\percent} and 642 at \qty{10}{\percent}. The approximations at each mean, of 128 products,
+leave out far more, and there every node's error lies within its claimed standard deviation.
+
+\paragraph{Node by node.} The second test is weak. The error fields are smooth, and the target
+holds only about six of the prior's correlation areas. So a draw's share within one standard
+deviation scatters by about $\pm 0.1$, and seven draws pin it down to $\pm 0.04$--$0.11$. That
+hides an excess of 1.17 in the standard deviation along a few dozen directions. Within two
+standard deviations lie \qtyrange{89}{100}{\percent} of the target's nodes in every case, against
+\qty{95.4}{\percent} for a Gaussian.
+
+\paragraph{Data from a finer grid.} Data from a grid of \qty{5}{m} change the results by no more
+than their scatter. At \qty{3}{\percent} the best-resolved directions give 1.41 against 1.36, and
+the other bins stay in range. The two grids' traces differ only within \qty{35}{m} of the
+sources, in the force's near field, which arrives before anything the target scatters. So this
+is no test of a model error the inversion could take for structure.
+
+\paragraph{What to quote with a posterior.} The test along the eigenvectors, not the degrees of
+freedom, decides when to linearise at the mean. It should therefore run beside any posterior we
+quote, with $\sigma^2 c$ times the left-out trace. Where that product is not small against the
+degrees of freedom, the error bars in the middle of the spectrum are upper bounds. Here they
+were up to 1.27 times too wide in standard deviation.
+
+\paragraph{The cost.} The start's approximation took 40 minutes from the top on four cores, and
+8 hours 20 minutes from every side on six threads. A draw then took 2 to 14 minutes, and one
+linearised at its own mean 20 to 90 minutes, most of it for its own approximation.
 
 \FloatBarrier
 \subsection{Error bars from wells}
@@ -571,8 +739,10 @@ narrow, by about half.
 \paragraph{Do the error bars hold?} L-BFGS's error lies far closer to the wells' error bars than
 to the top's. At \qty{100}{\percent} noise its rms over the disk is
 \htn{crosswell}{final_100_z_vs_target_rms} standard deviations for the crosswell's $\vs$,
-against \hpn{top}{final_100_z_vs_target_rms} from the top. Most of that is the wells' wider
-error bars, though. The disk's sharp edge still lies outside the prior smoothed over
+against \hpn{top}{final_100_z_vs_target_rms} from the top. The two surveys' error bars of
+$\vs$ over the disk are nearly the same, \htn{crosswell}{final_100_std_vs_target} and
+\hpn{top}{final_100_std_vs_target}, so the difference is L-BFGS's smaller error from the
+crosswell. The disk's sharp edge still lies outside the prior smoothed over
 \qty{80}{m}, so this tests the error bars no better than \cref{tab:error-bars:z} did.
 
 \paragraph{The recovered disk, predicted.} The posterior ranks the surveys as L-BFGS does. At
@@ -590,19 +760,92 @@ error bars, though. The disk's sharp edge still lies outside the prior smoothed 
 
 \FloatBarrier
 
+\subsection{Error bars under a free surface and under water}
+\label{sec:error-bars:surveys}
+
+At the same relative noise, a free surface or water over the top survey leaves the data far less
+to say about the disk. At \qty{10}{\percent} noise they hold 111 and 136 degrees of freedom,
+against 221 without, and at \qty{100}{\percent} 30 and 45 against 144. Under the free surface the
+loss is all the noise's. Under water the water itself costs more than its noise does.
+
+The surveys are those of \cref{sec:hessian:surveys}. The posterior is that of
+\cref{sec:error-bars:posterior}, at the homogeneous start, under the same prior and with 384
+products. Its noise is a fraction of each component's rms, as before, but different waves set
+that rms on each survey. From the top the direct and reflected waves set it, under a free surface
+the surface waves, and under water the water's reverberations. So \qty{10}{\percent} of the
+record's rms is 0.14 of the disk's signal from the top, 3.6 times it under a free surface, and
+1.5 times it under water.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    & Top & Top under a free surface & Seabed \\
+    \midrule
+    Largest eigenvalue & \hpn[3]{top}{start_mu_largest} & 3.09 & 8.17 \\
+    Degrees of freedom at \qty{1}{\percent} & \hpd{top}{start_1_dof} & 195 & 221 \\
+    \qquad at \qty{10}{\percent} & \hpd{top}{start_10_dof} & 111 & 136 \\
+    \qquad at \qty{100}{\percent} & \hpd{top}{start_100_dof} & 30 & 45 \\
+    $\vs$--$\rho$ correlation at \qty{1}{\percent} & \hpp{top}{start_1_corr_vs_rho_target}
+      & $-0.59$ & $-0.39$ \\
+    \qquad at \qty{10}{\percent} & \hpp{top}{start_10_corr_vs_rho_target} & $-0.27$ & $-0.10$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The posterior at the homogeneous start from the top, under a free surface, and under
+    water: the largest eigenvalue of $\tens{L}\T \tens{G} \tens{L}$, the degrees of freedom the
+    data hold, and the correlation of $\vs$ and $\rho$ over the disk, by the assumed noise.
+    \source{hessian/posterior-top} The other two columns are from the research log's entry of
+    2026-12-24, which \code{just in surveys surface_start} and \code{seabed_start} reproduce.}
+  \label{tab:error-bars:surveys}
+\end{table}
+
+Under the free surface the noise's energy grows 630 times against the top's, and the largest
+eigenvalue falls 690 times (\cref{tab:error-bars:surveys}). The data lose what the noise takes,
+and no more. Under water the largest eigenvalue falls 260 times for 110 times the noise, so the
+water costs the disk more than its noise level does. We have not traced why.
+
+Under water the posterior correlates $\vs$ and $\rho$ less at every level, at $-0.39$ at
+\qty{1}{\percent} against the top's $-0.66$. Yet the Hessian couples them at the disk's centre
+nearly as much as from the top, at 0.78 against 0.84 for the disk at 20\%
+(\cref{tab:hessian:surveys-coupling}). A
+positive coupling is a negative correlation, since the data then see least a change of the two in
+opposite senses. Where the data say little, the posterior's correlations are the prior's as much
+as the data's.
+
+\paragraph{At L-BFGS's model.} After 200 iterations the error bars come near the model's error
+only where the survey sees little. From the top the error of $\vp$ is 30 standard deviations in rms at
+\qty{10}{\percent}, and noise of \qty{10}{\percent} in the data changes nothing. Under a free
+surface it is 2.9 for $\vp$ and 0.9 for $\rho$, and under water 5.7 and 1.5. The error left is
+that of an inversion which has not converged, and a linearised posterior cannot see it.
+
+From every side, where 200 iterations do converge, an inversion of data with \qty{10}{\percent}
+noise has the error bars of the noise-free one to three figures. Its errors grew with the noise
+it fitted, to 27.6, 44.8, and 7.3 standard deviations in rms for $\vp$, $\vs$, and $\rho$, against
+21.5, 32.3, and 2.4. The error bars follow the model, which the noise barely moves, and say
+nothing of what the inversion has fitted. After an inversion which fitted the noise early, under
+a free surface, they mean nothing at all, with an rms of 23 for $\vp$.
+
+So error bars at a model mean something only once the inversion has converged. Even then they do
+not show the noise it fitted, which \cref{sec:hessian:surveys} counts in the model's errors. These
+numbers are from the research log's entry of 2026-12-24, which \code{just in surveys
+<survey>_final} and \code{<survey>_final_n10} reproduce.
+
+\FloatBarrier
+
 \subsection{Error bars by depth on LOH.1}
 \label{sec:error-bars:loh1}
 
 \newif\ifhessianloh
 \IfFileExists{\data/hessian/posterior-loh1/profile-30.csv}{\hessianlohtrue}{\hessianlohfalse}
-% A value of LOH.1's profiles to two decimals: \hlp{30}{1500}{std_vs} is the noise in per cent,
-% a depth in metres (a multiple of 50) and a column of profile-<noise>.csv.
-\newcommand{\hlp}[3]{\ifhessianloh
-  \pgfplotstableread{\data/hessian/posterior-loh1/profile-#1.csv}\hlptable
-  \edef\hlprow{\the\numexpr#2/50\relax}%
-  \pgfplotstablegetelem{\hlprow}{#3}\of\hlptable
-  \num[round-mode=places,round-precision=2]{\pgfplotsretval}%
-  \else\missing{hessian/posterior-loh1/profile-#1}\fi}
+% A value of LOH.1's profiles to two decimals, or to the optional argument's:
+% \hlp{30}{1500}{std_vs} is the noise in per cent, a depth in metres (a multiple of 50) and a
+% column of profile-<noise>.csv.
+\newcommand{\hlp}[4][2]{\ifhessianloh
+  \pgfplotstableread{\data/hessian/posterior-loh1/profile-#2.csv}\hlptable
+  \edef\hlprow{\the\numexpr#3/50\relax}%
+  \pgfplotstablegetelem{\hlprow}{#4}\of\hlptable
+  \num[round-mode=places,round-precision=#1]{\pgfplotsretval}%
+  \else\missing{hessian/posterior-loh1/profile-#2}\fi}
 % A value of LOH.1's posterior as it stands, for the plots: 1 where it is missing.
 \newcommand{\hlraw}[1]{\ifcsname vr@val@hessian/posterior-loh1/#1\endcsname
   \csname vr@val@hessian/posterior-loh1/#1\endcsname\else 1\fi}
@@ -627,11 +870,12 @@ grid's spacing is \qty{50}{m}.
 
 The free nodes are the whole section inside the absorbing layers, \qty{8}{km} across and
 \qty{3}{km} deep, with \hpd{loh1}{unknowns} unknowns. The prior is the disk's, scaled to the
-wavelength. Its Gaussian has a width of \qty{300}{m}, so its correlation falls to $1/e$ at
-\qty{600}{m}, against a shortest S wavelength of \qty{267}{m} in the layer. The data's band
+wavelength. Its Gaussian has a standard deviation of \qty{300}{m}, so its correlation falls to $1/e$
+at \qty{600}{m}, against a shortest S wavelength of \qty{267}{m} in the layer. The data's band
 reaches \qty{7.5}{Hz}, and $\sigma = 0.1$ as before.
 
-\paragraph{Which noise levels hold.} Here only \qty{100}{\percent} noise is firm. The
+\paragraph{Which noise levels hold.} Here too only \qty{100}{\percent} noise is firm, in the
+sense of \cref{sec:error-bars:posterior}. The
 approximation stopped at its cap of \hpd{loh1}{rank} products. At \qty{100}{\percent} it holds
 \hpd{loh1}{100_dof} degrees of freedom and leaves out at most \hpd{loh1}{100_left_out_dof}.
 At \qty{30}{\percent} it holds \hpd{loh1}{30_dof} and leaves out at most
@@ -641,8 +885,8 @@ The threshold at \qty{30}{\percent} also lies below a millionth of the largest e
 (\cref{fig:error-bars:loh1-profiles}), where we expect the products' round-off to begin. So at
 \qty{30}{\percent} the error bars err large, and the correlations are a sketch. Below that
 the approximation, not the data, sets the numbers. The profiles at \qty{1}{\percent} and
-\qty{3}{\percent} differ by little more than a tenth. The data alone would shrink them up to
-$\sqrt 3$ times.
+\qty{3}{\percent} differ by little more than a tenth. Set by the data alone, they would be up
+to three times narrower at \qty{1}{\percent}.
 
 \ifhessianloh
 \begin{figure}[htb]
@@ -730,7 +974,8 @@ Below the interface all three grow. At \qty{1.5}{km} they are \hlp{30}{1500}{std
 \qty{100}{\percent} noise the shape is the same, with $\vs$ at \hlp{100}{300}{std_vs} at
 \qty{300}{m} and \hlp{100}{2400}{std_vs} at \qty{2.4}{km}.
 
-$\vs$ is the best resolved at every depth. The largest eigenvectors are almost pure $\vs$
+$\vs$ is the best resolved at every depth at \qty{100}{\percent} noise, and down to
+\qty{2.75}{km} at \qty{30}{\percent}. The largest eigenvectors are almost pure $\vs$
 near the surface, the share of the surface waves (\cref{fig:error-bars:loh1-eigen}). $\vp$ joins
 within the first twenty, and from about the thirtieth all three mix. Toward the bottom
 corners, beyond the survey's reach, the error bars approach the prior's.
@@ -779,7 +1024,10 @@ corners, beyond the survey's reach, the error bars approach the prior's.
 \paragraph{Cross-talk by depth.} In the layer the parameters barely correlate at a node, by
 at most a third. Just below the interface $\vp$ and $\vs$ correlate at
 \hlp{30}{1200}{corr_vp_vs} at \qty{30}{\percent} noise. Deeper, $\vp$ and $\rho$
-anticorrelate, at \hlp{30}{2400}{corr_vp_rho} at \qty{2.4}{km}.
+anticorrelate, at \hlp{30}{2400}{corr_vp_rho} at \qty{2.4}{km}. At \qty{100}{\percent}, where
+the approximation is firm, the two are weaker, \hlp{100}{1200}{corr_vp_vs} and
+\hlp{100}{2400}{corr_vp_rho}, and at \qty{2.4}{km} $\vp$ and $\vs$ correlate about as much,
+at \hlp{100}{2400}{corr_vp_vs}.
 
 An anticorrelation says the data see least a change of $\vp$ and $\rho$ in opposite senses.
 Such a change leaves the P impedance $\rho\vp$ as it was, and the impedance is what a
@@ -805,11 +1053,13 @@ $\vp$ shows \hpp{loh1}{30_blob_2500_vp_rho} of itself in $\rho$, and one of $\rh
 \hpp{loh1}{30_blob_2500_rho_vp} in $\vp$. A change of $\vp$ also shows in $\vs$, at
 \hpp{loh1}{30_blob_2500_vp_vs}. At \qty{100}{\percent}
 noise about half or less returns: \hpp{loh1}{100_blob_2500_vp_vp},
-\hpp{loh1}{100_blob_2500_vs_vs} and \hpp{loh1}{100_blob_2500_rho_rho}.
+\hpp{loh1}{100_blob_2500_vs_vs} and \hpp{loh1}{100_blob_2500_rho_rho}. There $\vp$ and $\rho$
+show \hpp{loh1}{100_blob_2500_vp_rho} and \hpp{loh1}{100_blob_2500_rho_vp} of themselves in
+each other, and $\vp$ and $\vs$ about as much.
 
-So seen from the surface of a layered earth, the cross-talk that matters is between $\vp$
-and $\rho$ under the interface. On the disk it was between $\vs$ and $\rho$
-(\cref{sec:hessian:columns}). Here a change of $\vs$ shows only
+So seen from the surface of a layered earth, the cross-talk that matters under the interface
+is that of $\vp$ with $\rho$, and at \qty{100}{\percent} noise with $\vs$ as much. On the disk it
+was between $\vs$ and $\rho$ (\cref{sec:hessian:columns}). Here a change of $\vs$ shows only
 \hpp{loh1}{30_blob_2500_vs_rho} of itself in $\rho$ at \qty{2.5}{km}.
 
 \ifhessianloh
@@ -891,6 +1141,82 @@ seconds on a GTX 1080, four at a time, or \hpn{loh1}{product_seconds} seconds a 
 16 shots. These are the error bars of the true model, though. With no inversion's error to
 test them against, they say what the survey could resolve, not what an inversion did.
 
+\paragraph{Under water.} Under water LOH.1's error bars in the rock's top kilometre come out
+about half the land survey's. Neither posterior is firm at the noise where we compare them,
+though. We put the section under \qty{225}{m} of water, with a free sea surface, and
+hold the water at the truth. Sixteen explosions \qty{50}{m} below the sea surface, at the land
+shots' places, are recorded in $v_x$ and $v_z$ every \qty{100}{m} on the seabed's first solid
+nodes, \qty{25}{m} into the rock. The record is \qty{0.5}{s} longer, so that the converted S
+waves reach the far receivers.
+
+The data then hold \qtyrange{15}{37}{\percent} more degrees of freedom than on land, 564 against
+\hpd{loh1}{10_dof} at \qty{10}{\percent} noise. In the rock's first kilometre the error bars at
+\qty{10}{\percent} are 0.39--0.53 of land's for $\vp$, 0.52--0.64 for $\vs$, and 0.48--0.84 for
+$\rho$, depth for depth below the rock's top. At \qty{30}{\percent} they are the same. Deeper they
+are 0.6--0.8 of land's. From \qty{275}{m} below the seabed the correlations follow land's to
+within about 0.1.
+
+Both posteriors took the same \hpd{loh1}{rank} products. At these noise levels that leaves out
+far more of the land survey's data than it holds (above), and likely of the water's too. The
+ratios therefore compare two approximations cut alike, and are a sketch rather than a
+measure.
+
+This is the disk's lesson the other way round (\cref{sec:error-bars:surveys}). The same relative
+noise is a different noise. On land the Rayleigh waves of forces on the free surface set each
+component's rms, while explosions in water send P waves alone. We have not traced it further.
+
+Under \qty{1025}{m} of water, with a record of \qty{5.5}{s}, the error bars of $\vp$ are
+0.78--0.86 of the shallow case's from \qty{200}{m} below the seabed. Those of $\vs$ are 0.89--1.00
+and those of $\rho$ 0.91--1.07, about what the longer record buys. So being under water at all
+appears to halve the error bars, and the water's depth changes them little. A posterior took 7.3 hours
+under the shallow water and 9.2 hours under the deep, on a GTX 1080. These numbers are from the
+research log's entry of 2026-12-24, which \code{just in loh1-seabed shallow} and \code{deep}
+reproduce.
+
+\paragraph{A denser line of shots.} With nearly twice the shots, the error bars shrink by about the
+square root where the data rule, and much less where the prior does. We put 31 shots
+\qty{250}{m} apart over the same \qty{7.5}{km}, with the same receivers, prior, and cap of
+\hpd{loh1}{rank} products. Data alone would shrink the error bars to $\sqrt{16/31} = 0.72$ of
+themselves. Down to \qty{1}{km} they shrink to 0.73--0.83 at \qty{30}{\percent} noise, and from
+\qty{1.5}{km} down only to 0.85--0.94. These ranges are over every depth, and
+\cref{tab:error-bars:loh1-shots} shows four of them.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}rcccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{$\vp$} & \multicolumn{2}{c}{$\vs$} & \multicolumn{2}{c}{$\rho$} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(l){6-7}
+    Depth (m) & 31 shots & 16 shots & 31 shots & 16 shots & 31 shots & 16 shots \\
+    \midrule
+    250 & 0.045 & \hlp[3]{30}{250}{std_vp} & 0.017 & \hlp[3]{30}{250}{std_vs} & 0.045
+      & \hlp[3]{30}{250}{std_rho} \\
+    750 & 0.063 & \hlp[3]{30}{750}{std_vp} & 0.028 & \hlp[3]{30}{750}{std_vs} & 0.127
+      & \hlp[3]{30}{750}{std_rho} \\
+    1500 & 0.275 & \hlp[3]{30}{1500}{std_vp} & 0.125 & \hlp[3]{30}{1500}{std_vs} & 0.335
+      & \hlp[3]{30}{1500}{std_rho} \\
+    2500 & 0.532 & \hlp[3]{30}{2500}{std_vp} & 0.424 & \hlp[3]{30}{2500}{std_vs} & 0.497
+      & \hlp[3]{30}{2500}{std_rho} \\
+    \bottomrule
+  \end{tabular}
+  \caption{LOH.1's error bars over the prior's at \qty{30}{\percent} noise, with 31 shots
+    \qty{250}{m} apart and with the 16 of \cref{fig:error-bars:loh1-profiles}, \qty{500}{m} apart.
+    Data alone would give $\sqrt{16/31} = 0.72$. The 31 shots are from the research log's entry
+    of 2026-12-21, which \code{cargo test --release --test hessian_study loh1_denser_shots --
+    --ignored} reproduces. \source{hessian/posterior-loh1}}
+  \label{tab:error-bars:loh1-shots}
+\end{table}
+
+At \qty{100}{\percent} noise the deep changes come back further. A smooth change of $\rho$ at
+\qty{2}{km} returns 0.40 of itself, against 0.29 with 16 shots. The cross-talk stays. At
+\qty{30}{\percent} noise $\vp$ and $\rho$ correlate at $-0.42$ to $-0.47$ from \qty{1.5}{km} to
+\qty{2.5}{km}, against \hlp{30}{2150}{corr_vp_rho} to \hlp{30}{2500}{corr_vp_rho} with 16
+shots.
+
+The degrees of freedom rise by only \qty{8}{\percent} at \qty{30}{\percent} noise and
+\qty{15}{\percent} at \qty{100}{\percent}, while the bound on those left out doubles. So a denser
+survey needs a larger cap on the products. The 768 products took 7.6 hours on six threads.
+
 \paragraph{Local error bars.} A window's error bars need a halo of about \qty{1}{km} around
 it, nearly two of the prior's correlation lengths. With it they lie between
 \hpp{local}{d1500_h1000_100_ratio_rho} and \hpp{local}{d500_h1000_100_ratio_vs} of the whole
@@ -941,7 +1267,8 @@ against the whole section's \hpd{loh1}{rank} and more.
   \end{tabular}
   \caption{Local error bars on LOH.1's section: a \qty{500}{m} window and a halo free, the
     rest held at the truth. The window's mean standard deviation over the whole section's at
-    the same depths, and the degrees of freedom the local posterior resolves. The prior's
+    the same depths, and the degrees of freedom the local posterior resolves at
+    \qty{100}{\percent} noise. The prior's
     correlation falls to $1/e$ at \qty{600}{m}. \source{hessian/posterior-local}}
   \label{tab:error-bars:local}
 \end{table}
@@ -1129,9 +1456,10 @@ and the absorbing layers, which cut the halo short at the seabed and the bottom.
 \end{figure}
 \fi
 
-The prior is smoothed over
-\valqty{hessian/posterior-marmousi2/smoothing}{m}, as Marmousi2's starting models are, with
-a standard deviation of \hpp{marmousi2}{prior_std}. The approximation takes at most
+The prior smooths by a Gaussian whose standard deviation is
+\valqty{hessian/posterior-marmousi2/smoothing}{m}, as Marmousi2's starting models are
+smoothed, so its correlation falls to $1/e$ at twice that. Its standard deviation is
+\hpp{marmousi2}{prior_std}. The approximation takes at most
 \hpd{marmousi2}{d1500_h1000_rank} products. We read the error bars at
 \qty{100}{\percent} noise, where the halos leave out least (\cref{sec:error-bars:loh1}).
 
@@ -1206,6 +1534,20 @@ window at \qty{1500}{m} with its \qty{1}{km} halo moved its error bars by at mos
 fell from \hpd{gullfaks}{check_100_base_left_out_dof} to \hpd{gullfaks}{check_100_left_out_dof},
 but those resolved grew by \hspct{gullfaks}{check_100_dof_change_percent} only. So the bound
 overstates what is missing.
+
+\paragraph{A denser line of shots.} Seventeen shots \qty{500}{m} apart, in place of Gullfaks's
+five \qty{2}{km} apart, shrink the windows' error bars with their \qty{1}{km} halos to 0.55--0.91
+of themselves. Data alone would give $\sqrt{5/17} = 0.54$. $\vs$ comes nearest, at 0.55--0.76,
+then $\vp$ at 0.64--0.79, and $\rho$ least, at 0.56--0.91. The degrees of freedom rise by
+\qtyrange{8}{37}{\percent}, but the bound on those left out grows 3.6--4.3 times.
+
+That bound passes the degrees of freedom at \qty{10}{\percent} noise and below, and at
+\qty{30}{\percent} in the windows at \qty{750}{m} and \qty{1500}{m}. So at the same cap a denser
+survey's error bars are looser bounds, as on LOH.1. On this section a GTX 1080 is slower per
+shot than ten CPU threads, at 8.9 against 5.4 seconds. These numbers are from the research
+log's entry of 2026-12-21. Given the 17-shot configuration, \code{GULLFAKS_CONFIG=<it>
+SECTION_HALOS=1000 just section-posterior gullfaks_1500} in the dev container reproduces a
+window, and likewise \code{gullfaks_750} and \code{gullfaks_2250}.
 
 \paragraph{The cost.} Each product still runs over the whole section. It took
 \hpn{marmousi2}{product_seconds} seconds on Marmousi2 (\hpd{marmousi2}{threads} threads) and
@@ -1298,16 +1640,19 @@ The experiments' data are not in this build yet, so their figure is left out.
 \subsection{What this does not settle}
 \label{sec:error-bars:open}
 
-These results come from one small target in a homogeneous start, in 2D and with absorbing
-boundaries. In that setting the Hessian adds no model quality for its cost, and its value is
-what it says about resolution, coupling, and uncertainty.
+Our verdict on Newton's steps comes from small targets in a homogeneous start, in 2D. There,
+with absorbing boundaries, the Hessian adds no model quality for its cost, even where two fast
+disks scatter waves between them (\cref{sec:hessian:contrast}). Its value is what it says about
+resolution, coupling, and uncertainty. Four things could still change that verdict.
 
-Three things could change that, and we leave them for the next runs. A free surface
-on the top survey brings surface waves and multiples, and with them a larger residual and
-second-order part. A sphere in 3D, seen from six faces or from the top, has more unknowns
-for the same data. And a model with layers, where reflections dominate, may make the
-coupling of $\vp$ and $\rho$ the main obstacle that Newton steps could address, as LOH.1's
-posterior suggests.
+A free surface on the top survey brings surface waves and
+multiples, and with them a larger residual and second-order part. We have taken its coupling and
+its error bars (\cref{sec:hessian:surveys,sec:error-bars:surveys}), but not yet Newton's steps
+under it. A sphere in 3D, seen from six faces or from the top, has more unknowns for the same
+data. A model with layers, where reflections dominate, may make the coupling of $\vp$ and $\rho$
+the main obstacle that Newton steps could address, as LOH.1's posterior suggests. Lastly, we have
+not tested contrasts from five up to the thirteen of \citet{metivier2013}, where only exact
+Newton converged.
 
 The error bars of \cref{sec:error-bars:posterior} rest on a prior, a noise level, and a
 linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
@@ -1319,11 +1664,23 @@ surface's surface waves may make that part matter more than on the disk.
 
 On the disk, the Hessian puts numbers on the cross-talk between parameters and on the error
 bars, which the question of \cref{sec:hessian} asks for and no gradient-based
-optimiser gives. It also ranks the two surveys as their inversions did.
+optimiser gives. It also ranks the four surveys of the disk as their inversions did, by the error of $\vp$ and
+by $\rho$'s cross-talk.
 
 Where the prior is right, the error bars hold once the inversion has converged. From every
 side L-BFGS's error stays within them from \qty{10}{\percent} noise up. From the top, where
-it has not converged, they hold only at \qty{100}{\percent}.
+it has not converged, they hold only at \qty{100}{\percent}, and only for $\vs$ and $\rho$.
 
-Under LOH.1's free surface the error bars grow with depth, and below its interface the
-cross-talk that matters is between $\vp$ and $\rho$, the P impedance's two parts.
+We drew truths from the prior and added seeded noise, as a fraction of the whole survey's
+rms. From \qty{10}{\percent} noise up, the posterior's mean then errs as its error bars claim,
+or less (\cref{sec:error-bars:calibration}).
+Below that, from the top, the error bars hold only when linearised at the mean. A test along the
+eigenvectors finds both faults, and it should come with any posterior we quote. Under a free
+surface or water the same relative noise is a different noise, so surveys should be compared at
+noise relative to the target's own signal (\cref{sec:hessian:surveys,sec:error-bars:surveys}).
+
+Under LOH.1's free surface the error bars grow with depth. Below its interface $\vp$ correlates
+with $\vs$ and, deeper, with $\rho$, the P impedance's other part. Under water
+they come out about half as wide in the rock's top kilometre, from posteriors that are not firm
+at that noise. A denser line of shots narrows them by about
+the square root of the shots where the data rule, and needs more products for the same trust.
