@@ -2729,8 +2729,13 @@ mod tests {
                 "{kernel:?}"
             );
         }
-        // The structure arrives whole, by value.
-        assert!(ptx.contains(&format!("velocity_param_0[{}]", size_of::<Args>())));
+        // The numbers arrive whole, by value: the structure from its member `volume` on.
+        let numbers = Args::default().numbers().len();
+        assert_eq!(numbers, 8 + 80 * 4);
+        assert!(
+            ptx.contains(&format!("velocity_param_0[{numbers}]")),
+            "no velocity_param_0[{numbers}] in the PTX"
+        );
         assert!(!ptx.contains("fma."));
         let (fused, _) = compile(KERNELS, &options(true)).unwrap();
         assert!(String::from_utf8_lossy(&fused).contains("fma."));
