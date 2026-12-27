@@ -67,6 +67,13 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
   (`examples/go_3d_obs/compare_depth.py`), and read the iterations' `largest_change`
   (relative to the value as it stood, where `max_step` caps a change as a fraction of the
   start's): one that tracks $0.1/(1 + x)$ step after step is one node taking every step.
+  **The second run, with both** (the log's "GO_3D_OBS: the second inversion, the water held
+  and the update tapered at the OBS", 2026-12-27): the update reached the rock (61% of its
+  nodes moved by more than 1% in $v_p$) and brought the shallow $v_p$ and the $v_s$ at 1–2 km
+  closer to the truth, but the deep $v_p$ went the wrong way (0.6% further over the rock),
+  and from the third step one node 50 m under the seabed, 2.45 km from an OBS, set every
+  step's size while it fell through the truth to $\lambda = 0$. A taper at the sources moves
+  the cap to the next weak spot rather than removing it.
 
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first

@@ -1286,8 +1286,9 @@ fetched. `examples/go_3d_obs/line-true.toml` is an ocean-bottom line through tha
 Kakhkhorov et al. 2024), each an explosion on the last node of water above the seabed, and
 airgun shots every 200 m, 10 m down, as receivers of pressure; `line.toml` inverts its data
 for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held, and `elastic-true.toml` and
-`elastic.toml` are the same without $Q$, the stand-in to try first, on the GPUs. What a 60 s
-record costs,
+`elastic.toml` are the same without $Q$, the stand-in to try first, on the GPUs;
+`elastic-shift.toml` fits the first arrivals' time shifts before L2, in windows that
+`windows.py` makes from the observed traces and the start's. What a 60 s record costs,
 from `vibe-rations plan` and `memory --invert` (29 shots, 856 receivers):
 
 | Grid | Highest frequency | With $Q$ | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
