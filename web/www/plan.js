@@ -349,7 +349,7 @@ let measure = null;
 /// Profile `p`'s name as `select` shows it: whole, or with the machine's words in it (a run
 /// server's CPU or GPU, an imported file's name: `machine`) cut short (…) where the name is
 /// wider than the select shows, measured in its own font. A closed select shows its width
-/// less 36 px in Chromium (AGENTS.md, Notes, "The page's runs on the server"), and 4 more are
+/// less 36 px in Chromium (docs/notes/server.md, "The page's runs on the server"), and 4 more are
 /// kept to spare. The words around a machine's fit beside three letters of it in the
 /// narrowest select, 264 px on a 320 px phone (288 in a window 900–1099 px wide), less those
 /// 40: in DejaVu Sans at 14 px "Run server, GTX… (not timed)" measures 210 px, "Measured

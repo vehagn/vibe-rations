@@ -35,7 +35,7 @@ free_surface = true
 pml_width = 20
 pml_vp_max = 8600.0
 # The model varies along the bottom layer (the slab dips through it), where the default
-# damping let Marmousi2's 2D section grow (AGENTS.md).
+# damping let Marmousi2's 2D section grow (docs/notes/numerics.md).
 pml_alpha_frequency = 5.0
 
 [scheme]

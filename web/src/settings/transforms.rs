@@ -275,11 +275,11 @@ const NO_TRANSFORM_IN_2D: &str =
 /// points, sphere centres), and every snapshot of a plane on the x–z plane through y = 0 (a
 /// volume stays a volume: in 2D it is that plane). The time-dispersion transform goes off
 /// (`[scheme] remove_time_dispersion = false`, saying why): a 2D trace's tail never ends, and
-/// un-warping a record cut short spreads its cut end across the trace (AGENTS.md, "2D runs"),
-/// which spoilt the end of `layered.toml`'s by percents of its peak. Spacing and everything
-/// else stay as they were. A receiver line along y collapses onto a point, and an xy or yz
-/// snapshot becomes the x–z plane, so [`to_3d`] can't bring those back. A configuration that
-/// is 2D already comes back as it is.
+/// un-warping a record cut short spreads its cut end across the trace
+/// (`docs/notes/numerics.md`, "2D runs"), which spoilt the end of `layered.toml`'s by percents
+/// of its peak. Spacing and everything else stay as they were. A receiver line along y
+/// collapses onto a point, and an xy or yz snapshot becomes the x–z plane, so [`to_3d`] can't
+/// bring those back. A configuration that is 2D already comes back as it is.
 pub fn to_2d(text: &str) -> Result<String> {
     let c = Config::from_toml(text)?;
     if c.grid.points[1] == 1 {

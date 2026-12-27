@@ -970,9 +970,10 @@ export class RemoteSolver {
   /// `current()`: checked after every request,
   /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
   /// requests go one at a time, chosen while a burst of new connections could stall
-  /// `vibe-rations serve`, before its pool was fixed (AGENTS.md, "Remote runs"); asking at once
-  /// would gain little, as the server draws them one at a time under the run's lock, and a
-  /// frame of a run replaced stops after one request. So do frames, each after the one before.
+  /// `vibe-rations serve`, before its pool was fixed (docs/notes/server.md, "Remote runs");
+  /// asking at once would gain little, as the server draws them one at a time under the run's
+  /// lock, and a frame of a run replaced stops after one request. So do frames, each after the
+  /// one before.
   frame(s, current, of = this.id) {
     const turn = this.frames.then(() => this.drawFrame(s, current, of));
     this.frames = turn.catch(() => {});

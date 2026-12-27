@@ -2,7 +2,7 @@
 // by default, SECONDS=7 a run) sets each configuration up in the built page, cross-origin
 // isolated, with `?threads=N`, its duration made 20 s, and runs it with Live pictures off (no
 // pacing, chunks of half a second), then prints the speed line. Not a test: speeds depend on
-// the machine and what else runs on it. It measured decision D13's limits (AGENTS.md,
+// the machine and what else runs on it. It measured decision D13's limits (docs/notes/page.md,
 // "Threads by the run's size"; the research log's entry of 2026-12-09).
 
 import { readFileSync } from "node:fs";

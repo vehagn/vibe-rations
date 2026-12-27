@@ -651,7 +651,7 @@ fn says_it_is_a_server_whatever_its_page_holds() {
 /// a connection on a pool thread for as long as it stays open, waking an idle thread for each
 /// new one, and its pool counted a thread woken but not yet run as idle: a connection that
 /// came meanwhile was queued with a wake-up that reached nobody, and waited until another
-/// connection closed (AGENTS.md, Notes, "Remote runs"; `vendor/tiny_http`). A fresh server
+/// connection closed (`docs/notes/server.md`, "Remote runs"; `vendor/tiny_http`). A fresh server
 /// has four idle threads, so a burst of 16 on one is the case: without the fix, 47 and 52 of
 /// 60 bursts here left some unanswered (1 to 12 of 16); with it, every burst was answered
 /// within 16 ms alone, 22–55 ms in the whole suite (beside its simulations), and 94 ms

@@ -94,8 +94,8 @@ opened in your editor to tidy. It then pushes both. The Publish workflow
 the [GitHub release](https://github.com/vehagn/vibe-rations/releases) from the notes once
 both are there. A version with a suffix, such as `1.0.0-rc.1`, is a pre-release.
 
-Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
-notes behind the numerics, and `.claude/skills/` has task guides.
+Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions,
+[docs/notes](docs/notes) the notes behind the numerics, and `.claude/skills/` has task guides.
 
 ## Web app
 

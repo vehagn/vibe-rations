@@ -132,7 +132,7 @@ solver…". Check:
   turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
   the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
   since the page writes no snapshots), and one just under it sets up in the threaded page
-  too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
+  too (set-up may free no grid-sized block: `docs/notes/project.md`, "Memory is counted");
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
   (kept in view down the tab, with fields focused under it scrolled clear of it, and an
   error there a few lines high on a phone, a long quoted line scrolling in it rather than
@@ -252,7 +252,7 @@ it overrides `?example=`).
 
 Most of that list is automated, against the built page, where Node 22 and Playwright are
 installed: CI, a cloud container, or a host where you choose to install them; not the dev
-container, which has no Node (AGENTS.md, Notes, "The page's tests"):
+container, which has no Node (`docs/notes/page.md`, "The page's tests"):
 
 ```bash
 just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
@@ -710,8 +710,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   server); `ready`, `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`,
   `inversionFrame`, `modelNpy`, `error` out (`inversionAttached`, `deleted`,
   `reconnecting`, `started` and `sending` from the server). worker.js and remote.js answer
-  the same. **On a run server's page nothing is set up before Run** (B3; AGENTS.md, "The
-  page's runs on the server"): remote.js is made with config.js's `planned` (app.js hands
+  the same. **On a run server's page nothing is set up before Run** (B3; `docs/notes/server.md`,
+  "The page's runs on the server"): remote.js is made with config.js's `planned` (app.js hands
   it the model files), and `load` plans the configuration, answering `loaded` with `id`
   null and the planned info (the server's kernels added; `note` when a plane is too large
   to plan the model under), and the view it is then asked for with a planned frame;
@@ -932,7 +932,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (arrows, Home, End; `aria-controls` their `panel-*`), as the WAI-ARIA Authoring
   Practices' tabs pattern has them. The Settings tab's table rows are named by form.js
   (`fillRows`, below), and the test checks them with the rest.
-- **A field's help** (M7; `web/www/help.js`, AGENTS.md's Notes, "The Settings form speaks
+- **A field's help** (M7; `web/www/help.js`, `docs/notes/page-forms.md`, "The Settings form speaks
   plainly"; `e2e/form.test.mjs`). To give any field its ⓘ, write it in the HTML with
   `data-help` on the element that holds it (one sentence: what it does, its default, when to
   change it, from config.rs's doc comments or the README, never guessed) and, inside, an
@@ -988,7 +988,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   one in view says it, until the next edit is written; and every field shows what the
   configuration holds again (`restore`, which writes the focused field too), so no field
   keeps a value the TOML hasn't. A field that can't be empty, emptied, is restored so too.
-- **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
+- **Settings sections** (M7; `docs/notes/page-forms.md`, "The Settings form reaches what the
   configuration holds"). A field that edits a part of the configuration the form didn't
   have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
   reads them); an edit `settings::edit` takes, with native tests that run it over every
@@ -1028,7 +1028,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (`data-band`) written together by `editBand`, its defaults (`settings`'s
   `attenuation.default_band` and `default_reference`) shown as placeholders and in
   `#attenuation-default`, which the fields are described by.
-- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, AGENTS.md's Notes, "Copy
+- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, `docs/notes/page-forms.md`, "Copy
   link puts the configuration in the page's address"; `test/share.test.mjs`,
   `e2e/editor.test.mjs`). A link is `#config=` and the text's UTF-8 as raw DEFLATE in
   base64url without padding: `encode` and `decode` in share.js, which touch no document, so
@@ -1051,7 +1051,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   the first `ready` has taken `linkRead`) takes `linkRead`'s place, and `openLink` opens
   the latest (opened at once, it was set up before the worker was there, then taken for an
   example and out of the address). Copy link uses `util.copy`, which says
-  whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
+  whether it copied. **Why the text doesn't read** (`docs/notes/page-forms.md`, "A configuration's
   error is said at its place"): config.js's `configError` (settings/form.rs's `config_error`)
   gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
   selection; a CRLF one unit, as the textarea's value has it) or `{message}` for an error
@@ -1083,7 +1083,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   **Threads** says "1 of 4" when the policy took fewer than the cores (its title says why);
   a speed is kept under the threads the run had (`measuredSpeed`), and the Plan tab's
   "This browser" times a configuration on the threads it would get here. The limits were
-  measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's size"): a
+  measured in headless Chromium on 4 cores (`docs/notes/page.md`, "Threads by the run's size"): a
   band's hand-over between WebAssembly's threads costs about as much as tens of thousands
   of nodes' updates, so the 2D examples ran 3–10 times slower on 4 threads than on one.
 - **Click moves the source** (`#move-source`, under Live pictures; `moveSourceTo` in
@@ -1222,10 +1222,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   or after a trap. Its refusals are `plan()`'s, in the set-up's words, but two that carry
   `fallback`, for the set-up to decide: `"spheres"` (layers alone unphysical, which spheres
   may hide) and `"large"` (model files too large for the page's WebAssembly; a trap
-  without model files is a plain refusal, in its words). Native tests in
-  planned.rs hold it bit for bit to a set-up over every example and fixture (AGENTS.md,
-  "The model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of
-  the same build. remote.js's `load` is what calls it, on a run server's page, and frees it
+  without model files is a plain refusal, in its words). Native tests in planned.rs hold it
+  bit for bit to a set-up over every example and fixture (`docs/notes/page-forms.md`, "The
+  model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of the
+  same build. remote.js's `load` is what calls it, on a run server's page, and frees it
   once: when another configuration, Run's start, an attach, the page going during Run or the
   solver's end takes its place; a refusal with `fallback` sets the run up on the server to
   show it.
@@ -1340,7 +1340,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60
   min or 90 s) for `run`, `shots`, a gradient by strategy or an inversion, on a machine
   profile: generic names only (decision D8), each speed measured at a stencil order and
-  cited in a comment (the README's tables, AGENTS.md, the research log). The work is the
+  cited in a comment (the README's tables, `docs/notes`, the research log). The work is the
   plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
   inside a surface ×1.25; an inversion's stages, preconditioner runs, a gradient per shot
   per iteration, and one line-search trial's forward run per shot in each stage's first
@@ -1420,7 +1420,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
   Settings, FWI or Plan tab open from 1100, read from `main`'s `data-tab`, which `showTab`
   sets: keyed on a `:has()` over `main`, every style recalculation while a run drew took 4.5
-  times as long, AGENTS.md's "The page's look, refreshed") is a column three times a laptop's window, so from 861 px across
+  times as long, `docs/notes/page.md`'s "The page's look, refreshed") is a column three times a laptop's window, so from 861 px across
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
@@ -1478,9 +1478,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 
 ## Threads
 
-The threaded build fails in subtle ways; `AGENTS.md` (Notes) lists the four requirements and
-what each looks like when it's missing. In short: nightly `-Z build-std` with atomics, explicit
-shared-memory and TLS linker flags, the rewritten import in wasm-bindgen-rayon's worker
+The threaded build fails in subtle ways; `docs/notes/page.md` ("Threads in the browser")
+lists the four requirements and what each looks like when it's missing. In short: nightly
+`-Z build-std` with atomics, explicit shared-memory and TLS linker flags, the rewritten
+import in wasm-bindgen-rayon's worker
 helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh`,
 `web/Cargo.toml`, the three Containerfiles, the Justfile (static-web-server) and `ci.yaml`;
 `just lint` fails when they disagree.

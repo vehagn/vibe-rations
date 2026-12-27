@@ -41,12 +41,12 @@ pub const GRADIENT_RUNS: [f64; 2] = [4.5, 5.0];
 /// CPU's: the checkpoints go down to the host and back, and the correlations are summed in
 /// double precision, which the card does at a 32nd of its single-precision rate.
 pub const GPU_GRADIENT_RUNS: [f64; 2] = [5.0, 6.1];
-/// The forward wavefield rebuilt from the band instead of replayed: about 16% slower (AGENTS.md,
-/// Notes, "Rebuilding the forward wavefield backwards": five inversion iterations on
-/// Marmousi2's central part, rebuilt against checkpointed).
+/// The forward wavefield rebuilt from the band instead of replayed: about 16% slower
+/// (`docs/notes/gradients.md`, "Rebuilding the forward wavefield backwards": five inversion
+/// iterations on Marmousi2's central part, rebuilt against checkpointed).
 pub const REBUILT: f64 = 1.16;
-/// Rebuilt inside a surface: 24–28% slower than checkpoints (AGENTS.md, Notes, "Rebuilding
-/// inside a surface", layered.toml's gradient).
+/// Rebuilt inside a surface: 24–28% slower than checkpoints (`docs/notes/gradients.md`,
+/// "Rebuilding inside a surface", layered.toml's gradient).
 pub const INSIDE_A_SURFACE: f64 = 1.25;
 
 /// What a gradient run counts as in forward runs when it records its speed: the middle of

@@ -129,7 +129,7 @@ const SET_UP: (f64, f64) = (0.2, 0.18e-6);
 /// research log, "Speed, and many products at once"; Marmousi2's 2D part ran at 40 there).
 const SPEED_2D: [f64; 2] = [30.0, 70.0];
 /// A run the page watches on the run server takes about 12% longer than one left headless
-/// (AGENTS.md, Notes, "Remote runs": 18.7–19.6 s against 21.3–22.1 s watched).
+/// (`docs/notes/server.md`, "Remote runs": 18.7–19.6 s against 21.3–22.1 s watched).
 const WATCHED: f64 = 1.0 / 0.88;
 
 /// The speed at stencil order `order` relative to order 8's, from the README's "Speeds on 4

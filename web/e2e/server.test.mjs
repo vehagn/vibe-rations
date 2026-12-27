@@ -571,7 +571,7 @@ test("the Plan tab times the run server on its own machine: its CPU and GPUs, by
       assert.equal(shows.profile, "this-server");
       assert.ok(shows.notes.some((n) => n.startsWith("measured on the run server: 2 finished runs at order 8 (none a gradient yet)")), JSON.stringify(shows.notes));
       // The server's names fit the select, cut or not. (Not every built-in name does in a
-      // window this wide: three are 1–14 px over in CI's font, AGENTS.md says which.)
+      // window this wide: three are 1–14 px over in CI's font, docs/notes/server.md says which.)
       for (const id of await page.$$eval("#plan-profile option", (all) => all.map((o) => o.value).filter((v) => v.startsWith("this-server")))) {
         await page.selectOption("#plan-profile", id);
         const { label, over } = await planShows(page);

@@ -127,8 +127,8 @@ pub fn profiles() -> Vec<Profile> {
             4,
             Some(1),
             Some(crate::LIMIT),
-            "README, \"Web app\", and AGENTS.md, \"Browser speeds (order 4)\": the explosion \
-             example on one thread with SIMD128, 51 Mcell/s",
+            "README, \"Web app\", and docs/notes/page.md, \"Browser speeds (order 4)\": the \
+             explosion example on one thread with SIMD128, 51 Mcell/s",
         ),
         profile(
             "browser",
@@ -138,8 +138,8 @@ pub fn profiles() -> Vec<Profile> {
             4,
             Some(10),
             Some(crate::LIMIT),
-            "README, \"Web app\", and AGENTS.md, \"Browser speeds (order 4)\": the explosion \
-             example on ten threads, 234 Mcell/s",
+            "README, \"Web app\", and docs/notes/page.md, \"Browser speeds (order 4)\": the \
+             explosion example on ten threads, 234 Mcell/s",
         ),
         profile(
             "devcontainer",
@@ -151,9 +151,9 @@ pub fn profiles() -> Vec<Profile> {
             Some(24 * GIB),
             "README, \"Marmousi2\" (`just marmousi2-bench`): the whole section at 178–181 \
              Mcell/s; the research log's Marmousi2 entry: its central part at 160–165; \
-             AGENTS.md, \"Performance\": layered.toml at 156 on 4 cores, 176 on 8 (memory \
-             bandwidth limits it); 8 CPUs and 24 GiB since 2026-11-23 (AGENTS.md, \"Run \
-             natively on the host\")",
+             docs/notes/numerics.md, \"Performance\": layered.toml at 156 on 4 cores, 176 \
+             on 8 (memory bandwidth limits it); 8 CPUs and 24 GiB since 2026-11-23 \
+             (docs/notes/project.md, \"Run natively on the host\")",
         ),
         profile(
             "apple-laptop",

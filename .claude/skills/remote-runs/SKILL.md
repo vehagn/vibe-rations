@@ -110,15 +110,15 @@ fail the same way; a real browser doesn't.
   Runs list labels runs in words (`runLabel`), lets a finished run be attached, lists its
   `outputs` as links to download, and deletes one (`DELETE /api/runs/ID`) once the visitor
   confirms.
-  **The page sets nothing up on the server before Run** (B3; AGENTS.md, "The page's runs on
-  the server"): it plans a configuration on its own WebAssembly and shows it as a set-up
-  would; the first Run makes the run (`POST /api/runs?name=…&key=…`, `PUT …/files/<name>` for
-  each it `needs`, `POST …/start` not paused) and follows it. The key is Run's own, random
-  (`runKey`), and the server answers a request with a key it has made a run for with that
-  run (`create_keyed`, the keys in memory for as long as each run is kept), so the POST,
-  tried again after an answer lost or none within `PATIENCE_MS`, makes one run, not a second
-  left unstarted for its hour. Before the start is sent, a load, an
-  attach, Pause or the page going calls that off and the server is asked to forget what was
+  **The page sets nothing up on the server before Run** (B3; `docs/notes/server.md`, "The
+  page's runs on the server"): it plans a configuration on its own WebAssembly and shows it
+  as a set-up would; the first Run makes the run (`POST /api/runs?name=…&key=…`,
+  `PUT …/files/<name>` for each it `needs`, `POST …/start` not paused) and follows it. The
+  key is Run's own, random (`runKey`), and the server answers a request with a key it has
+  made a run for with that run (`create_keyed`, the keys in memory for as long as each run
+  is kept), so the POST, tried again after an answer lost or none within `PATIENCE_MS`,
+  makes one run, not a second left unstarted for its hour. Before the start is sent, a
+  load, an attach, Pause or the page going calls that off and the server is asked to forget what was
   made; after, it is the visitor's started run. A 507 or 400 at start is said in the page's
   words ("The run didn't start: …") and the run made forgotten. Only a configuration the page
   can't plan though it may run (model files too large for its WebAssembly, layers unphysical
@@ -133,12 +133,12 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http is vendored, with three fixes** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
-  Notes, "Remote runs"). Upstream's pool counted a thread woken but not yet run as idle, so
-  a page load's burst of new connections could leave a file waiting until another
-  connection closed, on idle cores too (a fresh server's first load stalled in 8 of 40, and
-  in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted idle than
-  connections are queued. And upstream drained a body its handler left unread into one
+- **tiny_http is vendored, with three fixes** (`vendor/tiny_http`, its VENDORED.md;
+  `docs/notes/server.md`, "Remote runs"). Upstream's pool counted a thread woken but not yet
+  run as idle, so a page load's burst of new connections could leave a file waiting until
+  another connection closed, on idle cores too (a fresh server's first load stalled in 8 of
+  40, and in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted
+  idle than connections are queued. And upstream drained a body its handler left unread into one
   buffer as long as the client declared, so one request declaring 2^62 bytes aborted the
   server; `EqualReader`'s `Drop` now reads it 4 KiB at a time. And upstream never read
   out a body sent in chunks, so a request answered before its body was read (an upload
@@ -243,8 +243,8 @@ fail the same way; a real browser doesn't.
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.
 - **Results must match local runs bit for bit** (`a_remote_run_gives_what_a_local_one_does`).
-- **`GET /api/info` names nobody** (crate::machine; AGENTS.md, Notes, "What the server says
-  of its machine"): the machine's CPU, cores, threads, memory and kernels, its GPUs and
+- **`GET /api/info` names nobody** (crate::machine; `docs/notes/server.md`, "What the server
+  says of its machine"): the machine's CPU, cores, threads, memory and kernels, its GPUs and
   what each driver found, in fixed fields and words; no host name, user name or path, and
   never a driver's error text, which goes to the server's log
   (`info_describes_the_machine_and_names_nobody`). The GPUs are asked for at serve's start
