@@ -54,7 +54,9 @@ the first arrivals, the solver's works too.
 
 On a line of ocean-bottom stations through the benchmark model GO\_3D\_OBS
 \citep{gorszczyk2021}, a first inversion lowered its misfit by a quarter and left the model
-where it began. A few nodes at the stations set the size of every step.
+where it began. A few nodes at the stations set the size of every step. With the water held
+and the update tapered there, a second run improved the model near the seabed and made the
+deep $\vp$ worse.
 
 \Cref{sec:verification} tests the solver against closed-form solutions, which exist only
 for simple media. Here we look at problems without a closed form, where a community has
@@ -1953,6 +1955,11 @@ by a quarter and left the model where it began. A few nodes at the stations, whe
 gradient is singular, set the size of every step. The other 3.6 million unknowns moved by
 what was left.
 
+With the water held and the update tapered at the stations, a second run moved the model
+under the seabed. It brought $\vp$ down to \qty{1}{km} below the seabed and $\vs$ at
+\qtyrange{1}{2}{km} nearer the truth, and took the deeper $\vp$ further away. A single node
+away from the stations then set the size of every step.
+
 We invert the central line of GO\_3D\_OBS (\cref{sec:benchmarks:models}), \qty{175}{km} long
 and \qty{30}{km} deep with \qtyrange{2}{8}{km} of water on top. It stands in for the field data
 whose gathers \cref{sec:inversion-checks:reciprocity} turns into shots. On it lie 29 stations
@@ -1966,63 +1973,101 @@ $\vs$ below \qty{1900}{m}, the shallowest seabed, and holds the density, which m
 \num{3607836} unknowns on $3501 \times 601$ nodes at \qty{50}{m}. The observed traces are the
 solver's own, so the gathers are not used yet.
 
-Two GTX 1080s shared the shots, and the ten iterations took 14.5 hours. The gradients
-rebuild the forward wavefield from the band (\cref{sec:numerics:reverse}). Replaying
+Two GTX 1080s shared the shots, and each run's ten iterations took 14.5--14.6 hours. The
+gradients rebuild the forward wavefield from the band (\cref{sec:numerics:reverse}). Replaying
 checkpoints instead, planned at \qty{7.05}{GiB} of a card's \qty{8}{GiB}, ran out of the
 card's memory at the first shot, for a reason we have not traced. A plan within a gibibyte of
 a card's memory is therefore no promise that the run fits.
 
 \begin{table}[htb]
   \centering\small
-  \begin{tabular}{@{}lcccc@{}}
+  \begin{tabular}{@{}lcccccc@{}}
     \toprule
-    & \multicolumn{2}{c}{The start's error} & \multicolumn{2}{c}{After ten iterations} \\
-    \cmidrule(lr){2-3}\cmidrule(l){4-5}
-    Below the seabed & $\vp$ & $\vs$ & $\vp$ & $\vs$ \\
+    & \multicolumn{2}{c}{The start's error} & \multicolumn{2}{c}{First run}
+    & \multicolumn{2}{c}{Second run} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+    Below the seabed & $\vp$ & $\vs$ & $\vp$ & $\vs$ & $\vp$ & $\vs$ \\
     \midrule
-    \qtyrange{0}{250}{m} & 0.614 & 1.277 & 0.995, $+0.19$ & 1.001, $-0.10$ \\
-    \qtyrange{250}{500}{m} & 0.438 & 0.977 & 0.995, $+0.56$ & 0.999, $+0.04$ \\
-    \qtyrange{500}{1000}{m} & 0.344 & 0.727 & 0.997, $+0.41$ & 0.994, $+0.33$ \\
-    \qtyrange{1}{2}{km} & 0.180 & 0.312 & 1.001, $-0.05$ & 0.990, $+0.44$ \\
-    \qtyrange{2}{4}{km} & 0.083 & 0.127 & 1.002, $-0.21$ & 0.997, $+0.05$ \\
-    \qtyrange{4}{8}{km} & 0.055 & 0.068 & 1.003, $-0.23$ & 1.002, $-0.11$ \\
-    \qtyrange{8}{16}{km} & 0.045 & 0.059 & 1.001, $-0.11$ & 0.998, $+0.13$ \\
-    Below \qty{16}{km} & 0.024 & 0.028 & 1.001, $-0.17$ & 1.000, $-0.06$ \\
+    \qtyrange{0}{250}{m} & 0.614 & 1.277 & 0.995, $+0.19$ & 1.001, $-0.10$
+      & 0.970, $+0.30$ & 0.997, $0.00$ \\
+    \qtyrange{250}{500}{m} & 0.438 & 0.977 & 0.995, $+0.56$ & 0.999, $+0.04$
+      & 0.961, $+0.62$ & 0.996, $+0.03$ \\
+    \qtyrange{500}{1000}{m} & 0.344 & 0.727 & 0.997, $+0.41$ & 0.994, $+0.33$
+      & 0.974, $+0.44$ & 0.989, $+0.18$ \\
+    \qtyrange{1}{2}{km} & 0.180 & 0.312 & 1.001, $-0.05$ & 0.990, $+0.44$
+      & 1.031, $-0.33$ & 0.951, $+0.32$ \\
+    \qtyrange{2}{4}{km} & 0.083 & 0.127 & 1.002, $-0.21$ & 0.997, $+0.05$
+      & 1.045, $-0.23$ & 1.017, $-0.02$ \\
+    \qtyrange{4}{8}{km} & 0.055 & 0.068 & 1.003, $-0.23$ & 1.002, $-0.11$
+      & 1.186, $-0.29$ & 1.070, $-0.07$ \\
+    \qtyrange{8}{16}{km} & 0.045 & 0.059 & 1.001, $-0.11$ & 0.998, $+0.13$
+      & 1.128, $-0.12$ & 0.987, $+0.11$ \\
+    Below \qty{16}{km} & 0.024 & 0.028 & 1.001, $-0.17$ & 1.000, $-0.06$
+      & 1.234, $-0.17$ & 1.079, $-0.08$ \\
     \addlinespace
-    All the rock & 0.106 & 0.209 & 0.997, $+0.09$ & 0.997, $+0.16$ \\
+    All the rock & 0.106 & 0.209 & 0.997, $+0.09$ & 0.997, $+0.16$
+      & 1.006, $-0.05$ & 0.993, $+0.09$ \\
     \bottomrule
   \end{tabular}
-  \caption{The ocean-bottom line through GO\_3D\_OBS after ten iterations of L2, by depth
-    below the seabed. The start's error is the RMS of its relative error against the truth.
-    After the iterations each cell gives the model's RMS relative error over the start's, and
-    the cosine between the update and the true update. Nodes above \qty{1900}{m} and in the
-    absorbing layers are left out. From the research log's entry of 2026-12-25, whose
-    commands reproduce it after \code{just in go-3d-obs}, with \code{fixed_fluids} and
-    \code{source_taper} taken out of \file{examples/go_3d_obs/elastic.toml}.}
+  \caption{The ocean-bottom line through GO\_3D\_OBS after ten iterations of L2 in each run,
+    by depth below the seabed. The start's error is the RMS of its relative error against the
+    truth. For each run a cell gives the model's RMS relative error over the start's, and the
+    cosine between the update and the true update. The second run holds the water and tapers
+    the update within \qty{1}{km} of each station. Nodes above \qty{1900}{m} and in the
+    absorbing layers are left out. From the research log's entries of \mbox{2026-12-25} and
+    \mbox{2026-12-27}, whose commands reproduce them after \code{just in go-3d-obs}. The first run
+    takes \code{fixed_fluids} and \code{source_taper} out of
+    \file{examples/go_3d_obs/elastic.toml}.}
   \label{tab:benchmarks:obs}
 \end{table}
 
-The misfit fell to \qty{73.5}{\percent} of the start's, while no depth band's error changed
-by more than \qty{1}{\percent} (\cref{tab:benchmarks:obs}). The start's error lies under the
-seabed, where the smoothing gives the slow sediments the speeds of the rock below. The update
+In the first run the misfit fell to \qty{73.5}{\percent} of the start's, while no depth band's
+error changed by more than \qty{1}{\percent} (\cref{tab:benchmarks:obs}). The start's error
+lies under the seabed, where the smoothing gives the slow sediments the speeds of the rock
+below. The update
 points the right way in $\vp$ down to \qty{1}{km} below the seabed, and in $\vs$ from
 \qty{500}{m} to \qty{2}{km}. On average, though, it moved the model by
 \qtyrange{0.03}{0.05}{\percent}.
 
-Every step was capped. The inversion holds a step's largest change to a tenth of a value at
-the start, and in every step a few nodes at the stations took it. The water's $\vp$ at one
+Each of its steps was capped. The inversion holds a step's largest change to a tenth of a
+value at the start, and in every step a few nodes at the stations took it. The water's $\vp$
+at one
 station rose from its true \qty{1491}{m/s} to \qty{2378}{m/s}, as the water there lies below
 the depth held. Under another station the rock's $\vs$ rose from 1974 to \qty{2118}{m/s},
 where the truth is \qty{643}{m/s}.
 
 A misfit that falls is therefore no sign of a model that moves. The inversion can now hold
 every node where the start is fluid, and taper the update to nothing at each source
-(\code{fixed_fluids} and \code{source_taper}). A second run from the same start holds the
-water and tapers the update over \qty{1}{km}. That run should show whether the cap alone held
-the model back. In the start the sediments' S waves are twice too fast, so a free step may
-skip cycles instead.
+(\code{fixed_fluids} and \code{source_taper}). A second run from the same start held the
+water and tapered the update within \qty{1}{km} of each station, to see whether the cap alone
+had held the model back.
 
-% The second run's result goes here once it has run.
+In the second run the update reached the rock. The misfit fell less, to \qty{82.4}{\percent}
+of the start's, most likely because what the first run fitted at the stations and in the water
+was no longer free. Yet \qty{60.9}{\percent} of the rock's nodes moved by more than
+\qty{1}{\percent} in $\vp$ and \qty{48.4}{\percent} in $\vs$, against \qty{0.1}{\percent} and
+\qty{1.0}{\percent} in the first run. Where the first run's update pointed the right way, this
+one moved the model there (\cref{tab:benchmarks:obs}). The error of $\vp$ down to \qty{1}{km}
+below the seabed fell by \qtyrange{2.6}{3.9}{\percent}, and that of $\vs$ at
+\qtyrange{1}{2}{km} by \qty{4.9}{\percent}.
+
+Below \qty{1}{km}, $\vp$ moved the wrong way, and its error grew by \qtyrange{3}{23}{\percent}
+in each band. Over all the rock $\vp$ ended \qty{0.6}{\percent} further from the truth than it
+began. This was the update's direction from the start, not a late drift, as the bands below
+\qty{1}{km} were already \qtyrange{0.9}{5.8}{\percent} worse after two iterations. The top
+\qty{500}{m} of $\vs$, twice too fast in the start, barely moved.
+
+From the third iteration a single node set the size of every step again. It lies \qty{50}{m}
+under the seabed and \qty{2.45}{km} from the nearest station, so outside the taper. Its $\vp$
+fell from 4266 to \qty{743}{m/s}, where the truth is \qty{2084}{m/s}, and its $\vs$ from 2368
+to \qty{525}{m/s}, where the truth is \qty{665}{m/s}. It ended on the bound $\lambda = 0$, at
+$\vp/\vs = \sqrt{2}$. The taper moved the cap from the stations to another node instead of
+removing it.
+
+Holding the water and tapering at the stations did what they were for, though the run still
+failed, in a second way. We have not tested whether the deep $\vp$ makes up for the traveltimes through the
+sediments, still far too fast, or takes up cross-talk from $\vs$. Nor have we tested whether a
+first stage on traveltimes, or a start that keeps the slow sediments, would let L2 follow.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
@@ -2100,7 +2145,9 @@ ends at the published error of about 0.213 (\cref{sec:benchmarks:l2-baselines}).
 
 On a line of ocean-bottom stations through GO\_3D\_OBS the misfit fell by a quarter while the
 model stayed where it began. A few nodes at the stations took every step, so a falling misfit
-is no sign of a moving model (\cref{sec:benchmarks:obs}).
+is no sign of a moving model. With the water held and the update tapered at the stations, a
+second run improved the model near the seabed and made the deep $\vp$ worse. Another node
+then took every step (\cref{sec:benchmarks:obs}).
 
 Three comparisons remain to be made. SW4 is a finite-difference code like ours, and Axitra
 handles flat layers alone. We have not run a general code of another kind, e.g.\ the
