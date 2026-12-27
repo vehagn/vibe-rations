@@ -47,10 +47,13 @@ surface's, is allowed for.
 The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
 run shows that the soft seabed, which every published study that describes its model removes,
 is what separates them. On the western part of the model, which we held out while we chose the
-settings, the ranking of the centre reverses. Where plain L2 is published to fail, on Marmousi and the
-Overthrust, the solver's L2 fails too, and on the 2D Overthrust it ends at the same number.
-Where a published long-offset inversion of the Overthrust works, with its data damped from
-the first arrivals, the solver's works too.
+settings, the ranking of the centre reverses.
+
+Where plain L2 is published to fail, on Marmousi and the Overthrust, the solver's L2 fails
+too, and on the 2D Overthrust it ends at the same number. Where a published long-offset
+inversion of the Overthrust works, with its data damped from the first arrivals, the solver's
+works too. Without the damping, where theirs did not converge, ours still goes the right way,
+only slowly.
 
 On a line of ocean-bottom stations through the benchmark model GO\_3D\_OBS
 \citep{gorszczyk2021}, a first inversion lowered its misfit by a quarter and left the model
@@ -1707,9 +1710,12 @@ have not separated. We have not run the \qty{0.6}{Hz} data in 3D. Their wavelet 
 
 Damped from the first arrivals, the solver's inversion works where a published elastic
 long-offset inversion of the Overthrust worked. Every stage lowers its misfit, and both
-speeds end nearer the truth at every depth. On Marmousi2 in 2D the same damping does most
-of the work of an offset ladder, though nothing below \qty{1.5}{km} improves. The long-offset
-failure of \cref{sec:benchmarks:long-offset} therefore most likely belongs to Marmousi2's soft
+speeds end nearer the truth at every depth. Without the damping, where theirs did not
+converge, ours still goes the right way, only slowly. After 30 iterations its $\vp$ is where
+the damped run's was after 10.
+
+On Marmousi2 in 2D the same damping does most of the work of an offset ladder, though nothing
+below \qty{1.5}{km} improves. The long-offset failure of \cref{sec:benchmarks:long-offset} therefore most likely belongs to Marmousi2's soft
 seabed and a start far from the truth, not to the code.
 
 The remedies of \cref{sec:benchmarks:cycle-skipping} leave Marmousi2 below \qty{1.5}{km}
@@ -1756,23 +1762,28 @@ our stages has ten iterations, where theirs had up to 45, and we work in time, n
     Model & $\vp$ & $\vs$ \\
     \midrule
     Start & 0.0806, 0.0964 & 0.0806, 0.0964 \\
-    Iteration 50, the lower group done & 0.0725, 0.0869 & 0.0582, 0.0713 \\
-    Iteration 100 & 0.0637, 0.0780 & 0.0473, 0.0601 \\
+    Damped, iteration 30 & 0.0734, 0.0879 & 0.0641, 0.0775 \\
+    Damped, iteration 50, the lower group done & 0.0725, 0.0869 & 0.0582, 0.0713 \\
+    Damped, iteration 100 & 0.0637, 0.0780 & 0.0473, 0.0601 \\
+    Undamped, iteration 30 & 0.0786, 0.0941 & 0.0704, 0.0843 \\
     Best of \citet{brossier2009} & 0.0503 & 0.0539 \\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{The RMS at \qtyrange{0}{1.5}{km}, \qtyrange{1.5}{3}{km},
       and \qtyrange{3}{4.675}{km} deep}} \\
-    Start & 0.113, 0.107, 0.066 & 0.113, 0.107, 0.066 \\
-    Iteration 100 & 0.072, 0.097, 0.063 & 0.046, 0.078, 0.053 \\
+    Start & 0.1127, 0.1072, 0.0656 & 0.1127, 0.1072, 0.0656 \\
+    Damped, iteration 30 & 0.0933, 0.1028, 0.0654 & 0.0671, 0.0983, 0.0638 \\
+    Damped, iteration 100 & 0.0716, 0.0973, 0.0626 & 0.0455, 0.0775, 0.0532 \\
+    Undamped, iteration 30 & 0.1074, 0.1061, 0.0656 & 0.0885, 0.0990, 0.0634 \\
     \bottomrule
   \end{tabular}
-  \caption{The Overthrust's model against the truth, damped from the first arrivals. Each
-    cell of the upper part gives the mean of $|v - v_\text{true}|/v_\text{true}$ and the
-    RMS of $(v - v_\text{true})/v_\text{true}$, away from the absorbing layers. The start's
-    two speeds have the same errors, since $\vs = \vp/1.71$ in the start and in the truth.
-    The errors of \citet{brossier2009} are by their equation~12, which is one of the two. From
-    the research log's entry of 2026-12-24, whose commands, in
-    \file{examples/overthrust-elastic}, reproduce it.}
+  \caption{The Overthrust's model against the truth, damped from the first arrivals and, for
+    30 iterations, without the damping. Each cell of the upper part gives the mean of
+    $|v - v_\text{true}|/v_\text{true}$ and the RMS of $(v - v_\text{true})/v_\text{true}$,
+    away from the absorbing layers. The start's two speeds have the same errors, since
+    $\vs = \vp/1.71$ in the start and in the truth. The errors of \citet{brossier2009} are by
+    their equation~12, which is one of the two. From the research log's entries of
+    \mbox{2026-12-24} and \mbox{2026-12-27}, whose commands, in
+    \file{examples/overthrust-elastic}, reproduce them.}
   \label{tab:benchmarks:overthrust}
 \end{table}
 
@@ -1791,8 +1802,25 @@ Two of the differences above may matter here as well. Their gain with offset wei
 diving waves which reach $\vp$ at depth, and their stages ran longer. Our errors were still
 falling at iteration 100, and which difference holds $\vp$ back we have not tested.
 
-% The undamped control (examples/overthrust-elastic, start-undamped.toml) goes here once it
-% has run.
+Without the damping our inversion still goes the right way, where theirs did not converge.
+The control has the same start and survey, and runs 20 iterations low-passed to
+\qty{3.5}{Hz}, then 10 to \qty{7.2}{Hz}, with no mute. No depth band ends worse than the
+start, and every stage lowers its misfit. It moves slowly, though. After 30 iterations its
+$\vp$ is where the damped run's was after 10, and its $\vs$ about where the damped run's was
+after 20 (\cref{tab:benchmarks:overthrust}).
+
+At 30 iterations each, the damped run has cut the RMS error 3.7 times as far in $\vp$ and 1.6
+times as far in $\vs$. The gap lies in the top \qty{1.5}{km}, and below \qty{3}{km} neither
+run moves $\vp$. The control's first stage cut its misfit to \qty{4.8}{\percent} of its
+start, while the RMS error of $\vs$ fell by \qty{11}{\percent} and that of $\vp$ by
+\qty{1.6}{\percent}. Its third and fourth iterations made $\vs$ slightly worse, most of all
+in the top \qty{1.5}{km}, while the misfit fell. From the fifth it improved.
+
+So the damping is not needed here for the inversion to go the right way, but it makes each
+iteration count several times over, most of all for $\vp$. Our bands keep the frequencies
+below \qty{1.7}{Hz}, which most likely explains why our inversion without the damping did not
+fail as theirs did. A control that starts at \qty{1.7}{Hz} needs a high-pass the code lacks,
+so we have not tested it.
 
 On Marmousi2 we repeated the ladder of \citet{petrov2017}. They invert Marmousi-2 in 3D,
 invariant along $y$, with $\vs$ raised to \qty{1000}{m/s} where it was slower, from a start
@@ -2137,7 +2165,8 @@ The three misfits made for cycle skipping end no better than L2
 
 Damped from the first arrivals, a published long-offset inversion of the Overthrust works
 with the solver too. Both speeds end nearer the truth at every depth, though $\vp$ barely
-moves below \qty{1.5}{km}. On Marmousi2 in 2D the damping does most of the work of an offset
+moves below \qty{1.5}{km}. Without the damping it still goes the right way, but needs three
+times the iterations to reach the same $\vp$. On Marmousi2 in 2D the damping does most of the work of an offset
 ladder, and the deep part still does not move (\cref{sec:benchmarks:damping}).
 
 Where plain L2 is published to fail, the solver's L2 fails too, and on the 2D Overthrust it
