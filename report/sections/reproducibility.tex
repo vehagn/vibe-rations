@@ -89,9 +89,9 @@ The results are committed, so they can fall behind the code. The generator there
 compares the content hashes recorded in an experiment's provenance with those of the commit
 the report is built from.
 
-The hashes cover the solver's sources (\code{src}) and the three
-files which fix its dependencies and compiler, namely \code{Cargo.toml}, \code{Cargo.lock},
-and \code{rust-toolchain.toml}. They also cover the experiment's manifest, scripts, and
+The hashes cover the solver's sources (\code{src}) and the three files which fix its
+dependencies and compiler, namely \code{Cargo.toml}, \code{Cargo.lock}, and
+\code{rust-toolchain.toml}. They also cover the experiment's manifest, scripts, and
 inputs, and whatever else the manifest lists, e.g.\ a test file. A test or study counts only
 where it is so listed. An experiment which runs another code and never this solver, e.g.\ SW4,
 says \code{solver = false}, and then the solver's sources and the three files are left out.
@@ -115,8 +115,8 @@ provenance and from any listing which the change set out to alter.
 Experiments are sorted by cost into three tiers, so keeping the report current does not
 mean rerunning everything after every change. A \code{quick} experiment takes up to a
 few minutes, and a \code{study} up to about an hour and a half. A \code{heavy} one takes
-longer, or needs a card, a large machine, or downloaded data. Its manifest then says what it needs. Running
-\code{just report-run} without arguments reruns the quick ones.
+longer, or needs a card, a large machine, or downloaded data. Its manifest then says what it
+needs. Running \code{just in report-run} without arguments reruns the quick ones.
 
 \subsection{What reproduces exactly}
 \label{sec:reproducibility:exact}
@@ -169,11 +169,10 @@ its last bit, and the traces agreed to $6 \times 10^{-12}$ of their peak instead
 bit.
 
 The solver now takes those functions from \code{libm}, a library written in Rust alone,
-which runs the same code on every machine (\cref{sec:numerics:backends}). Since then the example \file{examples/layered.toml}
-writes the same files in the cloud container and on two Linux machines with different
-processors. It does so on the CPU and on the card of each, as the research log's entry of
-2026-11-30 records. No Mac has been
-tried since the change.
+which runs the same code on every machine (\cref{sec:numerics:backends}). Since then the
+example \file{examples/layered.toml} writes the same files in a cloud container and on two
+Linux machines with different processors. It does so on the CPU and on the card of each, as
+the research log's entry of 2026-11-30 records. No Mac has been tried since the change.
 
 A rerun on another Linux machine should therefore give identical files. On macOS we do not
 know yet. There the six significant digits of the committed files would hide most of a
@@ -181,8 +180,8 @@ difference in the last bit.
 
 Two options trade these bits for speed, and both are off by default. Fused multiply-adds
 (\code{run --fma}) and subnormal numbers flushed to zero (\code{--flush-subnormals}) each leave
-a run round-off away from the default (\cref{sec:numerics:backends}). \file{run.json} records
-either.
+a run round-off away from the default (\cref{sec:numerics:backends}). The file
+\file{run.json} records either.
 
 \subsection{The experiments}
 \label{sec:reproducibility:experiments}
