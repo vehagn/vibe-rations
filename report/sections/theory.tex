@@ -10,7 +10,8 @@ This section states the physics which \vr{} solves and the mathematics of invert
 medium, before anything is discretised. Its main result is that the gradient of a data
 misfit with respect to every model value costs one extra simulation, and the Hessian applied
 to a vector two more. The section assumes vector calculus and some acquaintance with the
-wave equation, though no seismology.
+wave equation, though no seismology. Its medium is elastic, and \cref{sec:attenuation} adds
+attenuation to Hooke's law, along with what that changes in each step.
 
 We first write the elastic wave equation as a first-order system in velocity and stress,
 the form which the solver steps, with its sources and boundaries. Next we look at
@@ -195,15 +196,10 @@ reads
   \label{eq:theory:moment}
 \end{equation}
 where $s(t)$ is now the moment \emph{rate} in \unit{\per\second}. Its integral over time is
-one for a source which releases the moment $\tens M$ in total.
-
-In the solver the wavelet decides these units. A Gaussian has unit area, as above, so
-$\tens M$ is the moment released and $\vect F$ an impulse in \unit{\newton\second}. A Ricker
-wavelet is dimensionless and peaks at one. Then $\tens M$ is the peak moment rate in
-\unit{\newton\metre\per\second} and $\vect F$ the peak force in newtons. To see that this is the
-classical equivalent body force $f_i = -M_{ij}\,\partial_j\delta(\vect x - \vect x_s)$, we
-write $\tens\sigma = \tens\sigma^{\text H} - \tens m$, with $\tens\sigma^{\text H}$ the
-stress of Hooke's law \eqref{eq:theory:hooke}, and take the divergence in
+one for a source which releases the moment $\tens M$ in total. To see that the stress glut
+is the classical equivalent body force $f_i = -M_{ij}\,\partial_j\delta(\vect x - \vect
+x_s)$, we write $\tens\sigma = \tens\sigma^{\text H} - \tens m$, with $\tens\sigma^{\text
+H}$ the stress of Hooke's law \eqref{eq:theory:hooke}, and take the divergence in
 \eqref{eq:theory:v}.
 
 One consequence is visible in the output. The stress which the solver stores is
@@ -220,14 +216,20 @@ Gaussian,
   a = \bigl(\pi f_0\,(t - t_0)\bigr)^2 ,
   \label{eq:theory:wavelets}
 \end{equation}
-with peak frequency $f_0$ and a delay $t_0$ which lets the wavelet start smoothly from
-nearly zero.
+where $f_0$ is the Ricker wavelet's peak frequency and the Gaussian's width in frequency.
+The delay $t_0$ lets the wavelet start smoothly from nearly zero.
 
 The Ricker wavelet is the second derivative of a Gaussian. It has no zero-frequency part,
 and its amplitude spectrum, which is proportional to $(f/f_0)^2 e^{-(f/f_0)^2}$, peaks at
 $f_0$. At $2.5 f_0$ the spectrum has fallen to $3\%$ of the peak. The solver therefore
 takes $f_{\max} = 2.5 f_0$ as the highest frequency which a run must carry, and sizes the
-grid for it. The Gaussian has unit area, so as a moment rate it releases exactly $\tens M$.
+grid for it.
+
+The wavelet also decides the units of a source. The Gaussian has unit area, so as a moment
+rate it releases exactly $\tens M$, and a force $\vect F$ is then an impulse in
+\unit{\newton\second}. The Ricker wavelet is dimensionless and peaks at one. With it
+$\tens M$ is the peak moment rate in \unit{\newton\metre\per\second} and $\vect F$ the peak
+force in newtons.
 
 \subsection{Boundaries and interfaces}
 \label{sec:theory:boundaries}
@@ -391,11 +393,13 @@ the simplest measure of the mismatch is the least-squares misfit
   \qquad \vect r = \vect d_{\text{syn}}(\vect m) - \vect d ,
   \label{eq:theory:misfit}
 \end{equation}
-summed over sources, receivers, and time samples. By default an inversion weighs each
+summed over sources, receivers, and time samples. By default an inversion weights each
 component of each shot by the inverse of its observed energy, so that pressure and the
 velocities, and loud and quiet shots, count alike. We call this the \emph{balanced} misfit.
-Other misfits compare travel times \citep{luo1991} or phases \citep{fichtner2008}. All that the theory below needs is that
-$\chi$ is a differentiable function of the simulated samples.
+Other misfits compare travel times \citep{luo1991}, phases \citep{fichtner2008}, or
+envelopes \citep{bozdag2011}, and \cref{sec:benchmarks:cycle-skipping} tries two more which
+tolerate a larger shift. All that the theory below needs is that $\chi$ is a differentiable
+function of the simulated samples.
 
 The model has three values at every grid node, which is millions of unknowns, and each
 evaluation of $\chi$ costs a simulation per source. Only local optimisation is feasible.
@@ -523,7 +527,7 @@ ordinary simulation in which the receivers are the sources.
 \paragraph{Sensitivity kernels.} The model enters \eqref{eq:theory:compact} only through
 $\mathcal Q$, so the continuous counterpart of \eqref{eq:theory:gradient} is $\delta\chi =
 -\int\!\!\int \vect\lambda\cdot\delta\mathcal Q\,\partial_t\vect w\;\dd V\,\dd t$. We write
-it out with the adjoint \emph{strain} $\tilde{\tens\varepsilon}$, to which Hooke's law gives
+it out with the adjoint \emph{strain} $\tilde{\tens\varepsilon}$, from which Hooke's law gives
 the adjoint stress $\tilde{\tens\sigma}$, and the forward strain rate
 $\dot{\tens\varepsilon} = \nabla^{\text s}\vect v$. The first-order change of the misfit for
 a change of the medium is then
@@ -553,8 +557,8 @@ receivers, where one of the fields is.
 \paragraph{From moduli to velocities.} The inversion works with $\vp$, $\vs$, and $\rho$ by
 default, which the data determine better than they determine the moduli
 \citep{tarantola1986,kohn2012}. \Cref{sec:hessian:surveys} tries the impedances and the moduli
-as unknowns instead, and \cref{sec:attenuation:quality} adds the quality factors. Since $\lambda = \rho\,(\vp^2 - 2\vs^2)$ and $\mu =
-\rho\,\vs^2$, the chain rule gives
+as unknowns instead, and \cref{sec:attenuation:quality} adds the quality factors. Since
+$\lambda = \rho\,(\vp^2 - 2\vs^2)$ and $\mu = \rho\,\vs^2$, the chain rule gives
 \begin{equation}
   K_{\vp} = 2\rho\,\vp\,K_\lambda , \qquad
   K_{\vs} = 2\rho\,\vs\,(K_\mu - 2K_\lambda) , \qquad
@@ -762,19 +766,19 @@ other way. It enters from the receivers, passes the change, and focuses on the d
 about \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_1}{s}, when the
 forward field scattered there.
 
-The second adjoint field's Gauss--Newton part focuses on the
-change in the same way, since it is the Born field sent back. Its second-order part starts
-at the change when the adjoint field passes it, and spreads from there backwards in time.
-
 The second adjoint field has the two sources of \eqref{eq:theory:secondadjoint}, so the
 figure shows it twice. Driven by the Born field's samples alone, it gives the Gauss--Newton
-product. This is the part which \citet{metivier2013} solve for on its own. Driven by the
-adjoint field which scatters off $\delta\vect m$, it gives the second-order part.
+product, the part which \citet{metivier2013} solve for on its own. These samples are why
+\citet{fichtner2011hessian} note that their scattered adjoint field is caused by more than
+scattering. Driven by the adjoint field which scatters off $\delta\vect m$, it gives the
+second-order part.
 
-The second-order part also takes the Born field against the adjoint field, the second term
+The Gauss--Newton part focuses on the change in the way the adjoint field focuses on the
+disc, since it is the Born field sent back. The second-order part starts at the change when
+the adjoint field passes it, and spreads from there backwards in time. The second-order
+part of the product also takes the Born field against the adjoint field, the second term
 of \eqref{eq:theory:hessianproduct}. Every piece of it carries the residual, so it vanishes
-when the data are fitted. The Born samples are why \citet{fichtner2011hessian} note that
-their scattered adjoint field is caused by more than scattering.
+when the data are fitted.
 
 \Cref{fig:theory:kernels} shows what the fields add up to. The gradient is largest at the
 disc, where the residual comes from, with fainter bands along the paths from the source and
@@ -1030,10 +1034,10 @@ to the Gauss--Newton curvature along the change inside.
     Signed panels are blue where negative, and each row is on one scale, symmetric about
     zero. The second-order row is magnified
     $\valnum[round-mode=figures,round-precision=2]{theory/contributions/gauss_newton_over_second_order}$
-    times against the Gauss--Newton row. The bottom row changes both places at once: the
-    whole product on its own scale, and along the row through both places the whole product
-    (blue), its Gauss--Newton part (orange, dashed) and its second-order part (teal), all over
-    the Gauss--Newton part's peak.
+    times against the Gauss--Newton row. The bottom row changes both places at once. On the
+    left is the whole product on its own scale. On the right, along the row through both
+    places, are the whole product (blue), its Gauss--Newton part (orange, dashed), and its
+    second-order part (teal), all over the Gauss--Newton part's peak.
     \source{theory/contributions}}
   \label{fig:theory:contributions}
 \end{figure}
@@ -1044,14 +1048,15 @@ product each. This is the truncated Newton method
 \citep{epanomeritakis2008,metivier2013,metivier2017}. The cheaper alternative is the
 limited-memory BFGS method (L-BFGS) \citep{nocedal1980,liu1989,nocedal2006}, which builds an
 approximation of the inverse Hessian from the last few gradients and costs no extra
-simulations. The inversions of \vr{} use L-BFGS, as shown in \cref{sec:usage:inversion}.
+simulations. The inversions of \vr{} use L-BFGS by default (\cref{sec:usage:inversion}), and
+the studies of \cref{sec:hessian} also take truncated Newton steps on the solver's products.
 
 L-BFGS is started from a diagonal preconditioner. We use the energy of the forward field at
 each node, $\sum_t\lvert\vect v\rvert^2$. It is a rough stand-in for the diagonal of the
 Gauss--Newton Hessian and corrects for the survey lighting the model unevenly
 \citep{shin2001}. Whether the exact Hessian adds information which these approximations
-miss, and at what cost, is an open question. The products of \cref{sec:numerics:hessian}
-are our tool for examining it, and \cref{sec:hessian} takes the question up.
+miss, and at what cost, is the research question of \cref{sec:hessian}. The products of
+\cref{sec:numerics:hessian} are our tool for it.
 
 \subsection{Requirements on the numerics}
 \label{sec:theory:asks}
@@ -1082,6 +1087,6 @@ gradient built from it is then not the gradient of the misfit which the optimise
 We therefore take the route of \emph{discretise, then differentiate}. The scheme of
 \cref{sec:numerics} is fixed first, and we derive its adjoint, gradient, and Hessian
 products from the discrete equations. The last three requirements then hold to round-off by
-construction, and all of the approximation is in the first. \Cref{sec:verification} measures that
-approximation against analytic solutions, and \cref{sec:inversion-checks} checks the other
-three.
+construction, and all of the approximation is in the first. \Cref{sec:verification} measures
+that approximation against analytic solutions, and \cref{sec:inversion-checks} checks the
+other three.
