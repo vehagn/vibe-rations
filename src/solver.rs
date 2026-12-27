@@ -62,7 +62,7 @@ use crate::simd::{Arithmetic, Kernels, Separate};
 const SLOPE_POINTS: usize = 6;
 
 /// The nine wavefield arrays, padded.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Fields {
     pub vx: Vec<f32>,
     pub vy: Vec<f32>,
@@ -73,6 +73,37 @@ pub struct Fields {
     pub sxy: Vec<f32>,
     pub sxz: Vec<f32>,
     pub syz: Vec<f32>,
+}
+
+impl Clone for Fields {
+    fn clone(&self) -> Self {
+        Self {
+            vx: self.vx.clone(),
+            vy: self.vy.clone(),
+            vz: self.vz.clone(),
+            sxx: self.sxx.clone(),
+            syy: self.syy.clone(),
+            szz: self.szz.clone(),
+            sxy: self.sxy.clone(),
+            sxz: self.sxz.clone(),
+            syz: self.syz.clone(),
+        }
+    }
+
+    /// Array by array into the arrays there: a checkpoint restored ([`Solver::restore`])
+    /// allocates nothing. The derived one makes a whole copy first, a second wavefield for
+    /// a moment at a gradient run's peak.
+    fn clone_from(&mut self, source: &Self) {
+        self.vx.clone_from(&source.vx);
+        self.vy.clone_from(&source.vy);
+        self.vz.clone_from(&source.vz);
+        self.sxx.clone_from(&source.sxx);
+        self.syy.clone_from(&source.syy);
+        self.szz.clone_from(&source.szz);
+        self.sxy.clone_from(&source.sxy);
+        self.sxz.clone_from(&source.sxz);
+        self.syz.clone_from(&source.syz);
+    }
 }
 
 /// One of the wavefield arrays.
