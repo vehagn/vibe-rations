@@ -153,7 +153,11 @@ Nor is the start's error under the seafloor what limits the centre
 
 Where a published L2 inversion fails, the solver's fails too. Its plain L2 inversion of the 2D
 Overthrust ends at the published error of $\vp$, about 0.213
-(\cref{sec:benchmarks:l2-baselines}).
+(\cref{sec:benchmarks:l2-baselines}). Where a published long-offset inversion works, the
+solver's works too. Damped from the first arrivals, its inversion of the 2D Overthrust brings
+both speeds nearer the truth at every depth, though its $\vp$ barely moves below
+\qty{1.5}{km} (\cref{sec:benchmarks:damping}). Marmousi2's failure at long offsets therefore
+most likely belongs to its soft seabed and a start far off, not to the code.
 
 The Hessian's verdict rests on small targets in a homogeneous start, in 2D, with boundaries
 which absorb. Two disks which scatter waves between them did not change it. A pair five to
@@ -174,5 +178,5 @@ met no reference. The solver models neither anisotropy nor topography, so the re
 nothing about them.
 
 What remains follows from these caveats. It is the free surface, LOH.1's error of first
-order, Marmousi2 at the published frequencies on the hard seabed, and the Hessian on stronger
-scatterers and larger models.
+order, Marmousi2 at the published frequencies on the hard seabed in 3D, and the Hessian on
+stronger scatterers and larger models.

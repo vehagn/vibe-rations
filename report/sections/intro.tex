@@ -160,12 +160,16 @@ at it.
       and
       \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_pm_mean}{\percent}
             & \ref{sec:attenuation:loh3}\\
+    Error of $\vp$ left by a published long-offset elastic inversion of the 2D Overthrust, as
+      published and as repeated by two measures & 0.050 and 0.064--0.078$^\dagger$ &
+      \ref{sec:benchmarks:damping}\\
+    The same for $\vs$ & 0.054 and 0.047--0.060$^\dagger$ & \ref{sec:benchmarks:damping}\\
     Error of $\vp$ left by a published L2 inversion of the 2D Overthrust, as published and as
             repeated & about 0.213 and 0.213$^\dagger$ & \ref{sec:benchmarks:l2-baselines}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
     Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
-      work by L-BFGS, truncated Gauss--Newton, and truncated full Newton &
+      work by L-BFGS and by truncated Gauss--Newton and full Newton &
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget},
       and
@@ -178,7 +182,7 @@ at it.
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} and
       \valnum[round-mode=places,round-precision=2]{hessian/disk-top/2_start_gn_vs_rho} &
       \ref{sec:hessian:columns}\\
-    Second-order part of the Hessian between the nodes under a source, against its
+    Second-order part of the Hessian between nodes under a source, against its
       Gauss--Newton part, with absorbing layers and over a reflecting floor &
       \valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
       and \valnum[round-mode=figures,round-precision=2]{hessian/between-nodes/floor_second_over_gauss_newton}
@@ -192,7 +196,7 @@ at it.
       \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-top/start_30_std_vs_target}
             & \ref{sec:error-bars:posterior}\\
     Mean square of the errors over the error bars along the best-resolved directions, from
-      the top at 10\% and 3\% noise, which is 1 where the bars are right &
+      the top at 10\% and 3\% noise, 1 if the bars are right &
       0.93 and 1.36$^\dagger$ & \ref{sec:error-bars:calibration}\\
         Error bar of $\vs$ in LOH.1's top kilometre of rock at 10\% noise, under \qty{225}{m} of
       water against on land & 0.52--0.64$^\dagger$ & \ref{sec:error-bars:loh1}\\

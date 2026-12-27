@@ -49,6 +49,8 @@ run shows that the soft seabed, which every published study that describes its m
 is what separates them. On the western part of the model, which we held out while we chose the
 settings, the ranking of the centre reverses. Where plain L2 is published to fail, on Marmousi and the
 Overthrust, the solver's L2 fails too, and on the 2D Overthrust it ends at the same number.
+Where a published long-offset inversion of the Overthrust works, with its data damped from
+the first arrivals, the solver's works too.
 
 \Cref{sec:verification} tests the solver against closed-form solutions, which exist only
 for simple media. Here we look at problems without a closed form, where a community has
@@ -59,9 +61,9 @@ We first show the models that the comparisons use. Next, we run LOH.1, measure t
 to its reference solution, and set it beside a second code, a second reference, and the
 misfits of published codes. We then compare our elastic inversions of Marmousi2 with the
 published ones, on the centre and on a held-out western part. Further inversions start
-from the true top, use long offsets, or try remedies for cycle skipping. Lastly, we run
-plain L2 on Marmousi and the Overthrust, and compare two ways to rebuild the forward
-wavefield.
+from the true top, use long offsets, try remedies for cycle skipping, or repeat two published
+long-offset inversions which damp their data. Lastly, we run plain L2 on Marmousi and the
+Overthrust, and compare two ways to rebuild the forward wavefield.
 
 SW4 and Axitra, which computes the second reference, are the only other codes that we have
 run ourselves. Every other code's number is the one its authors report.
@@ -75,14 +77,17 @@ literature. LOH.1 is a single layer over a half-space
 (\cref{fig:benchmarks:loh1}), and its only difficulty is that the layer traps surface waves
 for the whole record. Marmousi2 \citep{martin2006} is the elastic successor of the Marmousi
 model \citep{versteeg1994}, a \qty{17}{km} section of faulted and folded sediments under
-\qty{450}{m} of water. The original Marmousi and the SEG/EAGE Overthrust
-\citep{aminzadeh1996} appear only in \cref{sec:benchmarks:l2-baselines}, acoustic, as the
-study we repeat there has them.
+\qty{450}{m} of water.
+
+The original Marmousi appears only in \cref{sec:benchmarks:l2-baselines}, acoustic, as the
+study we repeat there has it. The SEG/EAGE Overthrust \citep{aminzadeh1996} is acoustic
+there too, and elastic in \cref{sec:benchmarks:damping}, as \citet{brossier2009} have it.
 
 \begin{table}[htb]
   \centering\small
-  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X
-      >{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{3.4cm}@{}}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}
+      >{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.6cm}
+      >{\raggedright\arraybackslash}p{3.4cm}@{}}
     \toprule
     Model & What it is & Grid & Used for \\
     \midrule
@@ -100,16 +105,18 @@ study we repeat there has them.
       $\val{benchmarks/models/nx} \times \val{benchmarks/models/nz}$ nodes at
       \qty{25}{m}, repeated along $y$ (\file{examples/marmousi2}) &
             Inversions, \cref{sec:benchmarks:inversion,sec:benchmarks:west,sec:benchmarks:true-top,%
-      sec:benchmarks:long-offset,sec:benchmarks:cycle-skipping} \\
+      sec:benchmarks:long-offset,sec:benchmarks:cycle-skipping,sec:benchmarks:damping} \\
     \addlinespace
     Marmousi \citep{versteeg1994} & The original section, acoustic, under water &
       $601 \times 201$ nodes at \qty{15}{m} (\file{examples/marmousi-l2}) &
       Plain L2, \cref{sec:benchmarks:l2-baselines} \\
     \addlinespace
-    Overthrust \citep{aminzadeh1996} & A thrust belt, acoustic, under \qty{500}{m} of water
-            which we add & $501 \times 207$ nodes at \qty{25}{m} in 2D, $200 \times 140 \times 100$
-      at \qty{50}{m} in 3D, the water included (\file{examples/overthrust-l2}) &
-      Plain L2, \cref{sec:benchmarks:l2-baselines} \\
+    Overthrust \citep{aminzadeh1996} & A thrust belt, acoustic under \qty{500}{m} of water
+      which we add, or elastic with $\vs = \vp/1.71$ under a free surface &
+      $501 \times 207$ nodes at \qty{25}{m} in 2D, $200 \times 140 \times 100$ at \qty{50}{m}
+      in 3D, the water included (\file{examples/overthrust-l2}), or $801 \times 187$ at
+      \qty{25}{m} (\file{examples/overthrust-elastic}) &
+      Damping and plain L2, \cref{sec:benchmarks:damping,sec:benchmarks:l2-baselines} \\
     \addlinespace
     Layered & Sediments over an upper and a lower crust, with a strike-slip source &
       $129 \times 129 \times 81$ nodes at \qty{25}{m} (\file{examples/layered.toml}) &
@@ -1681,6 +1688,171 @@ have not separated. We have not run the \qty{0.6}{Hz} data in 3D. Their wavelet 
 \qty{2}{s} after the shot, though, so in \qty{7}{s} even the P waves arrive whole only within
 \qtyrange{8}{9}{km}. Part of their gain may come from seeing fewer far offsets.
 
+\subsection{Damping from the first arrivals}
+\label{sec:benchmarks:damping}
+
+Damped from the first arrivals, the solver's inversion works where a published elastic
+long-offset inversion of the Overthrust worked. Every stage lowers its misfit, and both
+speeds end nearer the truth at every depth. On Marmousi2 in 2D the same damping does most
+of the work of an offset ladder, though nothing below \qty{1.5}{km} improves. The long-offset
+failure of \cref{sec:benchmarks:long-offset} therefore most likely belongs to Marmousi2's soft
+seabed and a start far from the truth, not to the code.
+
+The remedies of \cref{sec:benchmarks:cycle-skipping} leave Marmousi2 below \qty{1.5}{km}
+much as they found it. Every published long-offset success we found damped its data from the
+first arrivals, had a lowest frequency low enough for its start, and often climbed a ladder of
+offsets. Our runs lacked the damping, and from the \qty{1}{km} start a low enough frequency.
+If the solver repeats such a success, the failure on Marmousi2 belongs to the problem, and if
+it does not, to us.
+
+\citet{brossier2009} invert a \qty{20}{km} section of the SEG/EAGE Overthrust,
+\qty{4.65}{km} deep, in 2D and elastic under a free surface. There are 199 explosions every
+\qty{100}{m} and 198 two-component receivers on the surface. Their $\vs$ is $\vp/1.71$, the
+density is uniform and known, and the start is the truth smoothed by a Gaussian of
+\qty{500}{m}.
+
+Two groups of frequencies, \qtyrange{1.7}{3.5}{Hz} and then \qtyrange{3.5}{7.2}{Hz}, each
+pass through five damping factors, from 1.5 down to 0.033 per second. Their best model ends
+with errors of 0.0503 in $\vp$ and 0.0539 in $\vs$. Without the damping their inversion did
+not converge.
+
+We cut the model \citep{aminzadeh1997overthrust} along $x$ at $y = \qty{10}{km}$, since the
+paper does not say where, into $801 \times 187$ nodes at \qty{25}{m}. We keep every fourth
+shot, which leaves 50 explosions \qty{400}{m} apart over the same offsets. The source is a
+\qty{4}{Hz} Ricker wavelet, the record is \qty{20}{s} long, and the side layers' plain damping,
+which reflects trapped surface waves, is off (\cref{sec:benchmarks:loh1-depends}).
+
+The damping follows one straight line fitted to the observed first breaks, $t = |x|/v + d$ at
+the offset $x$, with $v = \qty{4140}{m/s}$ and $d = \qty{0.335}{s}$. The paper damps from
+each trace's own pick instead. From 6 to \qty{12}{km} the first breaks come
+\qtyrange{0.12}{0.22}{s} after the line at the median, so the line is a coarse stand-in for
+those picks. Ten stages of ten iterations take the two groups through the five factors, each an
+exponential mute after the line.
+
+Our run differs from theirs in a few more ways. Our bands keep everything below their
+corner, where theirs hold a few frequencies within it. We add no gain with offset, where each
+of their factors also ran with a gain that grows as the offset squared. Our preconditioner is
+the illumination rather than their pseudo-Hessian, and our update is not smoothed. Each of
+our stages has ten iterations, where theirs had up to 45, and we work in time, not frequency.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    Model & $\vp$ & $\vs$ \\
+    \midrule
+    Start & 0.0806, 0.0964 & 0.0806, 0.0964 \\
+    Iteration 50, the lower group done & 0.0725, 0.0869 & 0.0582, 0.0713 \\
+    Iteration 100 & 0.0637, 0.0780 & 0.0473, 0.0601 \\
+    Best of \citet{brossier2009} & 0.0503 & 0.0539 \\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{The RMS at \qtyrange{0}{1.5}{km}, \qtyrange{1.5}{3}{km},
+      and \qtyrange{3}{4.675}{km} deep}} \\
+    Start & 0.113, 0.107, 0.066 & 0.113, 0.107, 0.066 \\
+    Iteration 100 & 0.072, 0.097, 0.063 & 0.046, 0.078, 0.053 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The Overthrust's model against the truth, damped from the first arrivals. Each
+    cell of the upper part gives the mean of $|v - v_\text{true}|/v_\text{true}$ and the
+    RMS of $(v - v_\text{true})/v_\text{true}$, away from the absorbing layers. The start's
+    two speeds have the same errors, since $\vs = \vp/1.71$ in the start and in the truth.
+    The errors of \citet{brossier2009} are by their equation~12, which is one of the two. From
+    the research log's entry of 2026-12-24, whose commands, in
+    \file{examples/overthrust-elastic}, reproduce it.}
+  \label{tab:benchmarks:overthrust}
+\end{table}
+
+\Cref{tab:benchmarks:overthrust} gives the result. The hundred iterations took nine hours on
+two GTX 1080s and a CPU, and 93 of them took the full step at the first trial. Every stage
+lowered its own misfit, and none turned the model away. Both speeds end nearer the truth at
+every depth, from a start \qty{9.6}{\percent} off by the RMS of the relative error.
+
+$\vs$ is recovered better than $\vp$, which barely moves below \qty{1.5}{km}. By the mean of
+the relative error our $\vs$ ends below theirs and our $\vp$ above, and by the RMS both end
+above. Which of the two the paper uses we cannot tell, since the copy we read garbled its
+equation~12. Surface waves dominate these records and see $\vs$ near the top, which most
+likely explains the lag of $\vp$, though we have not measured that.
+
+Two of the differences above may matter here as well. Their gain with offset weights the
+diving waves which reach $\vp$ at depth, and their stages ran longer. Our errors were still
+falling at iteration 100, and which difference holds $\vp$ back we have not tested.
+
+% The undamped control (examples/overthrust-elastic, start-undamped.toml) goes here once it
+% has run.
+
+On Marmousi2 we repeated the ladder of \citet{petrov2017}. They invert Marmousi-2 in 3D,
+invariant along $y$, with $\vs$ raised to \qty{1000}{m/s} where it was slower, from a start
+which grows linearly with depth. With every offset to \qty{9}{km} at once their inversion
+stalled at \qty{40}{\percent} of the misfit. Offsets of 5, 6.2, 7.5, and \qty{9}{km} in turn,
+damped at 3, 2, 1, and 0.5 per second, reached under \qty{4}{\percent}.
+
+We ran their ladder and damping on the long-offset survey of
+\cref{sec:benchmarks:long-offset} cut to 2D, with a \qty{14}{s} record and three iterations a
+stage. As they did, we raised $\vs$ to \qty{1000}{m/s} where it was slower. At those nodes we
+also raised $\vp$ to at least \qty{1500}{m/s}, so that $\lambda$ stays positive. The start is
+their linear model in the rock, with the water and density of the start smoothed over
+\qty{1}{km}. A \qty{3}{Hz} Ricker wavelet carries their band of \qtyrange{1.5}{6}{Hz}, and each
+rung is low-passed to 1.5, 3, and \qty{6}{Hz} in turn.
+
+This is our first Marmousi2 run at a published study's frequencies and on its hard seabed,
+though in 2D. Two controls run without the damping, one on the same ladder and one with every
+offset at once. A fourth run takes the damped ladder to our own problem, the soft seabed and
+the start smoothed over \qty{1}{km}, with its \qty{1.2}{Hz} wavelet.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    & & \multicolumn{5}{c}{Depth band (m)} \\
+    \cmidrule(l){3-7}
+    Run & & 500--750 & 750--1000 & 1000--1500 & 1500--2500 & 2500--3125 \\
+    \midrule
+    Damped ladder & $\vp$ & 0.490 & 0.423 & 0.708 & 1.031 & 1.011 \\
+      & $\vs$ & 0.412 & 0.724 & 0.855 & 1.020 & 1.021 \\
+    Undamped ladder & $\vp$ & 0.666 & 0.540 & 0.882 & 1.021 & 1.009 \\
+      & $\vs$ & 0.546 & 0.740 & 0.996 & 1.059 & 1.044 \\
+    Every offset, undamped & $\vp$ & 0.572 & 0.429 & 0.646 & 1.030 & 1.018 \\
+      & $\vs$ & 0.550 & 0.808 & 1.062 & 1.102 & 1.096 \\
+    \addlinespace
+    Damped ladder, our start & $\vp$ & 0.557 & 0.601 & 0.716 & 1.106 & 1.025 \\
+      & $\vs$ & 0.848 & 0.978 & 1.061 & 1.007 & 1.029 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Marmousi2 in 2D after the ladder of \citet{petrov2017}, with the error ratio
+    (\ref{eq:benchmarks:error-ratio}) over the whole section by depth band, each against its
+    own start. The first three runs invert the model with $\vs$ floored at \qty{1000}{m/s},
+    from their linear start, and the last inverts the model as it is, from our start smoothed
+    over \qty{1}{km}. A ratio below 1 is closer to the truth than the start. From the research log's entry
+    of 2026-12-24, which \code{LADDER=<variants> just marmousi2-study long_offset_2d_ladder}
+    reproduces in the dev container.}
+  \label{tab:benchmarks:ladder}
+\end{table}
+
+The damping does most of the work, and the ladder little (\cref{tab:benchmarks:ladder}). Of
+the three runs from their start, the damped ladder has the least error of $\vs$ at every
+depth, and of $\vp$ above \qty{750}{m}. Undamped, the same ladder is worse everywhere above
+\qty{1.5}{km}. No run improves anything below \qty{1.5}{km}, where every ratio stays at or
+above 1.
+
+Their failure did not happen here. In its first stage every offset at once made the top of
+the western part worse, with 2.38 times the start's error of $\vp$ at \qtyrange{500}{750}{m}.
+Its misfit had then fallen to \qty{44}{\percent} of the start's, about where theirs stalled,
+but the model recovered. Its $\vp$ at \qtyrange{750}{1500}{m} ends close to the damped
+ladder's, and its $\vs$ worst of the three below \qty{750}{m}.
+
+From our own start the damped ladder does not skip a cycle, where L2 on every offset did. Its
+error of $\vp$ above \qty{1.5}{km} ends at \numrange{0.56}{0.72}, against
+\numrange{1.18}{1.30} for L2 on every offset in the 2D runs of
+\cref{sec:benchmarks:cycle-skipping}. That is no better than the near offsets alone, though,
+and worse than the time shifts first or the tomography's start. Those 2D runs had a
+\qty{7}{s} record, so the comparison is rough. Its $\vs$ improves only at the top, and turns
+away at \qtyrange{1000}{1500}{m}.
+
+So time damping from the first arrivals is the remedy to try first at long offsets, and a
+ladder of offsets adds little to it. Alone it does not turn our long-offset Marmousi2 around,
+though. Where the start is far off, the deep part is not reached at all, and $\vs$ under the
+soft seabed still goes its own way.
+
 \subsection{Plain L2 on Marmousi and the Overthrust}
 \label{sec:benchmarks:l2-baselines}
 
@@ -1827,6 +1999,11 @@ tomography takes the error of $\vp$ above \qty{1}{km} to \numrange{0.37}{0.39} o
 The three misfits made for cycle skipping end no better than L2
 (\cref{sec:benchmarks:cycle-skipping}).
 
+Damped from the first arrivals, a published long-offset inversion of the Overthrust works
+with the solver too. Both speeds end nearer the truth at every depth, though $\vp$ barely
+moves below \qty{1.5}{km}. On Marmousi2 in 2D the damping does most of the work of an offset
+ladder, and the deep part still does not move (\cref{sec:benchmarks:damping}).
+
 Where plain L2 is published to fail, the solver's L2 fails too, and on the 2D Overthrust it
 ends at the published error of about 0.213 (\cref{sec:benchmarks:l2-baselines}).
 
@@ -1835,5 +2012,5 @@ handles flat layers alone. We have not run a general code of another kind, e.g.\
 spectral elements of SPECFEM3D. Of the
 tests of the exercise that need attenuation, we have run LOH.3 alone
 (\cref{sec:attenuation:loh3}).
-Lastly, the inversion has not been run at the frequencies and on the hard seabed of the
-published Marmousi2 studies.
+Lastly, the inversion has been run at the frequencies and on the hard seabed of a published
+Marmousi2 study only in 2D (\cref{sec:benchmarks:damping}).
