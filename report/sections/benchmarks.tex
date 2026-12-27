@@ -52,6 +52,10 @@ Overthrust, the solver's L2 fails too, and on the 2D Overthrust it ends at the s
 Where a published long-offset inversion of the Overthrust works, with its data damped from
 the first arrivals, the solver's works too.
 
+On a line of ocean-bottom stations through the benchmark model GO\_3D\_OBS
+\citep{gorszczyk2021}, a first inversion lowered its misfit by a quarter and left the model
+where it began. A few nodes at the stations set the size of every step.
+
 \Cref{sec:verification} tests the solver against closed-form solutions, which exist only
 for simple media. Here we look at problems without a closed form, where a community has
 agreed on a reference answer, or where published studies report numbers to set ours
@@ -63,7 +67,8 @@ misfits of published codes. We then compare our elastic inversions of Marmousi2 
 published ones, on the centre and on a held-out western part. Further inversions start
 from the true top, use long offsets, try remedies for cycle skipping, or repeat two published
 long-offset inversions which damp their data. Lastly, we run plain L2 on Marmousi and the
-Overthrust, and compare two ways to rebuild the forward wavefield.
+Overthrust, invert a line of ocean-bottom stations, and compare two ways to rebuild the
+forward wavefield.
 
 SW4 and Axitra, which computes the second reference, are the only other codes that we have
 run ourselves. Every other code's number is the one its authors report.
@@ -72,7 +77,7 @@ run ourselves. Every other code's number is the one its authors report.
 \label{sec:benchmarks:models}
 
 \Cref{tab:benchmarks:models} lists the models of this section, and the two small examples
-which the repository's tests and \cref{sec:usage} use. The four models come from the
+which the repository's tests and \cref{sec:usage} use. The five models come from the
 literature. LOH.1 is a single layer over a half-space
 (\cref{fig:benchmarks:loh1}), and its only difficulty is that the layer traps surface waves
 for the whole record. Marmousi2 \citep{martin2006} is the elastic successor of the Marmousi
@@ -82,6 +87,8 @@ model \citep{versteeg1994}, a \qty{17}{km} section of faulted and folded sedimen
 The original Marmousi appears only in \cref{sec:benchmarks:l2-baselines}, acoustic, as the
 study we repeat there has it. The SEG/EAGE Overthrust \citep{aminzadeh1996} is acoustic
 there too, and elastic in \cref{sec:benchmarks:damping}, as \citet{brossier2009} have it.
+GO\_3D\_OBS \citep{gorszczyk2021} is a 3D benchmark model for assessing imaging and
+designing surveys, and \cref{sec:benchmarks:obs} inverts its central line.
 
 \begin{table}[htb]
   \centering\small
@@ -118,6 +125,11 @@ there too, and elastic in \cref{sec:benchmarks:damping}, as \citet{brossier2009}
       \qty{25}{m} (\file{examples/overthrust-elastic}) &
       Damping and plain L2, \cref{sec:benchmarks:damping,sec:benchmarks:l2-baselines} \\
     \addlinespace
+    GO\_3D\_OBS \citep{gorszczyk2021} & A \qty{175}{km} line through a 3D model, elastic
+      with a hard seabed under \qtyrange{2}{8}{km} of water & $3501 \times 601$ nodes at
+      \qty{50}{m} (\file{examples/go_3d_obs}) & An ocean-bottom line,
+      \cref{sec:benchmarks:obs} \\
+    \addlinespace
     Layered & Sediments over an upper and a lower crust, with a strike-slip source &
       $129 \times 129 \times 81$ nodes at \qty{25}{m} (\file{examples/layered.toml}) &
       Timings, memory, the tutorial \\
@@ -128,7 +140,7 @@ there too, and elastic in \cref{sec:benchmarks:damping}, as \citet{brossier2009}
     \bottomrule
   \end{tabularx}
   \caption{The models of this section, and two small examples which the rest of the report
-    uses. The first four come from the literature.}
+    uses. The first five come from the literature.}
   \label{tab:benchmarks:models}
 \end{table}
 
@@ -1933,6 +1945,85 @@ Overthrust took 25.5 hours on ten CPU threads. The 2D Overthrust, at
 cycle skipping. The paper's own misfit needs the foundation model's weights, outside the
 solver, and we have not tried it.
 
+\subsection{An ocean-bottom line}
+\label{sec:benchmarks:obs}
+
+A first inversion of a line of ocean-bottom stations through GO\_3D\_OBS lowered its misfit
+by a quarter and left the model where it began. A few nodes at the stations, where the
+gradient is singular, set the size of every step. The other 3.6 million unknowns moved by
+what was left.
+
+We invert the central line of GO\_3D\_OBS (\cref{sec:benchmarks:models}), \qty{175}{km} long
+and \qty{30}{km} deep with \qtyrange{2}{8}{km} of water on top. It stands in for the field data
+whose gathers \cref{sec:inversion-checks:reciprocity} turns into shots. On it lie 29 stations
+\qty{6}{km} apart on the seabed, and 856 airgun shots every \qty{200}{m}, recorded for \qty{60}{s}. By
+reciprocity each station's hydrophone is an explosion, a shot of the inversion, and the
+airguns' positions are its receivers of pressure.
+
+The inversion starts from the truth smoothed over \qty{2}{km}. It runs ten iterations of L2
+on the traces as recorded, whose source is a \qty{0.8}{Hz} Ricker wavelet. It frees $\vp$ and
+$\vs$ below \qty{1900}{m}, the shallowest seabed, and holds the density, which makes
+\num{3607836} unknowns on $3501 \times 601$ nodes at \qty{50}{m}. The observed traces are the
+solver's own, so the gathers are not used yet.
+
+Two GTX 1080s shared the shots, and the ten iterations took 14.5 hours. The gradients
+rebuild the forward wavefield from the band (\cref{sec:numerics:reverse}). Replaying
+checkpoints instead, planned at \qty{7.05}{GiB} of a card's \qty{8}{GiB}, ran out of the
+card's memory at the first shot, for a reason we have not traced. A plan within a gibibyte of
+a card's memory is therefore no promise that the run fits.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{The start's error} & \multicolumn{2}{c}{After ten iterations} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    Below the seabed & $\vp$ & $\vs$ & $\vp$ & $\vs$ \\
+    \midrule
+    \qtyrange{0}{250}{m} & 0.614 & 1.277 & 0.995, $+0.19$ & 1.001, $-0.10$ \\
+    \qtyrange{250}{500}{m} & 0.438 & 0.977 & 0.995, $+0.56$ & 0.999, $+0.04$ \\
+    \qtyrange{500}{1000}{m} & 0.344 & 0.727 & 0.997, $+0.41$ & 0.994, $+0.33$ \\
+    \qtyrange{1}{2}{km} & 0.180 & 0.312 & 1.001, $-0.05$ & 0.990, $+0.44$ \\
+    \qtyrange{2}{4}{km} & 0.083 & 0.127 & 1.002, $-0.21$ & 0.997, $+0.05$ \\
+    \qtyrange{4}{8}{km} & 0.055 & 0.068 & 1.003, $-0.23$ & 1.002, $-0.11$ \\
+    \qtyrange{8}{16}{km} & 0.045 & 0.059 & 1.001, $-0.11$ & 0.998, $+0.13$ \\
+    Below \qty{16}{km} & 0.024 & 0.028 & 1.001, $-0.17$ & 1.000, $-0.06$ \\
+    \addlinespace
+    All the rock & 0.106 & 0.209 & 0.997, $+0.09$ & 0.997, $+0.16$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The ocean-bottom line through GO\_3D\_OBS after ten iterations of L2, by depth
+    below the seabed. The start's error is the RMS of its relative error against the truth.
+    After the iterations each cell gives the model's RMS relative error over the start's, and
+    the cosine between the update and the true update. Nodes above \qty{1900}{m} and in the
+    absorbing layers are left out. From the research log's entry of 2026-12-25, whose
+    commands reproduce it after \code{just in go-3d-obs}, with \code{fixed_fluids} and
+    \code{source_taper} taken out of \file{examples/go_3d_obs/elastic.toml}.}
+  \label{tab:benchmarks:obs}
+\end{table}
+
+The misfit fell to \qty{73.5}{\percent} of the start's, while no depth band's error changed
+by more than \qty{1}{\percent} (\cref{tab:benchmarks:obs}). The start's error lies under the
+seabed, where the smoothing gives the slow sediments the speeds of the rock below. The update
+points the right way in $\vp$ down to \qty{1}{km} below the seabed, and in $\vs$ from
+\qty{500}{m} to \qty{2}{km}. On average, though, it moved the model by
+\qtyrange{0.03}{0.05}{\percent}.
+
+Every step was capped. The inversion holds a step's largest change to a tenth of a value at
+the start, and in every step a few nodes at the stations took it. The water's $\vp$ at one
+station rose from its true \qty{1491}{m/s} to \qty{2378}{m/s}, as the water there lies below
+the depth held. Under another station the rock's $\vs$ rose from 1974 to \qty{2118}{m/s},
+where the truth is \qty{643}{m/s}.
+
+A misfit that falls is therefore no sign of a model that moves. The inversion can now hold
+every node where the start is fluid, and taper the update to nothing at each source
+(\code{fixed_fluids} and \code{source_taper}). A second run from the same start holds the
+water and tapers the update over \qty{1}{km}. That run should show whether the cap alone held
+the model back. In the start the sediments' S waves are twice too fast, so a free step may
+skip cycles instead.
+
+% The second run's result goes here once it has run.
+
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
 
@@ -2006,6 +2097,10 @@ ladder, and the deep part still does not move (\cref{sec:benchmarks:damping}).
 
 Where plain L2 is published to fail, the solver's L2 fails too, and on the 2D Overthrust it
 ends at the published error of about 0.213 (\cref{sec:benchmarks:l2-baselines}).
+
+On a line of ocean-bottom stations through GO\_3D\_OBS the misfit fell by a quarter while the
+model stayed where it began. A few nodes at the stations took every step, so a falling misfit
+is no sign of a moving model (\cref{sec:benchmarks:obs}).
 
 Three comparisons remain to be made. SW4 is a finite-difference code like ours, and Axitra
 handles flat layers alone. We have not run a general code of another kind, e.g.\ the
