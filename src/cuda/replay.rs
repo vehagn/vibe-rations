@@ -24,7 +24,7 @@ use crate::gradient::{
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
 use crate::simulation::Simulation;
-use crate::solver::{Field, PointOp, State, StrainOp};
+use crate::solver::{Field, PointOp, Relaxed, State, StrainOp};
 
 /// [`crate::gradient::gradient`] on `device`: runs `sim` (fresh, at step 0) forward with a
 /// checkpoint every `checkpoint_every` steps (by default [`checkpoint_interval`]'s), hands the
@@ -297,6 +297,15 @@ pub(super) fn replay<D: Device>(
         None => Adjoint::new(sim, residuals)?,
     };
     let back = adjoint_run(&device, &adjoint, steps)?;
+    // On the host, while the adjoint run is set up: the run, the checkpoints, the pressure
+    // residuals and the adjoint run as it starts, the solver it is uploaded from among them,
+    // with a copy of what its relaxations keep, interleaved for the device.
+    let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
+    let setting_up = sim.memory_bytes()
+        + held
+        + pressure.memory_bytes()
+        + adjoint.memory_bytes()
+        + adjoint.relaxed.as_ref().map_or(0, Relaxed::memory_bytes);
     // Where values are kept at positions in a medium that attenuates: where each lies among
     // the interior nodes, as the mechanisms' memory is stored, and what the second
     // derivative of the adjoint strain's relaxations with respect to 1/Q is made of at the
@@ -375,10 +384,15 @@ pub(super) fn replay<D: Device>(
         None => ([Vec::new(), Vec::new()], None),
     };
     let (sums, losses, illumination) = c.finish()?;
-    // On the host: the run, the checkpoints and the sums.
-    let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
-    let memory_bytes =
-        sim.memory_bytes() + held + 64 * len + 40 * losses.len() + 8 * illumination.len();
+    // On the host at the end: the run, the checkpoints and the sums; or more, as the adjoint
+    // run was set up.
+    let memory_bytes = setting_up.max(
+        sim.memory_bytes()
+            + held
+            + std::mem::size_of_val(sums.as_slice())
+            + std::mem::size_of_val(losses.as_slice())
+            + std::mem::size_of_val(illumination.as_slice()),
+    );
     let run = Run {
         gradient: match relaxing {
             Some(_) => Gradient {

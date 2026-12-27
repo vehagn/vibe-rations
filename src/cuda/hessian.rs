@@ -27,7 +27,7 @@ use crate::hessian::{Adjoints, Block, Changed, Column, Product, column_change, p
 use crate::receiver::Receivers;
 use crate::replay::{self, Adjoint, ProductCorrelate, Term};
 use crate::simulation::Simulation;
-use crate::solver::State;
+use crate::solver::{Relaxed, State};
 
 /// [`crate::born::born`] on `device`: the change of the traces of `sim` (fresh, at step 0)
 /// for the model change `change`, to first order. `sim` ends as [`super::run`] leaves it,
@@ -132,6 +132,21 @@ pub fn hessian_product<D: Device>(
     runs.finish(sim, &mut born_receivers)?;
     let (misfit, residuals) = adjoint_source(&sim.receivers)?;
     let changes = curvature(&unwarped(sim, &born_receivers))?;
+    let adjoints = Adjoints::new(sim, &material, misfit, residuals, changes)?;
+    // On the host, while the adjoint runs are set up: the run, the change of its material,
+    // both runs' checkpoints and the adjoint runs as they start, the solvers they are uploaded from among them, with a
+    // copy of what one's relaxations keep, interleaved for the device.
+    let held: usize = checkpoints.iter().flatten().map(State::memory_bytes).sum();
+    let interleaving = [&adjoints.adjoint, &adjoints.changed]
+        .iter()
+        .map(|a| a.relaxed.as_ref().map_or(0, Relaxed::memory_bytes))
+        .max()
+        .unwrap_or(0);
+    let setting_up = sim.memory_bytes()
+        + material.memory_bytes()
+        + held
+        + adjoints.memory_bytes()
+        + interleaving;
     let Adjoints {
         pressure,
         changed_pressure,
@@ -140,7 +155,7 @@ pub fn hessian_product<D: Device>(
         adjoint_strain,
         changed_adjoint_strain,
         relaxed,
-    } = Adjoints::new(sim, &material, misfit, residuals, changes)?;
+    } = adjoints;
     drop(born_receivers);
 
     // The adjoint runs, from the states Adjoint::new and add_to_start start them in, and
@@ -236,25 +251,31 @@ pub fn hessian_product<D: Device>(
         }
         None => None,
     };
-    // On the host: the run, both runs' checkpoints, the adjoint strains it started from
-    // (in a medium that attenuates, what both adjoint runs had kept and the sum) and the
-    // sums.
-    let held: usize = checkpoints.iter().flatten().map(State::memory_bytes).sum();
-    let memory_bytes = sim.memory_bytes()
-        + held
-        + match &losses {
-            Some(_) => 4 * 36 * len + 3 * (64 + 40) * len,
-            None => 4 * 12 * len + 3 * 64 * len,
-        };
+    // On the host at the end: the run, the change of its material, both runs' checkpoints,
+    // the sums fetched and the product made of them; or more, as the adjoint runs were set up.
+    let fetched_bytes = fetched
+        .iter()
+        .map(|s| std::mem::size_of_val(s.as_slice()))
+        .sum::<usize>()
+        + losses.as_ref().map_or(0, |l| {
+            l.iter().map(|l| std::mem::size_of_val(l.as_slice())).sum()
+        });
     let [a, b, c] = &fetched;
-    Ok(Product::new(
+    let mut product = Product::new(
         &sim.solver,
         change,
         [a, b, c],
         losses.as_ref().map(|l| l.each_ref()),
         misfit,
-        memory_bytes,
-    ))
+        0,
+    );
+    let at_the_end = sim.memory_bytes()
+        + material.memory_bytes()
+        + held
+        + fetched_bytes
+        + product.arrays_bytes();
+    product.memory_bytes = setting_up.max(at_the_end);
+    Ok(product)
 }
 
 /// A Hessian product's way back on a device: the forward and Born runs, replayed into the

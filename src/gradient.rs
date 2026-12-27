@@ -149,6 +149,15 @@ pub struct Gradient {
 }
 
 impl Gradient {
+    /// Bytes its arrays hold.
+    pub fn memory_bytes(&self) -> usize {
+        let arrays = [&self.rho, &self.lambda, &self.mu].into_iter();
+        arrays
+            .chain(self.loss.iter().flatten())
+            .map(|a| std::mem::size_of_val(a.as_slice()))
+            .sum()
+    }
+
     /// The same gradient for the parameters the model is given in: ∂χ/∂vp and ∂χ/∂vs with
     /// the other speed and ρ fixed, and ∂χ/∂ρ with both speeds fixed. With λ = ρ(vp² - 2vs²)
     /// and μ = ρ vs²: ∂χ/∂vp = 2ρ vp ∂χ/∂λ, ∂χ/∂vs = 2ρ vs (∂χ/∂μ - 2 ∂χ/∂λ) and

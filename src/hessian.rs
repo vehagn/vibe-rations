@@ -118,6 +118,12 @@ pub struct Product {
 }
 
 impl Product {
+    /// Bytes its gradients hold: the gradient, the product and its two terms.
+    pub(crate) fn arrays_bytes(&self) -> usize {
+        let terms: usize = self.terms.iter().map(Gradient::memory_bytes).sum();
+        self.gradient.memory_bytes() + self.product.memory_bytes() + terms
+    }
+
     /// The product in vp, vs and ρ, for the change of them `speeds` (in that order) that the
     /// change in ρ, λ and μ was made from ([`Change::from_velocities`]) at the nodes of
     /// `model`: the product taken through [`Gradient::velocities`], plus that conversion's own
@@ -671,6 +677,23 @@ pub(crate) struct Adjoints {
 }
 
 impl Adjoints {
+    /// Bytes they hold on the host: both adjoint runs as they start, the pressure residuals,
+    /// both strains and what the relaxations kept.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let strains: usize = (self
+            .adjoint_strain
+            .iter()
+            .chain(&self.changed_adjoint_strain))
+        .map(Vec::len)
+        .sum();
+        self.adjoint.memory_bytes()
+            + self.changed.memory_bytes()
+            + self.pressure.memory_bytes()
+            + self.changed_pressure.memory_bytes()
+            + self.relaxed.as_ref().map_or(0, Relaxed::memory_bytes)
+            + 4 * strains
+    }
+
     /// From the misfit, its derivative in every sample and its second derivative applied to
     /// the Born traces, as the closures gave them; `sim` finished, `material` the change's.
     pub(crate) fn new(
