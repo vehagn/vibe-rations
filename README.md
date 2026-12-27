@@ -332,7 +332,7 @@ The configuration's TOML is the whole story, and four tabs work on it:
   truth as two files with the same time step, layers and coefficients, and the commands that
   make the observed traces from the truth and invert them (`run --shots`, then `invert`),
   which give what the page gives.
-  The steps, times and memory come from `settings.rs` (`commands`, `script`,
+  The steps, times and memory come from `web/src/settings/` (`commands`, `script`,
   `estimate_time`), natively tested: the page only shows them.
 
 ```bash

@@ -278,7 +278,7 @@ fail the same way; a real browser doesn't.
   `available`; `/api/estimate` stays for its inversions.
 - **The page writes the commands for a run server** (its Plan tab, Where: A run server,
   the default when `vibe-rations serve` served it; `settings::commands` in
-  `web/src/settings.rs`): the server started as `just remote-up HOST` starts it, written
+  `web/src/settings/commands.rs`): the server started as `just remote-up HOST` starts it, written
   out (`ssh HOST '…; docker start vibe-rations 2>/dev/null || docker run … -p
   127.0.0.1:PORT:8088 …'`, so the steps and a bundle's run.sh need no checkout, and a
   `port` is published), `id=$(vibe-rations run --remote HOST --detach F)`, then `remote HOST

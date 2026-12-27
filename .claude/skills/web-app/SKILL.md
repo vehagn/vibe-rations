@@ -25,7 +25,7 @@ that `web/build.sh` writes; anything else is a static host too. Only then does i
 are built together (the solver's image), so neither needs to read the other's older ways.
 
 The configuration's text (`#editor`) is the source of truth. The **Settings** tab's form
-reads it and writes into it through `web/src/settings.rs` (`toml_edit`, so comments and
+reads it and writes into it through `web/src/settings/` (`toml_edit`, so comments and
 layout survive), loaded on the page's own thread from the single-threaded `pkg/` whichever
 solver runs; edits show an Apply/Revert bar until applied. The **FWI** tab runs an inversion
 of synthetic data (`view::InversionView`): the configuration's model is the start, a true
@@ -41,13 +41,15 @@ web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindge
                      Planned, Planning (its survey a few depths at a time) → planned.rs
 web/src/planned.rs   a run planned before it is set up: its info, the model under a plane
                      and its traces before the first step, as a set-up's View gives them
-web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
-                     the forward part (without [inversion]: an FWI edit leaves it unchanged),
-                     one configuration's [inversion] put into another (Revert), a
-                     configuration switched to 2D and back (to_2d, to_3d) with its true
-                     model (truth_across), what its first comments say (describe:
-                     about, look_for), and the machines a run is planned for (profiles)
-                     with how long it takes on each (estimate_time)
+web/src/settings/    the TOML read and edited, a module each, with its tests: form.rs (the
+                     form's settings, edits, config_error), commands.rs (the commands that
+                     run it elsewhere), transforms.rs (the inversion's pair of
+                     configurations, the forward part without [inversion], one
+                     configuration's [inversion] put into another (Revert), the switch to
+                     2D and back (to_2d, to_3d, truth_across), what its first comments say
+                     (describe)), profiles.rs (the machines a run is planned for),
+                     estimate.rs (how long it takes on each, estimate_time), bundle.rs (a
+                     run to take away); mod.rs re-exports them
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
@@ -997,7 +999,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
   `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
   (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
-  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them,
+  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings/form.rs` writes them,
   and so do the tables' cells (`tableRow` marks them; a qp alone may be 1e9), which are
   cut without "…", as their values overflow by a pixel at most.
   **Snapshots**: a card per `[[snapshot]]` cloned from `#snapshot-card` (index.html's
@@ -1044,7 +1046,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   the latest (opened at once, it was set up before the worker was there, then taken for an
   example and out of the address). Copy link uses `util.copy`, which says
   whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
-  error is said at its place"): config.js's `configError` (settings.rs's `config_error`)
+  error is said at its place"): config.js's `configError` (settings/form.rs's `config_error`)
   gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
   selection; a CRLF one unit, as the textarea's value has it) or `{message}` for an error
   with no place, or for the reading itself failing, never a throw; `placed` words it "Line L,
@@ -1052,7 +1054,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   app.js's `edited` runs) calls `checkText`, which says a new reason once typing has rested
   `REST` (1 s, from the editor's own `input` events) and clears one at once; keep it off the
   selection: only Show (`showPlace`) moves the caret, and `depthOf` scrolls the editor to the
-  place, as Chromium doesn't. Tests: settings.rs's native ones (multi-byte text and CRLF
+  place, as Chromium doesn't. Tests: settings/form.rs's native ones (multi-byte text and CRLF
   before the error, every example), wasm.test.mjs (JavaScript's string indices are the
   offsets), and editor.test.mjs (typed, said after the rest, the caret kept, Show; a header
   left open).
@@ -1406,7 +1408,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   used to finish the unit first; so does switching solvers. With the server's solver all of
   it goes to the server, as before. `robust.test.mjs` holds the inversion's worker up for
   ten seconds and steps the run meanwhile.
-- Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
+- Logic worth testing goes in Rust: `settings/` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
 - **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
@@ -1460,7 +1462,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Examples in `examples/` appear in the page's menu automatically, `explosion-2d.toml`
   first (`build.sh` puts it at the head of `examples/index.json`), and say what to watch
   for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs` and
-  `settings.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
+  `settings/transforms.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.

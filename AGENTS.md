@@ -199,22 +199,23 @@ web/
                  plane and the traces before the first step, as a set-up's View gives
                  them, from the configuration, its plan and the model files the page
                  holds; native tests hold it to a set-up's bit for bit
-  src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
-                 mechanism switched whole, the size kept; what an [attenuation] left
-                 out takes, as a run takes it), the commands
-                 that run it elsewhere (here, a Mac, the dev container, a run server, SSH
-                 and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
-                 cli::Cli), an inversion's start and truth, a
-                 configuration in 2D and back, machine profiles and how long a run takes on
-                 each (a run server's own from its `/api/info`: server_profiles; a run's
-                 speed imported from its file: imported_speed), a bundle to take a run
-                 away (a store-only zip), why a text doesn't read and where, as the editor
-                 counts (config_error); native tests
+  src/settings/  the TOML read and edited for the page, a module each with its native
+                 tests: form.rs (the form's settings and edits, toml_edit; a source's
+                 mechanism switched whole, the size kept; what an [attenuation] left out
+                 takes; why a text doesn't read and where, as the editor counts:
+                 config_error), commands.rs (the commands that run it elsewhere: here, a
+                 Mac, the dev container, a run server, SSH and tmux, on the CPU or a GPU
+                 through CUDA or OpenCL; checked against cli::Cli), transforms.rs (an
+                 inversion's start and truth, a configuration in 2D and back),
+                 profiles.rs (machine profiles: a run server's own from its `/api/info`,
+                 server_profiles; a run's speed imported from its file, imported_speed),
+                 estimate.rs (how long a run takes on each), bundle.rs (a run to take
+                 away, a store-only zip)
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages; a configuration planned
                  on the page until Run makes its run there), protocol.js (those
-                 messages' types, JSDoc), config.js (settings.rs on the page's thread),
+                 messages' types, JSDoc), config.js (settings on the page's thread),
                  form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
                  help, a disclosure), editor.js (the configuration's editor: Copy link, a
                  link's configuration opened, why the text doesn't read and Show),

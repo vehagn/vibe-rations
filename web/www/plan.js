@@ -71,7 +71,7 @@ let hooks = {
   inversion: () => null,
   balance: () => true,
 };
-/// The machines measured for the project (settings.rs's profiles), by kind.
+/// The machines measured for the project (settings/profiles.rs's profiles), by kind.
 let builtins = null;
 
 export function initPlan(h) {
