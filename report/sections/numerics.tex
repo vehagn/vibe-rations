@@ -385,11 +385,11 @@ cubic grid with Taylor coefficients the fastest wave then crosses
 \caption{Each order at a glance, for Taylor coefficients on a grid of equal spacings $h$.
   The columns give the stencil's half-length $L$, the sum $\sum\lvert c_n\rvert$ which sets
   its response to the shortest wave, and the largest stable $\vp\dt/h$ in 3D and in 2D from
-  \eqref{eq:numerics:cfl}. The sixth column is the number of
-  points per wavelength at which the phase speed of every longer wave is within
-  \qty{0.1}{\percent} in every direction, once the time error is removed. The last two
-  columns are the points per shortest wavelength below which the solver warns. The sixth
-  column falls quickly with the order while the stability limit only falls slowly.
+  \eqref{eq:numerics:cfl}. The sixth column is the number of points per wavelength at which
+  the phase speed of every longer wave is within \qty{0.1}{\percent} in every direction, once
+  the time error is removed (\cref{sec:numerics:tdt}). The last two columns are the points
+  per shortest wavelength below which the solver warns. The sixth column falls quickly with
+  the order while the stability limit only falls slowly.
   \source{numerics/stencils}}
 \label{tab:numerics:orders}
 \pgfplotstabletypeset[

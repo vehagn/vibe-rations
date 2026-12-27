@@ -91,8 +91,10 @@ never form it. Instead we approximate $\tens{A} = \tens{L}\T \tens{G} \tens{L}$ 
 eigenpairs, with a randomised Nystr\"om approximation \citep{halko2011,tropp2017}. Each
 block of 32 random vectors costs 32 Gauss--Newton products, which run side by side.
 
-Before a block joins, it tells how much the approximation still leaves out. We stop when
-that weighs less than one degree of freedom at \qty{3}{\percent} noise. Otherwise we stop
+The data resolve $\sum_i \lambda_i / (1 + \lambda_i)$ \emph{degrees of freedom}, where
+$\lambda_i = \sigma^2 c\,\mu_i$ and the $\mu_i$ are the eigenvalues of $\tens{A}$. Before a
+block joins, it tells how much the approximation still leaves out. We stop when that weighs
+less than one degree of freedom at \qty{3}{\percent} noise. Otherwise we stop
 at \hpd{edges-start}{start_rank} products from every side and \hpd{top}{start_rank} from
 the top, and both surveys reached that cap. The directions left out count as unresolved, so
 the error bars err large.
@@ -159,10 +161,9 @@ every side, with 32 shots on \hpd{edges-start}{start_threads} threads, and
 \fi
 
 \paragraph{What the data resolve.} The data resolve a few hundred of the
-\hpd{top}{start_unknowns} unknowns. From every side at the start, the number of degrees of
-freedom, $\sum_i \lambda_i / (1 + \lambda_i)$ with $\lambda_i = \sigma^2 c \mu_i$, is
-\hpd{edges-start}{start_30_dof} at \qty{30}{\percent} noise and
-\hpd{edges-start}{start_100_dof} at \qty{100}{\percent}. From the top it is
+\hpd{top}{start_unknowns} unknowns. From every side at the start, they resolve
+\hpd{edges-start}{start_30_dof} degrees of freedom at \qty{30}{\percent} noise and
+\hpd{edges-start}{start_100_dof} at \qty{100}{\percent}. From the top they resolve
 \hpd{top}{start_30_dof} and \hpd{top}{start_100_dof}. \Cref{fig:error-bars:spectrum} shows
 why the counts differ so little. Both spectra fall by six to eight orders of magnitude over
 the first 256 ranks, and the thresholds cross them where they are steep.

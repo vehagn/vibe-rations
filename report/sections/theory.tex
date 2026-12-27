@@ -589,7 +589,9 @@ m_a\,\partial m_b$. Near a minimum the misfit is close to the quadratic $\chi(\v
 H\,\delta\vect m$, and the step to the minimum of this quadratic is Newton's step, $\tens
 H\,\vect p = -\vect g$. In elastic FWI the Hessian carries, among other things, the uneven
 illumination of the model by the survey and the trade-offs between $\vp$, $\vs$, and $\rho$
-\citep{pratt1998,fichtner2011resolution,operto2013}.
+\citep{pratt1998,fichtner2011resolution,operto2013}. Through those trade-offs an inversion
+can mistake a change of one parameter for a change of another, which is called
+\emph{cross-talk}.
 
 \paragraph{Born fields.} Differentiating the forward problem \eqref{eq:theory:forward} with
 respect to one model value gives
