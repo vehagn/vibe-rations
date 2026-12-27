@@ -560,3 +560,17 @@ usage/explosion/memory.txt that gives the machine's free memory. The physics sui
 main's 336 lines; the 148 command-line cases of the solver-cleanup kit wrote main's 1,494 \
 files byte for byte; the lib tests (392), the GPU tests through PoCL's OpenCL (31), \
 tests/memory.rs, the web crate's tests and the page's 400 browser and Node tests passed."""
+
+[[change]]
+path = "src"
+before = "551dba88a6d5eaeea67915fceffdf1bae0c6a847"
+after = "c43119addb553b5968b4805b79af5098db1ccafa"
+commit = "8cf2580aaa9b1cc9ce81257726d4697e485872e6"
+what = """A test alone (src/cuda.rs, `nvrtc_compiles_the_kernels_without_fused_multiply_adds`): \
+it looks in NVRTC's PTX for the numbers the kernels take as their first parameter, 328 bytes \
+since each kernel was given only the arrays it reads, where it looked for the whole 896-byte \
+structure. No code outside the tests changed."""
+checked = """On 27 Dec 2026 in the cloud container, the release binary built at 8cf2580 and at its \
+parent had the same bytes once their symbol tables and build ids were stripped: only the \
+hashes in the symbols' names differed. The test passed with NVRTC 12.4, as did the other 29 \
+tests of src/cuda.rs."""
