@@ -11,8 +11,9 @@ use anyhow::{Context, Result, ensure};
 use super::driver::Library;
 use super::{Args, Device, KERNELS, Kernel};
 
-/// What runs every thread of a launch in turn: `emulate_<kernel>` in `host.c`.
-type Emulate = unsafe extern "C" fn(*const Args, *const c_uint, *const c_uint);
+/// What runs every thread of a launch in turn: `emulate_<kernel>` in `host.c`, given the
+/// numbers and the addresses of the kernel's arrays.
+type Emulate = unsafe extern "C" fn(*const u8, *const u64, *const c_uint, *const c_uint);
 
 const SHIM: &str = include_str!("host.c");
 
@@ -128,7 +129,12 @@ impl Device for Host {
         // launches them allocated here with the sizes they index; nothing else holds them
         // meanwhile.
         unsafe {
-            (self.functions[kernel as usize])(args, grid.as_ptr(), block.as_ptr());
+            (self.functions[kernel as usize])(
+                args.numbers().as_ptr(),
+                args.arrays(kernel).as_slice().as_ptr(),
+                grid.as_ptr(),
+                block.as_ptr(),
+            );
         }
         Ok(())
     }

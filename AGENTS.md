@@ -1431,11 +1431,12 @@ doesn't show.
   $5.6 \times 10^{-3}$ off). An unscaled block is dominated by a node next to a receiver
   and by $\rho$: scale by the Gauss–Newton diagonal to test it. The products' check with
   $Q$ is bounded at $8 \times 10^{-5}$, since two of its terms are worth $1.5 \times
-  10^{-4}$ and would pass the elastic check's $5 \times 10^{-4}$. (8) **On a GPU the
-  arguments are nearly full**: OpenCL promises a kernel 1024 bytes of them and `Args` is
-  896, so what a run's relaxations keep is one array of twelve values a padded node
-  (`kept`), another run's step is `stepped`, and a model change's share `moved`; think
-  before adding an address. When `Relaxation::update`, `Solver::add_strain`, `at_once`,
+  10^{-4}$ and would pass the elastic check's $5 \times 10^{-4}$. (8) **On a GPU each kernel takes only the arrays it reads**
+  (`ARRAYS_<kernel>` in `kernels.cu`, `Kernel::families` in `cuda.rs`; since 2026-12-27):
+  OpenCL promises a kernel 1024 bytes of parameters, and when every kernel took all 71
+  arrays they came to 896. What a run's relaxations keep is one array of twelve values a
+  padded node (`kept`), another run's step is `stepped`, and a model change's share
+  `moved`, from then; the largest kernel, `keep`, now takes 37 arrays, 624 bytes. When `Relaxation::update`, `Solver::add_strain`, `at_once`,
   `take_strain`, `hold_surface`, `gradient::correlate_relaxed` and `correlate_relaxed_at`,
   `born::add_relaxed_stress`, `add_relaxed_stress_at`, `add_loss_change` or `curved_loss`
   change, the kernels must follow, operation for operation, and so must `curved` in
@@ -2414,9 +2415,10 @@ doesn't show.
   side expands to what was there before (NVRTC's assembly is unchanged byte for byte for
   nine of the eleven kernels; `inject` and `layout` reword their test for the one thread).
   Two things differ underneath. An OpenCL kernel may take no addresses inside a structure,
-  so there the 55 arrays are parameters after the structure, which starts at `volume`
-  (`Args::addresses`, `Args::numbers`, `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
-  `Device` hands out are those names and nothing may add to one. A kernel must be given all
+  so the arrays are parameters after the structure of numbers (since 2026-12-27 in every
+  language, each kernel its own families: `Args::arrays`, `Args::numbers`); and an array is
+  a buffer the driver names, so the "addresses" a `Device` hands out are those names and
+  nothing may add to one. A kernel must be given all
   its parameters: an array a run hasn't got (no sponge, no sources yet) is an eight-byte
   buffer kept for that. **`#pragma OPENCL FP_CONTRACT OFF`** heads the source: NVIDIA's
   OpenCL compiler fuses by default (1.6 of 4 million values differed in a first trial), and
@@ -2427,10 +2429,10 @@ doesn't show.
   two ints of the same size (`Wide`), and `gradient --gpu` refuses before it runs. A 64-bit
   integer is `long` in OpenCL C, which has no `long long`, and `long long` in CUDA C
   (`LONG`). **A new
-  kernel** takes its arrays through the macros (`V(q)`, `E(q)`, `ARRAY(sums)`), never
-  `a.name`, and a new array goes into `Args`, its Rust mirror, `Args::addresses` and the
-  OpenCL parameter list (`ARRAYS`) in the same place; the layout test and the OpenCL tests
-  catch a miss. One buffer is at most a quarter of the
+  kernel** takes its arrays through the macros (`V(q)`, `E(q)`, `ARRAY(sums)`) and lists
+  their families (`ARRAYS_<kernel>`, and `Kernel::families` to match); a new array goes
+  into a family (`A_<name>` in `kernels.cu`, `Args` and `Args::push` in `cuda.rs`);
+  `each_kernel_takes_the_arrays_the_source_lists` and the OpenCL tests catch a miss. One buffer is at most a quarter of the
   card's memory on NVIDIA's driver (2026 MiB of the GTX 1080's 8 GiB), which is why the
   arrays stay seventeen buffers and are not one. OpenCL tells a device's memory but not how
   much is free. `ocl-icd`, the OpenCL library on most Linux systems, answers "no platforms"
@@ -2571,9 +2573,9 @@ doesn't show.
   kernels keep to what C and CUDA C++ share and `cuda::Host` runs them on the CPU (so no C++
   in them, and `-ffp-contract=off` for the C). Nothing is linked: NVRTC and the driver are
   opened at run time (`cuda/driver.rs`), so the dependencies stay pure Rust and a build needs
-  no CUDA. `Args` is passed to every kernel by value and mirrored by hand in `cuda.rs`: eight-
-  byte members first, an even number of four-byte ones, and the run checks the layout on the
-  card before it steps. On gauss's GTX 1080: 446–664 Mcells/s against the CPU's 108–114 on
+  no CUDA. `Args`, the numbers, is passed to every kernel by value
+  and mirrored by hand in `cuda.rs`: eight-byte members first, an even number of four-byte
+  ones, and the run checks the layout on the card before it steps; the arrays follow it. On gauss's GTX 1080: 446–664 Mcells/s against the CPU's 108–114 on
   the idle machine the same night (4.1–5.8 times), blocks of 32 × 4 × 4 the fastest, fused
   multiply-adds 2% slower (memory limits it, not arithmetic). **Registers decide what fits:**
   a block may hold 65,536 on that card, and a
