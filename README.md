@@ -1727,7 +1727,7 @@ Planned next, following Fichtner (2011), ch. 7–11:
    (`[[inversion.mute]]`), fixed weights on observed and synthetic traces alike, keep the
    gradient exact ($8.7 \times 10^{-7}$ for muted, filtered L2; $2.6 \times 10^{-5}$ for
    windowed time shifts).
-6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion.rs`).
+6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion/`).
    Preconditioned L-BFGS (Nocedal 1980; Liu & Nocedal 1989) on relative model changes, with
    bounds and an Armijo line search; each source a shot; the illumination (Shin et al. 2001)
    as preconditioner. Frequency continuation (Bunks et al. 1995) in stages, each low-pass filtering observed and synthetic traces with a zero-phase

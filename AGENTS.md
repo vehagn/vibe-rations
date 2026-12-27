@@ -96,10 +96,15 @@ src/
                  with Q, against the adjoint run's relaxed strain, with sums for 1/Q and the
                  chain rule through the unrelaxed moduli (`relaxed_to_nodes`), and the
                  gradient for 1/Qp and 1/Qs from those sums (`losses_to_nodes`)
-  inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
-                 the quality factors as unknowns, the change of 1/Q itself
-                 (`project_losses`); truncated Newton steps on Hessian products
-                 (`newton_iterate`)
+  inversion/     preconditioned L-BFGS over shots, a module each: mod.rs the optimiser
+                 (Inversion: stages, iterations, truncated Newton steps on Hessian products,
+                 `newton_iterate`, outputs); unknowns.rs what the unknowns are (relative
+                 changes, the parametrisations, bounds and the projection onto them, the
+                 change of 1/Q itself, `project_losses`); precondition.rs what directions are
+                 multiplied by (illumination, the receivers' side, the Gauss–Newton diagonal,
+                 factors, the taper); runner.rs where the shots' runs step and what they
+                 cost (Compute, Placement, the misfit, gradient and Hessian's products summed
+                 over shots); search.rs L-BFGS, the line search and truncated CG
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
