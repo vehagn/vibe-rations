@@ -118,7 +118,9 @@ pub struct Product {
 }
 
 impl Product {
-    /// Bytes its gradients hold: the gradient, the product and its two terms.
+    /// Bytes its gradients hold: the gradient, the product and its two terms (for the GPU's
+    /// count, which a browser hasn't got).
+    #[cfg(unix)]
     pub(crate) fn arrays_bytes(&self) -> usize {
         let terms: usize = self.terms.iter().map(Gradient::memory_bytes).sum();
         self.gradient.memory_bytes() + self.product.memory_bytes() + terms
@@ -678,7 +680,8 @@ pub(crate) struct Adjoints {
 
 impl Adjoints {
     /// Bytes they hold on the host: both adjoint runs as they start, the pressure residuals,
-    /// both strains and what the relaxations kept.
+    /// both strains and what the relaxations kept (for the GPU's count).
+    #[cfg(unix)]
     pub(crate) fn memory_bytes(&self) -> usize {
         let strains: usize = (self
             .adjoint_strain
