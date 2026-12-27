@@ -183,10 +183,136 @@ impl Kernel {
             Kernel::CorrelateRelaxedAt => "correlate_relaxed_at",
         }
     }
+
+    /// The families of arrays it takes after the numbers, in order: `ARRAYS_<name>` in
+    /// `cuda/kernels.cu`, which a test holds this to.
+    pub fn families(self) -> &'static [Family] {
+        use Family::*;
+        match self {
+            Kernel::Velocity | Kernel::Stress => &[Fields, Material, Layers],
+            Kernel::Relax => &[Fields, Material, Layers, Loss, PsiQ],
+            Kernel::Keep => &[Fields, Material, Layers, Loss, PsiQ, Kept, Noted],
+            Kernel::Impulse => &[
+                Fields, Material, TermIndex, TermWeight, TermSource, Values, Loss, PsiQ, Kept,
+            ],
+            Kernel::Damp => &[Fields, Sponge],
+            Kernel::Mirror => &[Fields],
+            Kernel::Inject => &[
+                Fields, TermField, TermIndex, TermWeight, TermSource, Values, Strains,
+            ],
+            Kernel::Gather | Kernel::Place => &[Fields, TermField, TermIndex, Gathered],
+            Kernel::Peak => &[Fields, Peak],
+            Kernel::Layout => &[Peak],
+            Kernel::Strain => &[Velocities, Strains, Noted],
+            Kernel::Correlate => &[Fields, Strains, AdjointStrains, Before, After, Sums, Lit],
+            Kernel::CorrelateAt => &[Fields, TermIndex, Gathered, Before, Sums],
+            Kernel::CorrelateRelaxed => &[Fields, Strains, Before, After, Sums, Lit, Kept, Lost],
+            Kernel::CorrelateRelaxedAt => {
+                &[Fields, TermIndex, Gathered, Before, Sums, Kept, Noted, Lost]
+            }
+            Kernel::ScatterAt => &[Fields, Material, TermIndex, Values],
+            Kernel::Copy => &[Fields, Velocities],
+            Kernel::ScatterVelocity => &[Fields, Material, Before, After],
+            Kernel::ScatterStress => &[Fields, Material, Strains],
+            Kernel::ScatterRelaxed => &[Fields, Material, Loss, PsiQ, Kept, Noted, Stepped, Moved],
+            Kernel::ScatterRelaxedAt => &[
+                Fields, Material, TermIndex, Values, Loss, PsiQ, Kept, Noted, Stepped, Moved,
+            ],
+            Kernel::LossChange => &[Loss, PsiQ, Kept, Stepped, Moved],
+            Kernel::Accumulate => &[Kept, Stepped],
+        }
+    }
 }
 
-/// What the kernels read, passed to each by value: `Args` in `cuda/kernels.cu`, member for
-/// member (the comments are there). Addresses are the device's.
+/// A family of arrays the kernels take, `A_<name>` in `cuda/kernels.cu`: a kernel takes the
+/// families it reads, each as parameters of its own, and no others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Fields,
+    Material,
+    Layers,
+    Sponge,
+    TermField,
+    TermIndex,
+    TermWeight,
+    TermSource,
+    Values,
+    Gathered,
+    Peak,
+    Velocities,
+    Strains,
+    AdjointStrains,
+    Before,
+    After,
+    Sums,
+    Lit,
+    Loss,
+    PsiQ,
+    Kept,
+    Noted,
+    Lost,
+    Stepped,
+    Moved,
+}
+
+impl Family {
+    /// Its name in the source, after `A_`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Fields => "FIELDS",
+            Family::Material => "MATERIAL",
+            Family::Layers => "LAYERS",
+            Family::Sponge => "SPONGE",
+            Family::TermField => "TERM_FIELD",
+            Family::TermIndex => "TERM_INDEX",
+            Family::TermWeight => "TERM_WEIGHT",
+            Family::TermSource => "TERM_SOURCE",
+            Family::Values => "VALUES",
+            Family::Gathered => "GATHERED",
+            Family::Peak => "PEAK",
+            Family::Velocities => "V",
+            Family::Strains => "E",
+            Family::AdjointStrains => "EA",
+            Family::Before => "BEFORE",
+            Family::After => "AFTER",
+            Family::Sums => "SUMS",
+            Family::Lit => "LIT",
+            Family::Loss => "LOSS",
+            Family::PsiQ => "PSI_Q",
+            Family::Kept => "KEPT",
+            Family::Noted => "NOTED",
+            Family::Lost => "LOST",
+            Family::Stepped => "STEPPED",
+            Family::Moved => "MOVED",
+        }
+    }
+}
+
+/// The most arrays a kernel takes: `keep`'s.
+pub(crate) const MOST_ARRAYS: usize = 37;
+
+/// The addresses of the arrays a kernel takes, in the order of its parameters.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Arrays {
+    at: [u64; MOST_ARRAYS],
+    len: usize,
+}
+
+impl Arrays {
+    fn push(&mut self, at: &[u64]) {
+        self.at[self.len..self.len + at.len()].copy_from_slice(at);
+        self.len += at.len();
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u64] {
+        &self.at[..self.len]
+    }
+}
+
+/// What the kernels read: the arrays' addresses, the device's, of which each kernel takes the
+/// families it reads as parameters of their own ([`Args::arrays`]), then the numbers, which
+/// every kernel takes by value as its first parameter: `Args` in `cuda/kernels.cu`, member
+/// for member from `volume` on (the comments are there and at the families).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Args {
@@ -246,48 +372,55 @@ pub struct Args {
 }
 
 impl Args {
-    /// The addresses it starts with.
-    pub(crate) const ADDRESSES: usize = 71;
-
-    /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
-    /// parameters after the structure.
-    pub(crate) fn addresses(&self) -> [u64; Self::ADDRESSES] {
-        let singles = [
-            self.profile,
-            self.sponge,
-            self.term_field,
-            self.term_index,
-            self.term_weight,
-            self.term_source,
-            self.values,
-            self.gathered,
-            self.peak,
-        ];
-        let sums = [self.sums, self.lit];
-        let relaxed = [self.kept, self.noted, self.lost, self.stepped, self.moved];
-        let mut all = (self.f.iter())
-            .chain(&self.m)
-            .chain(&self.psi_v)
-            .chain(&self.psi_s)
-            .chain(&singles)
-            .chain(&self.v)
-            .chain(&self.e)
-            .chain(&self.ea)
-            .chain(&self.before)
-            .chain(&self.after)
-            .chain(&sums)
-            .chain(&self.loss)
-            .chain(&self.psi_q)
-            .chain(&relaxed)
-            .copied();
-        std::array::from_fn(|_| {
-            all.next()
-                .expect("as many addresses as the structure holds")
-        })
+    /// The addresses of the arrays `kernel` takes, in the order of its parameters.
+    pub(crate) fn arrays(&self, kernel: Kernel) -> Arrays {
+        let mut arrays = Arrays {
+            at: [0; MOST_ARRAYS],
+            len: 0,
+        };
+        for &family in kernel.families() {
+            self.push(family, &mut arrays);
+        }
+        arrays
     }
 
-    /// What follows the addresses, as bytes: the whole structure where a kernel takes its
-    /// arrays as parameters.
+    /// Adds the addresses of `family`'s arrays to `arrays`, in the order `A_<name>` lists
+    /// them in `cuda/kernels.cu`.
+    fn push(&self, family: Family, arrays: &mut Arrays) {
+        match family {
+            Family::Fields => arrays.push(&self.f),
+            Family::Material => arrays.push(&self.m),
+            Family::Layers => {
+                arrays.push(&self.psi_v);
+                arrays.push(&self.psi_s);
+                arrays.push(&[self.profile]);
+            }
+            Family::Sponge => arrays.push(&[self.sponge]),
+            Family::TermField => arrays.push(&[self.term_field]),
+            Family::TermIndex => arrays.push(&[self.term_index]),
+            Family::TermWeight => arrays.push(&[self.term_weight]),
+            Family::TermSource => arrays.push(&[self.term_source]),
+            Family::Values => arrays.push(&[self.values]),
+            Family::Gathered => arrays.push(&[self.gathered]),
+            Family::Peak => arrays.push(&[self.peak]),
+            Family::Velocities => arrays.push(&self.v),
+            Family::Strains => arrays.push(&self.e),
+            Family::AdjointStrains => arrays.push(&self.ea),
+            Family::Before => arrays.push(&self.before),
+            Family::After => arrays.push(&self.after),
+            Family::Sums => arrays.push(&[self.sums]),
+            Family::Lit => arrays.push(&[self.lit]),
+            Family::Loss => arrays.push(&self.loss),
+            Family::PsiQ => arrays.push(&self.psi_q),
+            Family::Kept => arrays.push(&[self.kept]),
+            Family::Noted => arrays.push(&[self.noted]),
+            Family::Lost => arrays.push(&[self.lost]),
+            Family::Stepped => arrays.push(&[self.stepped]),
+            Family::Moved => arrays.push(&[self.moved]),
+        }
+    }
+
+    /// The numbers, as bytes: the structure every kernel takes as its first parameter.
     pub(crate) fn numbers(&self) -> &[u8] {
         let whole: *const Args = self;
         let from = std::mem::offset_of!(Args, volume);
@@ -305,12 +438,6 @@ impl Args {
 pub trait Device {
     /// What it is, for people.
     fn name(&self) -> String;
-
-    /// Bytes of the structure its kernels take: all of [`Args`], unless the arrays reach
-    /// them another way.
-    fn args_bytes(&self) -> usize {
-        size_of::<Args>()
-    }
 
     /// Whether it computes in double precision, in which a gradient's correlations are
     /// summed: a device without it steps forward runs only.
@@ -351,10 +478,6 @@ pub trait Device {
 impl<D: Device + ?Sized> Device for Box<D> {
     fn name(&self) -> String {
         (**self).name()
-    }
-
-    fn args_bytes(&self) -> usize {
-        (**self).args_bytes()
     }
 
     fn doubles(&self) -> bool {
@@ -416,10 +539,6 @@ impl<D> Clone for Shared<D> {
 impl<D: Device> Device for Shared<D> {
     fn name(&self) -> String {
         self.0.borrow().0.name()
-    }
-
-    fn args_bytes(&self) -> usize {
-        self.0.borrow().0.args_bytes()
     }
 
     fn doubles(&self) -> bool {
@@ -695,7 +814,7 @@ impl<D: Device> GpuSolver<D> {
         let mut back = [0.0f32; 4];
         self.device.download(self.args.peak, bytes_mut(&mut back))?;
         ensure!(
-            back == [self.device.args_bytes() as f32, 0x5eed as f32, -3.5, 0.625],
+            back == [self.args.numbers().len() as f32, 0x5eed as f32, -3.5, 0.625],
             "the kernels read their arguments differently from how they are passed \
              ({back:?} came back)"
         );
@@ -1479,10 +1598,6 @@ pub(crate) struct Counting<D> {
 impl<D: Device> Device for Counting<D> {
     fn name(&self) -> String {
         self.device.name()
-    }
-
-    fn args_bytes(&self) -> usize {
-        self.device.args_bytes()
     }
 
     fn doubles(&self) -> bool {
@@ -2614,8 +2729,13 @@ mod tests {
                 "{kernel:?}"
             );
         }
-        // The structure arrives whole, by value.
-        assert!(ptx.contains(&format!("velocity_param_0[{}]", size_of::<Args>())));
+        // The numbers arrive whole, by value: the structure from its member `volume` on.
+        let numbers = Args::default().numbers().len();
+        assert_eq!(numbers, 8 + 80 * 4);
+        assert!(
+            ptx.contains(&format!("velocity_param_0[{numbers}]")),
+            "no velocity_param_0[{numbers}] in the PTX"
+        );
         assert!(!ptx.contains("fma."));
         let (fused, _) = compile(KERNELS, &options(true)).unwrap();
         assert!(String::from_utf8_lossy(&fused).contains("fma."));
@@ -2626,33 +2746,27 @@ mod tests {
 
     #[test]
     fn the_arguments_are_laid_out_as_the_kernels_declare_them() {
-        // 71 addresses, a double and 80 four-byte members, with no padding: cuda/kernels.cu.
+        // 71 addresses this side alone holds, then the numbers, as cuda/kernels.cu declares
+        // them: a double and 80 four-byte members, with no padding.
         assert_eq!(size_of::<Args>(), 72 * 8 + 80 * 4);
         assert_eq!(align_of::<Args>(), 8);
-        assert_eq!(std::mem::offset_of!(Args, volume), 8 * Args::ADDRESSES);
+        assert_eq!(std::mem::offset_of!(Args, volume), 71 * 8);
         assert_eq!(std::mem::offset_of!(Args, n), 576);
-        // Where the arrays are a kernel's parameters, OpenCL promises room for 1024 bytes of
-        // them all and no more (CL_DEVICE_MAX_PARAMETER_SIZE's least).
-        assert!(size_of::<Args>() <= 1024);
         let mut args = Args::default();
-        (args.f[0], args.m[0], args.psi_v[0], args.psi_s[0]) = (1, 10, 18, 21);
-        (args.profile, args.peak) = (24, 32);
-        (args.v[0], args.e[0], args.ea[0]) = (33, 36, 42);
-        (args.before[0], args.after[0], args.sums, args.lit) = (48, 51, 54, 55);
-        (args.loss[0], args.psi_q[0], args.psi_q[5]) = (56, 61, 66);
-        (args.kept, args.noted, args.lost) = (67, 68, 69);
-        (args.stepped, args.moved) = (70, 71);
+        (args.f[0], args.m[7], args.psi_v[0], args.psi_s[2]) = (1, 10, 18, 23);
+        (args.profile, args.kept, args.noted) = (24, 67, 68);
+        (args.loss[0], args.psi_q[5]) = (56, 66);
         (args.volume, args.n[0], args.qk[2]) = (0.375, 7, 0.625);
-        let at = args.addresses();
+        // keep's arrays: the fields, the material, the layers' memory and coefficients, 1/Q,
+        // the mechanisms' memory, then kept and noted.
+        let at = args.arrays(Kernel::Keep);
+        let at = at.as_slice();
+        assert_eq!(at.len(), 9 + 8 + 7 + 5 + 6 + 2);
         assert_eq!(
-            [
-                0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54, 55, 60, 65, 66, 67, 68, 69, 70
-            ]
-            .map(|k| at[k]),
-            [
-                1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55, 56, 61, 66, 67, 68, 69, 70, 71
-            ]
+            [0, 16, 17, 22, 23, 24, 34, 35, 36].map(|k| at[k]),
+            [1, 10, 18, 23, 24, 56, 66, 67, 68]
         );
+        assert_eq!(args.arrays(Kernel::Accumulate).as_slice(), [67, 0]);
         let numbers = args.numbers();
         assert_eq!(numbers.len(), 8 + 80 * 4);
         assert_eq!(numbers[..8], 0.375f64.to_ne_bytes());
@@ -2667,5 +2781,115 @@ mod tests {
             assert_eq!(kernel as usize, k);
             assert!(KERNELS.contains(&format!("KERNEL({})", kernel.name())));
         }
+    }
+
+    /// The `#define`s of `cuda/kernels.cu` named `prefix…`, each with what it expands to,
+    /// its lines joined.
+    fn definitions(prefix: &str) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        let mut lines = KERNELS.lines();
+        while let Some(line) = lines.next() {
+            let Some(rest) = line.strip_prefix(&format!("#define {prefix}")) else {
+                continue;
+            };
+            let (name, body) = rest.split_once("(X)").expect("a list of X");
+            let mut body = body.to_string();
+            while body.trim_end().ends_with('\\') {
+                body = body.trim_end().trim_end_matches('\\').to_string();
+                body.push_str(lines.next().expect("a line after a backslash"));
+            }
+            found.push((name.to_string(), body));
+        }
+        found
+    }
+
+    #[test]
+    fn each_kernel_takes_the_arrays_the_source_lists() {
+        // The families: as many arrays each as this side passes.
+        let families = definitions("A_");
+        assert_eq!(families.len(), 25);
+        let mut every = Args::default();
+        let mut next = 0;
+        let mut number = |at: &mut u64| {
+            next += 1;
+            *at = next;
+        };
+        for at in (every.f.iter_mut())
+            .chain(&mut every.m)
+            .chain(&mut every.psi_v)
+            .chain(&mut every.psi_s)
+            .chain(&mut every.v)
+            .chain(&mut every.e)
+            .chain(&mut every.ea)
+            .chain(&mut every.before)
+            .chain(&mut every.after)
+            .chain(&mut every.loss)
+            .chain(&mut every.psi_q)
+        {
+            number(at);
+        }
+        for at in [
+            &mut every.profile,
+            &mut every.sponge,
+            &mut every.term_field,
+            &mut every.term_index,
+            &mut every.term_weight,
+            &mut every.term_source,
+            &mut every.values,
+            &mut every.gathered,
+            &mut every.peak,
+            &mut every.sums,
+            &mut every.lit,
+            &mut every.kept,
+            &mut every.noted,
+            &mut every.lost,
+            &mut every.stepped,
+            &mut every.moved,
+        ] {
+            number(at);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, body) in &families {
+            let family = (Kernel::ALL.iter())
+                .flat_map(|k| k.families())
+                .find(|f| f.name() == name)
+                .unwrap_or_else(|| panic!("A_{name} is no family a kernel takes"));
+            let mut arrays = Arrays {
+                at: [0; MOST_ARRAYS],
+                len: 0,
+            };
+            every.push(*family, &mut arrays);
+            assert_eq!(body.matches("X(").count(), arrays.len, "A_{name}");
+            seen.extend(arrays.as_slice().iter().copied());
+        }
+        // Every array is in a family, and in one only.
+        assert_eq!((seen.len(), next), (71, 71));
+        // Each kernel: the families the source lists, in its order.
+        let lists = definitions("ARRAYS_");
+        assert_eq!(lists.len(), Kernel::ALL.len());
+        let mut most = 0;
+        for kernel in Kernel::ALL {
+            let (_, body) = (lists.iter())
+                .find(|(name, _)| name == kernel.name())
+                .unwrap_or_else(|| panic!("no ARRAYS_{}", kernel.name()));
+            let listed: Vec<&str> = (body.split_whitespace())
+                .map(|w| {
+                    (w.strip_prefix("A_").and_then(|w| w.strip_suffix("(X)")))
+                        .unwrap_or_else(|| panic!("{w} in ARRAYS_{}", kernel.name()))
+                })
+                .collect();
+            let families: Vec<&str> = kernel.families().iter().map(|f| f.name()).collect();
+            assert_eq!(listed, families, "{}", kernel.name());
+            // OpenCL promises a kernel room for 1024 bytes of parameters and no more
+            // (CL_DEVICE_MAX_PARAMETER_SIZE's least): the numbers and eight bytes an array.
+            let arrays = every.arrays(kernel).len;
+            assert!(
+                every.numbers().len() + 8 * arrays <= 1024,
+                "{}",
+                kernel.name()
+            );
+            most = most.max(arrays);
+        }
+        assert_eq!(most, MOST_ARRAYS);
     }
 }

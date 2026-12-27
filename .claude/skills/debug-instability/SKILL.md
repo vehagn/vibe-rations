@@ -66,9 +66,10 @@ Run the same model in variants, one change each:
 Two found so far. A soft layer (vp/vs = 3.3) with a free surface and CPML grew from ~2 s in
 the surface corners of the side layers. Rigid walls were stable; α, κ and dt didn't help.
 The cure was plain damping in the side layers along the free surface (`pml_sponge`,
-AGENTS.md has the measurements). And Marmousi2's 2D section grew from about 20 s inside its
-bottom layer, where the model varies along the layer; rigid walls, or that part of the model
-made homogeneous, were stable, and the cure was a larger α (`pml_alpha_frequency = 5.0`
-against the source's 1.2 Hz; AGENTS.md, "Marmousi2's 2D section"). Any fix must keep
+`docs/notes/numerics.md`, "The CPML instability along a free surface", has the
+measurements). And Marmousi2's 2D section grew from about 20 s inside its bottom layer,
+where the model varies along the layer; rigid walls, or that part of the model made
+homogeneous, were stable, and the cure was a larger α (`pml_alpha_frequency = 5.0` against
+the source's 1.2 Hz; `docs/notes/numerics.md`, "Marmousi2's 2D section"). Any fix must keep
 `absorbing_layers_reflect_little*` and the reciprocity test within their baselines; run
 the `verify-solver` checks afterwards.

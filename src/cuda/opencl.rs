@@ -379,8 +379,8 @@ fn found(api: &Api) -> Result<Vec<Found>> {
     Ok(all)
 }
 
-/// Arrays a kernel takes after its structure.
-const ARRAYS: usize = Args::ADDRESSES;
+/// The most arrays a kernel takes after its numbers.
+const ARRAYS: usize = super::MOST_ARRAYS;
 
 /// What a driver made of the probe: whether it kept a product apart from the sum it feeds,
 /// a sum's order, and a denormal number.
@@ -803,10 +803,6 @@ impl Device for OpenCl {
         )
     }
 
-    fn args_bytes(&self) -> usize {
-        size_of::<Args>() - 8 * ARRAYS
-    }
-
     fn doubles(&self) -> bool {
         self.doubles
     }
@@ -943,7 +939,7 @@ impl Device for OpenCl {
                 (self.api.argument)(function, 0, numbers.len(), numbers.as_ptr().cast()),
                 "clSetKernelArg",
             )?;
-            for (q, at) in args.addresses().into_iter().enumerate() {
+            for (q, &at) in args.arrays(kernel).as_slice().iter().enumerate() {
                 if self.taken[kernel as usize][q] == Some(at) {
                     continue;
                 }

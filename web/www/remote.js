@@ -1,3 +1,4 @@
+// @ts-check
 // The solver on the server that served this page (`vibe-rations serve`), behind the same
 // messages as worker.js, so the page drives either the same way. Runs live on the server: they
 // carry on when the page is closed, and the page can attach to them again. So do inversions,
@@ -38,6 +39,12 @@ const MOST_NODES = 2 ** 24;
 /// to the answer's headers: its body may take longer to come through a slow line (a gather's
 /// traces, a large section), and does. With `signal`, the request is given up when it aborts
 /// (an AbortError, not transient).
+/**
+ * @param {string} method
+ * @param {string} path
+ * @param {BodyInit | null} [body]
+ * @param {{ patience?: number, signal?: AbortSignal }} [options]
+ */
 async function call(method, path, body, { patience, signal } = {}) {
   let response;
   if (patience) {
@@ -92,7 +99,11 @@ const forgetRun = (id) =>
     .then((response) => response.text())
     .catch(() => {});
 
-/// @implements {import("./protocol.js").Solver}
+/** @typedef {import("./protocol.js").Solver} Solver */
+/** @typedef {import("./protocol.js").FromSolver} FromSolver */
+/** @typedef {import("./protocol.js").View} View */
+
+/** @implements {Solver} */
 export class RemoteSolver {
   /// `planned(toml, {abandoned})`: the run of `toml` planned on the page, with the model files
   /// it names (config.js's `planned`, which app.js gives them to): {info, underlay(plane,
@@ -133,6 +144,7 @@ export class RemoteSolver {
     this.polling = false;
     this.stopped = false;
     // What the section and gather show (protocol.js's View): the page colours them.
+    /** @type {View} */
     this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gather: null };
     // The run, and the planes and positions whose model the page last had ("xz 3"); and the
     // traces kept of a run followed.
@@ -178,6 +190,7 @@ export class RemoteSolver {
     return (await this.patient(method, path)).json();
   }
 
+  /** @param {FromSolver} data */
   send(data) {
     if (!this.stopped) this.onmessage?.({ data });
   }
@@ -553,6 +566,7 @@ export class RemoteSolver {
       // and a model file may take longer than that to go up a slow line.
       const path = `/api/runs?name=${encodeURIComponent(c.name ?? "page.toml")}&key=${runKey()}`;
       const make = async () => (await call("POST", path, c.toml, { patience: this.patience })).json();
+      /** @type {Promise<{ id: string }> | undefined} */
       let asking;
       let made;
       try {
@@ -882,7 +896,7 @@ export class RemoteSolver {
       if (this.inversion === id) this.send({ type: "inversionFrame", section: null, note: `there is no gradient for ${v.parameter} (yet)` });
       return;
     }
-    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
+    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: String(v.index), gain: String(v.gain), map: v.map });
     try {
       const response = await this.patient("GET", run(id, `/model?${query}`));
       const clip = Number(response.headers.get("X-Clip"));
@@ -928,6 +942,10 @@ export class RemoteSolver {
   /// request `request` if given; whether it is still going. A status that is no longer the
   /// latest word (`mark`, as `fresh` takes it), or of a run since replaced, sends nothing:
   /// following goes on, and the next status says how the run is.
+  /**
+   * @param {any} s
+   * @param {{ request?: number, run?: string | null, mark?: number }} [options]
+   */
   async report(s, { request, run: of = this.id, mark } = {}) {
     const current = () => (mark === undefined ? !this.stopped && this.id === of : this.fresh(of, mark));
     if (!current()) return true;
@@ -952,9 +970,10 @@ export class RemoteSolver {
   /// `current()`: checked after every request,
   /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
   /// requests go one at a time, chosen while a burst of new connections could stall
-  /// `vibe-rations serve`, before its pool was fixed (AGENTS.md, "Remote runs"); asking at once
-  /// would gain little, as the server draws them one at a time under the run's lock, and a
-  /// frame of a run replaced stops after one request. So do frames, each after the one before.
+  /// `vibe-rations serve`, before its pool was fixed (docs/notes/server.md, "Remote runs");
+  /// asking at once would gain little, as the server draws them one at a time under the run's
+  /// lock, and a frame of a run replaced stops after one request. So do frames, each after the
+  /// one before.
   frame(s, current, of = this.id) {
     const turn = this.frames.then(() => this.drawFrame(s, current, of));
     this.frames = turn.catch(() => {});
@@ -962,10 +981,11 @@ export class RemoteSolver {
   }
 
   async drawFrame(s, current, of) {
-    const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
+    const progress = { type: /** @type {"frame"} */ ("frame"), step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
     if (!this.live || !s.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
     const { field, plane, index, at, show, gather: component } = this.view;
-    const v = { field, plane, index, at: [...at], show, gather: component };
+    /** @type {View} */
+    const v = { field, plane, index, at: /** @type {[number, number, number]} */ ([...at]), show, gather: component };
     const sections = [];
     const underlays = [];
     // The largest velocity anywhere, as the server's last answer has it (none from a server
@@ -998,7 +1018,7 @@ export class RemoteSolver {
     }
     let volume = null;
     if (showsVolume(v)) {
-      const response = await this.patient("GET", run(of, `/volume?${new URLSearchParams({ blocks: VOLUME_BLOCKS })}`));
+      const response = await this.patient("GET", run(of, `/volume?${new URLSearchParams({ blocks: String(VOLUME_BLOCKS) })}`));
       if (!current()) return;
       peakOf(response);
       const [width, height, depth, stride, max, clip] = ["X-Width", "X-Height", "X-Depth", "X-Stride", "X-Max", "X-Clip"].map((h) =>
@@ -1023,10 +1043,11 @@ export class RemoteSolver {
     const turn = this.frames.then(() => {
       const current = () => !this.stopped && !this.id && this.config === c;
       if (!current()) return;
-      const progress = { type: "frame", step: 0, totalSteps: c.info.steps, time: 0, speed: 0 };
+      const progress = { type: /** @type {"frame"} */ ("frame"), step: 0, totalSteps: c.info.steps, time: 0, speed: 0 };
       if (!this.live) return this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
       const { field, plane, index, at, show, gather: component } = this.view;
-      const v = { field, plane, index, at: [...at], show, gather: component };
+      /** @type {View} */
+      const v = { field, plane, index, at: /** @type {[number, number, number]} */ ([...at]), show, gather: component };
       const [nx, ny, nz] = c.info.points;
       const size = { xy: [nx, ny], xz: [nx, nz], yz: [ny, nz] };
       const sections = [];
@@ -1089,11 +1110,11 @@ const FALLBACK = {
 /// from the info) and the model's shade draws.
 function tooLargeForModel(info) {
   const [nx, ny, nz] = info.points;
-  const over = [
+  const over = /** @type {[string, number][]} */ ([
     ["x–y", nx * ny],
     ["x–z", nx * nz],
     ["y–z", ny * nz],
-  ].filter(([, nodes]) => nodes > MOST_NODES);
+  ]).filter(([, nodes]) => nodes > MOST_NODES);
   if (!over.length) return null;
   const names = over.map(([name]) => name);
   const planes = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} planes` : `${names[0]} plane`;

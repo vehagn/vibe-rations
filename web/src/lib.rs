@@ -1070,11 +1070,12 @@ fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
 }
 
 /// Below this many nodes a run steps faster on one of the browser's threads than shared out
-/// (decision D13). Measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's
-/// size"): a step is shared out a band at a time, and a band's hand-over between WebAssembly's
-/// threads costs as much as tens of thousands of nodes' updates, so the 2D examples, 7–35
-/// thousand nodes, ran 3 to 10 times slower on 4 threads than on one, and 3D grids of 30–50
-/// thousand nodes no faster; from 77 thousand (2D) and 150 thousand (3D) up, threads won.
+/// (decision D13). Measured in headless Chromium on 4 cores (`docs/notes/page.md`, "Threads by
+/// the run's size"): a step is shared out a band at a time, and a band's hand-over between
+/// WebAssembly's threads costs as much as tens of thousands of nodes' updates, so the 2D
+/// examples, 7–35 thousand nodes, ran 3 to 10 times slower on 4 threads than on one, and 3D
+/// grids of 30–50 thousand nodes no faster; from 77 thousand (2D) and 150 thousand (3D) up,
+/// threads won.
 pub const ONE_THREAD_BELOW: usize = 1 << 16;
 
 /// The fewest nodes worth a thread of their own, so that a machine with many cores doesn't

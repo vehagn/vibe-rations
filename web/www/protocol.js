@@ -1,7 +1,10 @@
+// @ts-check
 // The messages between the page (app.js) and its solver: worker.js (WebAssembly in a Web
 // Worker, its handlers in scheduler.js) or remote.js (`vibe-rations serve`'s solver), which
-// answer the same messages. Types only, as JSDoc for editors (decision D10: no TypeScript
-// compiler in the build or `just lint`); nothing here runs. A new message goes here, in the
+// answer the same messages. Types only, as JSDoc (decision D10: no TypeScript compiler in the
+// build or `just lint`); nothing here runs. tsc reads them where a file says // @ts-check
+// (`just web-check`, in CI's web job; web/jsconfig.json): a message remote.js, worker.js or
+// scheduler.js sends with a field its type lacks fails there. A new message goes here, in the
 // web-app skill's list and in the README's, in the same change.
 
 /**
@@ -126,39 +129,154 @@
  */
 
 /**
- * @typedef {object} FromSolver
- * @property {"ready" | "loaded" | "state" | "frame" | "estimate" | "npy" | "inversion"
- *   | "inversionFrame" | "modelNpy" | "error" | "inversionAttached" | "reconnecting"
- *   | "deleted" | "started" | "sending"} type
- *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?, live?, note?}
- *   (`toml`, `name` and `live` for a run attached: `live` false when the server no longer
- *   holds its wavefield, results only, so its frames carry progress alone; from remote.js
- *   `id` null for a configuration planned on the page and not yet a run, its info the
- *   plan's (web/src/planned.rs) with the server's kernels, and `note` what the info list says
- *   of how it is shown: set up on the server to show it, as the page couldn't plan it, or a
- *   plane too large to draw the model under before Run); `started` {id, info} (remote.js
- *   only: the first Run of a configuration has made its run on the server and started it,
- *   with the server's info, whose steps may differ from the plan's); `sending` {file, index,
- *   count} (remote.js only: Run's model files, once they have taken a second, the one on
- *   its way to the server, its number and how many; `file` null once all are there);
- *   `state` {running, done?, id?, forgotten?} (`forgotten`, from remote.js, answers a run of
- *   a run the page set up to show a configuration and never started that the server has
- *   forgotten, or of a run, the page's or one attached, that a restart of the server
- *   interrupted before anyone started it: the page sets it up again, whatever request came
- *   after it, and runs it if Run is still the latest);
- *   `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
- *   `inversion` {status, running, id?, cleared?}; `inversionFrame` {section: {width, height,
- *   bitmap} | null, clip, low, note?}; `modelNpy` {parameter, bytes}; `error` {during,
- *   message, fatal?} (`during` "start" from remote.js: the server refused to make or start
- *   the run Run asked for, which is forgotten); `inversionAttached`, `reconnecting` and
- *   `deleted` {id} (remote.js only).
+ * What a solver sends the page: one of the messages below, or a [`Frame`].
+ * @typedef {Ready | Loaded | Started | Sending | State | Estimate | Npy | Inversion
+ *   | InversionFrame | ModelNpy | SolverError | InversionAttached | Reconnecting | Deleted
+ *   | Frame} FromSolver
+ */
+
+/**
+ * The solver can take messages.
+ * @typedef {object} Ready
+ * @property {"ready"} type
+ * @property {number} threads
+ * @property {boolean} isolated Whether the page is cross-origin isolated (threads need it).
+ * @property {object} [server] remote.js only: the server's `/api/info`.
+ */
+
+/**
+ * A configuration set up, planned, or a run attached.
+ * @typedef {object} Loaded
+ * @property {"loaded"} type
+ * @property {object} info The run's (view::RunInfo); from remote.js for a configuration planned
+ *   on the page and not yet a run, the plan's (web/src/planned.rs) with the server's kernels.
+ * @property {string | null} [id] remote.js only: the run on the server, null for a
+ *   configuration planned on the page and not yet a run.
+ * @property {string} [toml] A run attached: its configuration.
+ * @property {string} [name] A run attached: its name.
+ * @property {boolean} [live] A run attached: false when the server no longer holds its
+ *   wavefield (results only), so its frames carry progress alone.
+ * @property {string} [note] What the info list says of how it is shown: set up on the server
+ *   to show it, as the page couldn't plan it, or a plane too large to draw the model under
+ *   before Run.
+ */
+
+/**
+ * remote.js only: the first Run of a configuration has made its run on the server and started
+ * it.
+ * @typedef {object} Started
+ * @property {"started"} type
+ * @property {string} id
+ * @property {object} info The server's, whose steps may differ from the plan's.
+ */
+
+/**
+ * remote.js only: Run's model files, once they have taken a second.
+ * @typedef {object} Sending
+ * @property {"sending"} type
+ * @property {string | null} file The one on its way to the server; null once all are there.
+ * @property {number} [index] Its number, from 1.
+ * @property {number} [count] How many.
+ */
+
+/**
+ * Whether the run is running; answers a `run` or `pause` by its `id`.
+ * @typedef {object} State
+ * @property {"state"} type
+ * @property {boolean} running
+ * @property {boolean} [done]
+ * @property {number} [id] The request answered.
+ * @property {boolean} [forgotten] From remote.js: a run the page set up to show a
+ *   configuration and never started that the server has forgotten, or a run, the page's or one
+ *   attached, that a restart of the server interrupted before anyone started it: the page sets
+ *   it up again, whatever request came after it, and runs it if Run is still the latest.
+ */
+
+/**
+ * The memory a configuration needs, or why it can't be planned.
+ * @typedef {object} Estimate
+ * @property {"estimate"} type
+ * @property {number} id The request answered.
+ * @property {object} [memory]
+ * @property {string} [error]
+ */
+
+/**
+ * A component's traces as an .npy file.
+ * @typedef {object} Npy
+ * @property {"npy"} type
+ * @property {string} component
+ * @property {Uint8Array} bytes
+ */
+
+/**
+ * An inversion's status.
+ * @typedef {object} Inversion
+ * @property {"inversion"} type
+ * @property {object | null} status
+ * @property {boolean} running
+ * @property {string} [id] remote.js only: the inversion's run on the server.
+ * @property {boolean} [cleared]
+ */
+
+/**
+ * An inversion's picture, or a note saying why there is none.
+ * @typedef {object} InversionFrame
+ * @property {"inversionFrame"} type
+ * @property {{ width: number, height: number, bitmap: ImageBitmap } | null} section
+ * @property {number} [clip]
+ * @property {number} [low]
+ * @property {string} [note]
+ */
+
+/**
+ * A parameter of the inversion's model as an .npy file.
+ * @typedef {object} ModelNpy
+ * @property {"modelNpy"} type
+ * @property {string} parameter
+ * @property {Uint8Array} bytes
+ */
+
+/**
+ * What failed, and while doing what.
+ * @typedef {object} SolverError
+ * @property {"error"} type
+ * @property {string} during A message's type, or "init", "run", or from remote.js "start":
+ *   the server refused to make or start the run Run asked for, which is forgotten.
+ * @property {string} message
+ * @property {boolean} [fatal] The solver dropped what it held: the page starts it again.
+ */
+
+/**
+ * remote.js only: an inversion on the server attached, with its start and truth.
+ * @typedef {object} InversionAttached
+ * @property {"inversionAttached"} type
+ * @property {string} id
+ * @property {string} start
+ * @property {string} truth
+ * @property {string} name
+ */
+
+/**
+ * remote.js only: the server didn't answer; it is asked again.
+ * @typedef {object} Reconnecting
+ * @property {"reconnecting"} type
+ * @property {string} message
+ * @property {number} attempt
+ */
+
+/**
+ * remote.js only: a run on the server deleted, results and all.
+ * @typedef {object} Deleted
+ * @property {"deleted"} type
+ * @property {string} id
  */
 
 /**
  * What worker.js and remote.js both are to the page.
  * @typedef {object} Solver
  * @property {(message: ToSolver, transfer?: Transferable[]) => void} postMessage
- * @property {((event: { data: FromSolver | Frame }) => void) | null} onmessage
+ * @property {((event: { data: FromSolver }) => void) | null} onmessage
  * @property {((event: ErrorEvent | Event) => void) | null} onerror
  * @property {() => void} terminate
  * @property {() => boolean} [leave] remote.js only, called on `pagehide`, at once (it must

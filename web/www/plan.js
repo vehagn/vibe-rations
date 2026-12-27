@@ -71,7 +71,7 @@ let hooks = {
   inversion: () => null,
   balance: () => true,
 };
-/// The machines measured for the project (settings.rs's profiles), by kind.
+/// The machines measured for the project (settings/profiles.rs's profiles), by kind.
 let builtins = null;
 
 export function initPlan(h) {
@@ -95,6 +95,7 @@ export function initPlan(h) {
   $("#plan-observed").value = saved.observed ?? "";
   $("#plan-quiet").checked = Boolean(saved.quiet);
   $("#plan-awake").checked = saved.keep_awake ?? true;
+  $("#plan-flush").checked = Boolean(saved.flush_subnormals);
   let host = null;
   try {
     host = localStorage.getItem(TARGET_KEY);
@@ -132,7 +133,7 @@ export function initPlan(h) {
     // The machine's whole name (its title), however the select cuts it.
     say(`Forgotten: the plan is timed on ${$("#plan-profile").selectedOptions[0]?.title} again.`);
   });
-  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
+  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-flush", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
     try {
@@ -168,6 +169,7 @@ function changed() {
     observed: $("#plan-observed").value,
     quiet: $("#plan-quiet").checked,
     keep_awake: $("#plan-awake").checked,
+    flush_subnormals: $("#plan-flush").checked,
   });
   refreshPlan();
 }
@@ -347,7 +349,7 @@ let measure = null;
 /// Profile `p`'s name as `select` shows it: whole, or with the machine's words in it (a run
 /// server's CPU or GPU, an imported file's name: `machine`) cut short (…) where the name is
 /// wider than the select shows, measured in its own font. A closed select shows its width
-/// less 36 px in Chromium (AGENTS.md, Notes, "The page's runs on the server"), and 4 more are
+/// less 36 px in Chromium (docs/notes/server.md, "The page's runs on the server"), and 4 more are
 /// kept to spare. The words around a machine's fit beside three letters of it in the
 /// narrowest select, 264 px on a 320 px phone (288 in a window 900–1099 px wide), less those
 /// 40: in DejaVu Sans at 14 px "Run server, GTX… (not timed)" measures 210 px, "Measured
@@ -486,6 +488,8 @@ function stepsInput(plan = current()?.plan ?? null) {
     quiet: $("#plan-quiet").checked,
     // caffeinate is a Mac's.
     keep_awake: place.kind === "mac" && $("#plan-awake").checked,
+    // A Mac's CPU hasn't the flags (the box is hidden there).
+    flush_subnormals: place.kind !== "mac" && $("#plan-flush").checked,
     files: hooks.files(),
     plan,
   };
@@ -512,6 +516,7 @@ export function refreshPlan() {
   $("#plan-host-field").hidden = !where.host;
   $("#command-target").placeholder = where.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
   $("#plan-awake-field").hidden = where.target.kind !== "mac";
+  $("#plan-flush-field").hidden = where.target.kind === "mac";
   $("#plan-gpu-field").hidden = !where.gpu;
   $("#plan-cpu-field").hidden = !(cpuBeside() && $("#plan-mode").value === "invert");
   $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";

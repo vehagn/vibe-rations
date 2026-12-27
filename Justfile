@@ -269,6 +269,8 @@ pins:
     agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
     agree playwright 'playwright@[0-9]+(\.[0-9]+)*' \
       .github/workflows/ci.yaml Justfile README.md web/e2e/lib.mjs .claude/skills/web-app/SKILL.md
+    agree typescript 'typescript@[0-9]+(\.[0-9]+)*' .github/workflows/ci.yaml Justfile \
+      .claude/skills/web-app/SKILL.md
     agree crate '^version = "[0-9][0-9A-Za-z.+-]*' Cargo.toml web/Cargo.toml
     # A package from a registry has a `source` line in Cargo.lock; one from a path hasn't.
     if awk '/^name = /{n=$3} /^source = /&&n=="\"tiny_http\""{found=1} END{exit !found}' Cargo.lock; then
@@ -300,6 +302,14 @@ web:
 web-test: web-dist
     #!/usr/bin/env bash
     exec node --test --test-force-exit 'web/test/*.test.mjs'
+
+# The page's files marked // @ts-check, protocol.js's messages among them, type-checked by
+# TypeScript's compiler (web/jsconfig.json; nothing emitted, the page runs the files as they
+# are). Installed globally, as Playwright is: `npm install --global typescript@6.0.3`.
+[doc("Type-check the page's JavaScript marked // @ts-check (tsc)")]
+[group("web")]
+web-check:
+    tsc --project web/jsconfig.json
 
 # The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
 # with the production headers, and by `vibe-rations serve` if target/release/vibe-rations is

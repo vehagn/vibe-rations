@@ -1543,8 +1543,8 @@ test("with WCAG 1.4.12's text spacing every option of the Settings and FWI tabs'
       for (const tab of ["settings", "fwi"]) {
         await page.click(`#tab-${tab}`);
         if (tab === "fwi") await openFolded(page);
-        // A closed select shows its width less 36 px (AGENTS.md, "The page's runs on the
-        // server"); each option is measured as set, spacing and all, in a span beside it.
+        // A closed select shows its width less 36 px (docs/notes/server.md, "The page's runs on
+        // the server"); each option is measured as set, spacing and all, in a span beside it.
         const cut = await page.$$eval(`#panel-${tab} select`, (selects) =>
           selects
             .filter((s) => s.checkVisibility())

@@ -50,6 +50,7 @@ use crate::attenuation::{MAX_MECHANISMS, Mechanisms, Stepping, TERMS};
 use crate::cpml::{CpmlAxis, PmlSettings, Stagger, layer_widths};
 use crate::fd::Stencil;
 use crate::grid::{AsPoint, Grid};
+use crate::medium::{Attenuating, Medium};
 use crate::model::Model;
 use crate::receiver::Component;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -62,7 +63,7 @@ use crate::simd::{Arithmetic, Kernels, Separate};
 const SLOPE_POINTS: usize = 6;
 
 /// The nine wavefield arrays, padded.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Fields {
     pub vx: Vec<f32>,
     pub vy: Vec<f32>,
@@ -73,6 +74,37 @@ pub struct Fields {
     pub sxy: Vec<f32>,
     pub sxz: Vec<f32>,
     pub syz: Vec<f32>,
+}
+
+impl Clone for Fields {
+    fn clone(&self) -> Self {
+        Self {
+            vx: self.vx.clone(),
+            vy: self.vy.clone(),
+            vz: self.vz.clone(),
+            sxx: self.sxx.clone(),
+            syy: self.syy.clone(),
+            szz: self.szz.clone(),
+            sxy: self.sxy.clone(),
+            sxz: self.sxz.clone(),
+            syz: self.syz.clone(),
+        }
+    }
+
+    /// Array by array into the arrays there: a checkpoint restored ([`Solver::restore`])
+    /// allocates nothing. The derived one makes a whole copy first, a second wavefield for
+    /// a moment at a gradient run's peak.
+    fn clone_from(&mut self, source: &Self) {
+        self.vx.clone_from(&source.vx);
+        self.vy.clone_from(&source.vy);
+        self.vz.clone_from(&source.vz);
+        self.sxx.clone_from(&source.sxx);
+        self.syy.clone_from(&source.syy);
+        self.szz.clone_from(&source.szz);
+        self.sxy.clone_from(&source.sxy);
+        self.sxz.clone_from(&source.sxz);
+        self.syz.clone_from(&source.syz);
+    }
 }
 
 /// One of the wavefield arrays.
@@ -743,6 +775,29 @@ impl Solver {
         self.material.relaxation.as_ref()
     }
 
+    /// Whether its medium attenuates, and if so how its moduli relax and the model's 1/Q.
+    pub fn medium(&self) -> Medium<(), Attenuating<'_>> {
+        match &self.material.relaxation {
+            None => Medium::Elastic(()),
+            Some(relaxation) => Medium::Lossy(Attenuating {
+                relaxation,
+                // The material relaxes only where it was made from the model's 1/Q.
+                loss: (self.model.loss.as_ref()).expect("a model that attenuates"),
+            }),
+        }
+    }
+
+    /// `parts` made for this solver's medium, with how it attenuates beside a lossy medium's:
+    /// the one place where parts made for one medium meet a solver of the other, which
+    /// is a fault.
+    pub fn medium_with<E, L>(&self, parts: Medium<E, L>) -> Medium<E, (Attenuating<'_>, L)> {
+        match (self.medium(), parts) {
+            (Medium::Elastic(()), Medium::Elastic(e)) => Medium::Elastic(e),
+            (Medium::Lossy(medium), Medium::Lossy(l)) => Medium::Lossy((medium, l)),
+            _ => panic!("parts made for one medium met a solver of the other"),
+        }
+    }
+
     /// The relaxation mechanisms of each modulus: none unless the model attenuates.
     pub fn mechanisms(&self) -> usize {
         self.relaxation().map_or(0, |r| r.mechanisms.count())
@@ -880,11 +935,6 @@ impl Solver {
             .iter()
             .zip(&self.cpml)
             .any(|(&x, c)| c.slab(x.round() as usize).is_some())
-    }
-
-    /// Time of the velocities now held: steps × dt - dt/2.
-    pub fn velocity_time(&self) -> f64 {
-        (self.step as f64 - 0.5) * self.dt
     }
 
     /// Advances one step. `force` and `moment` add the sources' contributions: forces to
@@ -1038,12 +1088,6 @@ impl Solver {
     /// The sponge's factors along each axis, if it damps.
     pub fn sponge(&self) -> Option<&[Vec<f32>; 3]> {
         self.sponge.as_ref()
-    }
-
-    /// The absorbing layers' memory, to set it: the velocity update's, then the stress
-    /// update's.
-    pub fn layers_mut(&mut self) -> [&mut [Vec<f32>; 3]; 2] {
-        [&mut self.psi_v, &mut self.psi_s]
     }
 
     /// The relaxation mechanisms' memory where the model attenuates, else six empty arrays:

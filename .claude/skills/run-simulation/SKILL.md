@@ -107,7 +107,7 @@ In `[output] dir`:
 | `snapshots/<field>_<plane><index>_<step>.png` | blue negative, red positive, colour $\propto \sqrt{|u|}$; grey shows the model, darker in the layers |
 
 **Recorded speeds** are in the terms of the Plan tab's machine profiles (`Profile`,
-`estimate_time` in `web/src/settings.rs`): a forward run's Mcell/s at `order`,
+`estimate_time` in `web/src/settings/estimate.rs`): a forward run's Mcell/s at `order`,
 `mcells_per_second` = `forward_runs` × `cell_updates` / `wall_seconds` / 10⁶, where
 `cell_updates` is one forward run's nodes × steps. `wall_seconds` leaves out set-up
 (`setup_seconds`, beside it) and writing outputs: a run's is its stepping, as the progress

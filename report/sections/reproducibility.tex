@@ -161,7 +161,7 @@ after each change to the solver's sources since. The last commit of their data w
 \expcommit{reproducibility/determinism}, and every later change was checked this way before
 it went into \file{report/checked-changes.toml}. Git records no change in either file.
 
-Across machines the last digits used to differ. The repository's notes in \file{AGENTS.md}
+Across machines the last digits used to differ. The repository's notes in \file{docs/notes}
 record two such cases. Between two Linux machines the C library was the cause. It picks its
 versions of the exponential, the sine, and the cosine by the processor's instruction set, and
 the time step differed in its last bit. Between Linux and macOS the time step also differed in

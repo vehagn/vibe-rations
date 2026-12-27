@@ -1,0 +1,15 @@
+{
+  "//": "The page's JavaScript for editors and `just web-check` (tsc): a file is checked where it says // @ts-check. Nothing is emitted; the page runs the files as they are.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": false,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true
+  },
+  "include": ["www/*.js"]
+}

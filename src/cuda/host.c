@@ -16,10 +16,16 @@ static __thread Dim blockIdx, threadIdx, blockDim;
 
 #include "kernels.cu"
 
-/* Runs every thread of every block of a launch, one after another. */
+/* Runs every thread of every block of a launch, one after another, given the numbers and the
+ * addresses of the kernel's arrays in the order of its parameters (Args::arrays in
+ * src/cuda.rs). */
+#define TAKE(type, name) type *name = (type *)*arrays++;
+#define PASS(type, name) , name
 #define EMULATE(kernel) \
-    void emulate_##kernel(const Args *a, const unsigned *grid, const unsigned *block) \
+    void emulate_##kernel(const Args *a, const unsigned long long *arrays, \
+                          const unsigned *grid, const unsigned *block) \
     { \
+        ARRAYS_##kernel(TAKE) \
         blockDim.x = block[0]; \
         blockDim.y = block[1]; \
         blockDim.z = block[2]; \
@@ -29,7 +35,7 @@ static __thread Dim blockIdx, threadIdx, blockDim;
                     for (threadIdx.z = 0; threadIdx.z < block[2]; threadIdx.z++) \
                         for (threadIdx.y = 0; threadIdx.y < block[1]; threadIdx.y++) \
                             for (threadIdx.x = 0; threadIdx.x < block[0]; threadIdx.x++) \
-                                kernel(*a); \
+                                kernel(*a ARRAYS_##kernel(PASS)); \
     }
 
 EMULATE(velocity)

@@ -527,3 +527,50 @@ usage/inversion, the tutorial's gradient and inversion, were run at 7e806f8 (src
 every file was the committed one byte for byte apart from provenance.json and the line of \
 usage/explosion/memory.txt that gives the machine's free memory. The whole test suite passed \
 there, the two options' tests among them."""
+
+[[change]]
+path = "src"
+before = "eabb74f1a422dcd656ab5434d438e5940c12f662"
+after = "551dba88a6d5eaeea67915fceffdf1bae0c6a847"
+commit = "ec1fd43efb659b6b1ada3f585e84d6e7a1bd46c8"
+what = """The code quality check of 26 Dec 2026, twelve commits of src: four unused public \
+functions removed (src/segy.rs, src/solver.rs, src/config.rs); the run server refusing a \
+configuration over 16 MiB, promising memory to a set-up until it has allocated, and listing a \
+flushed run's speed apart (src/server.rs, src/server/form.rs, src/machine.rs, src/remote.rs, \
+src/simd.rs); a \
+checkpoint restored into the arrays already there (src/solver.rs, `Fields::clone_from`); the \
+host memory a GPU gradient and product hold counted, and the Hessian block's memory counted \
+from its columns' arrays (src/gradient.rs, src/hessian.rs, src/cuda/); one column driver for \
+the Hessian block on the CPU and the GPU (src/hessian.rs, src/cuda/hessian.rs); \
+src/inversion.rs split into src/inversion/ (unknowns, preconditioner, runner, search, the \
+optimiser), the arithmetic moved, not changed; each GPU kernel given only the arrays it reads \
+(src/cuda/kernels.cu, src/cuda/), its arithmetic untouched; the medium decided once \
+(src/medium.rs, `Medium`, with src/adjoint.rs, src/born.rs, src/gradient.rs, src/hessian.rs \
+and src/cuda/ holding their parts in it), the elastic arms keeping their operations; comments \
+pointing at docs/notes. Nothing that a run, a gradient, a Hessian product or an inversion \
+computes changed."""
+checked = """On 27 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) and \
+usage/inversion, the tutorial's gradient and inversion, were run at ec1fd43 (src as after): \
+every file was the committed one byte for byte apart from provenance.json and the line of \
+usage/explosion/memory.txt that gives the machine's free memory. The physics suite printed \
+main's 336 lines; the 148 command-line cases of the solver-cleanup kit wrote main's 1,494 \
+files byte for byte; the lib tests (392), the GPU tests through PoCL's OpenCL (31), \
+tests/memory.rs, the web crate's tests and the page's 400 browser and Node tests passed."""
+
+[[change]]
+path = "src"
+before = "551dba88a6d5eaeea67915fceffdf1bae0c6a847"
+after = "c43119addb553b5968b4805b79af5098db1ccafa"
+commit = "8cf2580aaa9b1cc9ce81257726d4697e485872e6"
+what = """A test alone (src/cuda.rs, `nvrtc_compiles_the_kernels_without_fused_multiply_adds`): \
+it looks in NVRTC's PTX for the numbers the kernels take as their first parameter, 328 bytes \
+since each kernel was given only the arrays it reads, where it looked for the whole 896-byte \
+structure. No code outside the tests changed."""
+checked = """On 27 Dec 2026 in the cloud container, the release binary built at 8cf2580 and at its \
+parent had the same bytes once their symbol tables and build ids were stripped: only the \
+hashes in the symbols' names differed. The test passed with NVRTC 12.4, as did the other 29 \
+tests of src/cuda.rs."""

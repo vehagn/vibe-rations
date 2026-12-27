@@ -74,7 +74,7 @@ export function initForm(h) {
     const dt = number(e.target);
     if (dt != null) apply([{ path: "time.dt", value: dt }, { path: "time.courant", value: null }]);
   });
-  // A mechanism takes the place of the one before, its size kept (settings.rs's
+  // A mechanism takes the place of the one before, its size kept (settings/form.rs's
   // set_mechanism): a source with two is one a run refuses.
   $("#mechanism").addEventListener("change", (e) => apply([{ path: `source.${source}`, mechanism: e.target.value }]));
   $("#source-pick").addEventListener("change", (e) => {
@@ -721,7 +721,7 @@ function fillStages(inv) {
 }
 
 /// The corner of a stage put in first: half the first stage's, or half the sources' dominant
-/// frequency before the traces as recorded (settings.rs's source_frequency), to three
+/// frequency before the traces as recorded (settings/form.rs's source_frequency), to three
 /// figures; none without a source.
 function lowerCorner() {
   const first = (current?.inversion ?? current?.inversion_defaults)?.stage?.[0];
@@ -781,7 +781,7 @@ function qualities(path, m) {
 
 /// [attenuation], shown where the model attenuates alone (a model without qp or qs ignores
 /// it, config.rs), with what a band and a reference frequency left out take, as placeholders
-/// and in words under the fields (settings.rs's attenuation_defaults, a run's).
+/// and in words under the fields (settings/form.rs's attenuation_defaults, a run's).
 function fillAttenuation(s) {
   const a = s.attenuation;
   $("#attenuation-fields").hidden = !s.model.attenuates;

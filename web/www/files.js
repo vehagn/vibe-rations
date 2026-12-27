@@ -86,7 +86,7 @@ export class ModelFileCache {
 
   /// Every file `names` lists, as [name, bytes] pairs in that order (the pairs config.js's
   /// plan and bundle take), fetched one at a time (chosen while a burst of new connections
-  /// could stall `vibe-rations serve`; AGENTS.md, "Remote runs").
+  /// could stall `vibe-rations serve`; docs/notes/server.md, "Remote runs").
   async all(names) {
     const pairs = [];
     for (const name of names) pairs.push([name, await this.get(name)]);

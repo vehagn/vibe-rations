@@ -40,7 +40,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The environment variable that turns the AVX2 loops off (`off`), read once per process.
 pub const SIMD_VARIABLE: &str = "VIBE_RATIONS_SIMD";
@@ -170,7 +170,7 @@ fn has_fma() -> bool {
 
 /// What a process does with subnormal numbers, those too small to have full precision
 /// (below 1.2 × 10⁻³⁸ in single precision).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Subnormals {
     /// Computed with, as IEEE 754 has them: the results every machine gives, bit for bit.

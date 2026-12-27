@@ -94,8 +94,8 @@ opened in your editor to tidy. It then pushes both. The Publish workflow
 the [GitHub release](https://github.com/vehagn/vibe-rations/releases) from the notes once
 both are there. A version with a suffix, such as `1.0.0-rc.1`, is a pre-release.
 
-Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
-notes behind the numerics, and `.claude/skills/` has task guides.
+Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions,
+[docs/notes](docs/notes) the notes behind the numerics, and `.claude/skills/` has task guides.
 
 ## Web app
 
@@ -332,7 +332,7 @@ The configuration's TOML is the whole story, and four tabs work on it:
   truth as two files with the same time step, layers and coefficients, and the commands that
   make the observed traces from the truth and invert them (`run --shots`, then `invert`),
   which give what the page gives.
-  The steps, times and memory come from `settings.rs` (`commands`, `script`,
+  The steps, times and memory come from `web/src/settings/` (`commands`, `script`,
   `estimate_time`), natively tested: the page only shows them.
 
 ```bash
@@ -345,7 +345,8 @@ headers (`--plain` without the isolation ones). The page has tests of its own, o
 dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
 what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
 Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
-then `playwright install chromium`), checking threads, a run, a pause, its replay, errors,
+then `playwright install chromium`); `just web-check` type-checks the page's files marked
+`// @ts-check` with TypeScript's compiler (`npm install --global typescript@6.0.3`). The tests check threads, a run, a pause, its replay, errors,
 the commands, a phone's width, the list of examples and every example, and what has gone wrong before (quick presses, a solver
 that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
 the page or the solver changes.
@@ -1728,7 +1729,7 @@ Planned next, following Fichtner (2011), ch. 7–11:
    (`[[inversion.mute]]`), fixed weights on observed and synthetic traces alike, keep the
    gradient exact ($8.7 \times 10^{-7}$ for muted, filtered L2; $2.6 \times 10^{-5}$ for
    windowed time shifts).
-6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion.rs`).
+6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion/`).
    Preconditioned L-BFGS (Nocedal 1980; Liu & Nocedal 1989) on relative model changes, with
    bounds and an Armijo line search; each source a shot; the illumination (Shin et al. 2001)
    as preconditioner. Frequency continuation (Bunks et al. 1995) in stages, each low-pass filtering observed and synthetic traces with a zero-phase
