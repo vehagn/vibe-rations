@@ -4,14 +4,14 @@
 \label{sec:inversion-checks}
 
 The identities which full waveform inversion rests on hold to the round-off of single
-precision, or to the error of the finite differences we check them against. The adjoint run is the transpose of the forward run to
-\vsci{identities/dot_product}, and reciprocity holds to \vsci{identities/reciprocity}. The
-gradient differs from the exact kernels of the wave equation by
-\vpct{kernels/S_coarse_fields_percent} for $\vs$, at
+precision, or to the error of the finite differences we check them against. The adjoint run
+is the transpose of the forward run to \vsci{identities/dot_product}, and reciprocity holds
+to \vsci{identities/reciprocity}. The gradient differs from the exact kernels of the wave
+equation by \vpct{kernels/S_coarse_fields_percent} for $\vs$, at
 \vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength. On a GPU, a
 run, a gradient, and an inversion give the same bytes as on the CPU through CUDA and OpenCL
-alike, and the Hessian the same bits.
-\Cref{tab:inversion-checks:summary} collects the results.
+alike, and the Hessian the same bits. \Cref{tab:inversion-checks:summary} collects the
+results.
 
 \begin{table}[htb]
 \centering\small
@@ -62,12 +62,11 @@ must be the derivative of the misfit it evaluates, and its result must not depen
 machine it ran on. It also relies on that derivative being close to the wave equation's,
 which the exact kernels test.
 
-We first check reciprocity, and then the adjoint
-run, the gradient, the Born run, and the Hessian against finite differences. Next, we
-compare the gradient with the exact kernels of the wave equation, and the Born run and the
-Hessian with Lamb's problem along a free surface. Lastly, we compare a GPU
-with the CPU, and list what the checks of this section and of \cref{sec:verification} do
-not cover.
+We first check reciprocity, and then the adjoint run, the gradient, the Born run, and the
+Hessian against finite differences. Next, we compare the gradient with the exact kernels of
+the wave equation, and the Born run and the Hessian with Lamb's problem along a free
+surface. Lastly, we compare a GPU with the CPU, and list what the checks of this section and
+of \cref{sec:verification} do not cover.
 
 \subsection{Reciprocity}
 \label{sec:inversion-checks:reciprocity}
@@ -80,15 +79,15 @@ point $B$. Now swap the two, with a force along $i$ at $B$ recorded as the $j$ c
 at $A$. \emph{Reciprocity} states that both give the same trace
 (\cref{sec:theory:symmetry}).
 
-The solver obeys it for a reason of its own. Its sources are
-the transpose of its receivers by \eqref{eq:numerics:transpose}, and its difference
-operators are transposes of each other by \eqref{eq:numerics:skew}. Reciprocity is
+The solver obeys it for a reason of its own. Its sources are the transpose of its
+receivers by \eqref{eq:numerics:transpose}, and its difference operators are transposes of
+each other by \eqref{eq:numerics:skew}. Reciprocity is
 therefore an identity of the discrete scheme. It should hold to round-off on any grid,
 coarse or fine, and in any model.
 
 This makes it a sharp test. The traces may be far from the true ones, but the two must
-agree with each other. A source spread differently from how a receiver reads
-breaks it, and so does a boundary which is not self-adjoint. Before the sources on the
+agree with each other. A source spread differently from how a receiver reads breaks it,
+and so does a boundary which is not self-adjoint. Before the sources on the
 surface plane were given the weight of half a cell (\cref{sec:numerics:freesurface}), the
 test failed by exactly a factor of two.
 
@@ -125,7 +124,7 @@ and every airgun shot a receiver of pressure \citep[section~2.3]{aki2002}. The s
 \code{gathers} makes a hydrophone's gather an explosion at its station, and a geophone's
 gather a force along its component.
 
-Two pairs must then hold in the scheme. A geophone's velocity against a force holds
+Two reciprocal pairs must then hold in the scheme. A geophone's velocity against a force holds
 wherever the station is, to $3.4 \times 10^{-5}$ of the peak at most. A hydrophone's
 pressure against an explosion holds only where the bulk modulus is the same over the nodes
 which the explosion spreads over.
@@ -143,11 +142,14 @@ $(m r + 1)\dt$, with $r$ steps between samples. The file \code{time.npy} gives t
 velocities' times instead, half a step earlier, so the command reads a gather half a step
 after them.
 
-The command also resamples the gathers with a sinc under a Kaiser window. Under a Hann
-window the same resampling moved a Ricker wavelet's amplitude by $3.5 \times 10^{-5}$. With
-the time error removed, the traces agree only to $2.5$--$5.2 \times 10^{-4}$ in 2D. The two
-runs end at different times, and the un-warp spreads each record's cut end over it
-(\cref{sec:numerics:tdt}).
+The command also resamples the gathers to the run's times, with a sinc under a Kaiser
+window. Under a Hann window the same resampling moved a Ricker wavelet's amplitude by
+$3.5 \times 10^{-5}$, which the end-to-end test read as a scale on every trace. Under the
+Kaiser window the change is $7 \times 10^{-8}$.
+
+The end-to-end runs keep the time error. With it removed, the traces agree only to
+$2.5$--$5.2 \times 10^{-4}$ in 2D. The two runs end at different times, and the un-warp
+spreads each record's cut end over it (\cref{sec:numerics:tdt}).
 
 These numbers are from the research log's entry of 2026-12-22. The command
 \code{just in physics receiver_gathers} reproduces the end-to-end ones, and the entry
@@ -164,7 +166,7 @@ product with differences of the gradient to \vsci{identities/hessian}.
 
 These are the identities which
 \cref{sec:numerics:adjoint,sec:numerics:gradient,sec:numerics:hessian} derive. The first
-holds no finite difference and is exact to round-off. The other three can only be as sharp
+needs no finite difference and is exact to round-off. The other three can only be as sharp
 as the differences they are compared with, as \cref{sec:numerics:exact} notes.
 
 \paragraph{The dot-product test.} Let $\tens F$ be the forward run as a linear map from a
@@ -339,8 +341,8 @@ mostly a shift of a tenth of a period, which is the kind an inversion sees.
 
 We compare on a plane through the source and the receiver, inside the first Fresnel zone.
 This is where the path by way of a point is less than half a dominant S wavelength longer
-than the direct one. The kernels are singular at the source and at the receiver, so we leave out
-half a dominant wavelength around each.
+than the direct one. The kernels are singular at the source and at the receiver, so we leave
+out half a dominant wavelength around each.
 
 \paragraph{What we should see.} The gradient $g$ at a node and the kernel $K$ there are
 related by \eqref{eq:numerics:scale}. Two errors separate them. The first is the error of
@@ -352,8 +354,8 @@ around the node by \eqref{eq:numerics:averaging}, so a change at a node acts hal
 away as well.
 
 The gradient at a node is therefore the kernel averaged over those positions. It should
-differ from the kernel at the node by a term of second order in $h$.
-The speed $\vp$ enters through $\lambda$ alone, which the scheme uses at the node only. For
+differ from the kernel at the node by a term of second order in $h$. With $\vs$ and $\rho$
+held, a change of $\vp$ changes $\lambda$ alone, which the scheme uses at the node only. For
 $\vp$ there should therefore be no such term.
 
 The second error is not a fault of the solver, and we can take it out of the comparison.
@@ -412,8 +414,8 @@ alike before they are compared.
 \centering\small
 \caption{The gradient of the solver against the exact kernels, in the first Fresnel zone,
   by grid spacing. The S rows are for the kernel of $\vs$, and the P rows for that of
-  $\vp$. The points are per shortest S wavelength. The differences are relative, against the exact
-  kernel at the nodes and against the exact kernel sampled as the grid samples the model.
+  $\vp$. The points are per shortest S wavelength. The differences are relative, against the
+  exact kernel at the nodes and against the exact kernel sampled as the grid samples the model.
   The last two columns are the same for the derivative along a smooth change. The scheme
   uses $\vp$ at the nodes only, so its two kernel columns agree.
   \source{verification/kernels}}
@@ -578,7 +580,7 @@ form. Along density it is exact, since the traces scale as $1/\rho$ when the spe
 held.
 
 The observed data $\vect d_{\text{obs}}$ are Pekeris's traces for a solid
-\qty{2}{\percent} faster and \qty{1}{\percent} denser. With the misfit weighed by
+\qty{2}{\percent} faster and \qty{1}{\percent} denser. With the misfit weighted by
 $w = 1/\lVert\vect d_{\text{obs}}\rVert^2$, its Hessian along the two changes is the
 $2\times2$ matrix
 \begin{equation}
@@ -618,19 +620,19 @@ traces is a fair part of that. Over the three cases, the two grids with the mirr
 finer with the slope, the second-order entries are then off by up to
 \vpct{lamb-hessian/second_percent_most}.
 
-The whole entry suffers where the
-second-order part is a large share of it. For the speeds and the density together the share
-is \vpct{lamb-hessian/second_share_percent_most}, and on the \qty{10}{m} grid that entry is
-off by \vpct{lamb-hessian/whole_percent_most}. With the solver's own data for the
-faster, denser solid, the residual holds only the change of the model. The second-order entries then come
-within \vpct{lamb-hessian/own_second_percent_most}, and the whole entries within about the
+The whole entry suffers where the second-order part is a large share of it. For the speeds
+and the density together the share is \vpct{lamb-hessian/second_share_percent_most}, and on
+the \qty{10}{m} grid that entry is off by \vpct{lamb-hessian/whole_percent_most}. With the
+solver's own data for the faster, denser solid, the residual holds only the change of the
+model. The second-order entries then come within
+\vpct{lamb-hessian/own_second_percent_most}, and the whole entries within about the
 Gauss--Newton part's error.
 
 The Born run agrees with the solver's own derivative to \vsci{lamb-hessian/born_least}
 to \vsci{lamb-hessian/born_most}, and the products with the entries from differences to
 \vsci{lamb-hessian/product_most}. That is coarser than the agreement in
-\cref{tab:inversion-checks:born,tab:inversion-checks:hessian}. A uniform change also fills
-the absorbing layers, and there the Born run's stress sources lack the layers' memory
+\cref{tab:inversion-checks:born,tab:inversion-checks:hessian}, because a uniform change also
+fills the absorbing layers. There the Born run's stress sources lack the layers' memory
 terms. An inversion keeps its unknowns outside the layers, where both are exact.
 
 The Hessian's second-order part is therefore only as good as the forward run, and it
@@ -742,10 +744,11 @@ compare a card's results with the CPU's, and \val{verification/gpu/tests_passed}
 pass. The library's four other tests on a card compare no bits. They check that fused
 multiply-adds stay close to the CPU's results, and that a card refuses what it cannot run.
 
-A test of a product compares the Born traces, the product, and both of its terms. A test of the Hessian between nodes
-compares every entry of its matrices. A test of a gradient rebuilt from the band
-(\cref{sec:numerics:reverse}) rebuilds the forward field in segments of seven steps. It
-takes the three elastic models alone, since a medium that attenuates is not rebuilt.
+A test of a product compares the Born traces, the product, and both of its terms. A test
+of the Hessian between nodes compares every entry of its matrices. A test of a gradient
+rebuilt from the band (\cref{sec:numerics:reverse}) rebuilds the forward field in segments
+of seven steps. It takes the three elastic models alone, since a medium that attenuates is
+not rebuilt.
 
 Such a test passes idly on a machine without a card. Here it counts as failed when it
 finds no card, or a card which does not keep the CPU's arithmetic.
@@ -753,9 +756,9 @@ finds no card, or a card which does not keep the CPU's arithmetic.
 \begin{table}[htb]
 \centering
 \caption{The tests of the library which compare a card's results with the CPU's, run on
-  the GPU. Each compares what it names with the CPU's result, bit for bit. \emph{Models} counts three small models,
-  the same three with attenuation except for a rebuilt gradient, and for the gradient and
-  the Hessian a sphere with quality factors of its own.
+  the GPU. Each compares what it names with the CPU's result, bit for bit. \emph{Models}
+  counts three small models, the same three with attenuation except for a rebuilt
+  gradient, and for the gradient and the Hessian a sphere with quality factors of its own.
   \source{verification/gpu}}
 \label{tab:inversion-checks:gpu-tests}
 \pgfplotstabletypeset[
@@ -790,8 +793,8 @@ though band-limiting needed a shorter time step there.
 
 We have not compared a fluid over a solid with a closed form either. The water in the long run
 of \cref{sec:verification:energy} and in the gradient checks shows that such models are
-stable. It also shows that their gradients are exact, though not that their
-waves are accurate.
+stable. It also shows that their gradients are exact, though not that their waves are
+accurate.
 
 The receiver gathers of \cref{sec:inversion-checks:reciprocity} have not met field data
 yet. Three things are missing before they do. The misfit does not skip the shots a gather

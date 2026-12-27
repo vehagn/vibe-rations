@@ -32,9 +32,9 @@ falls at the order of the stencil. We measure orders of
 \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
 \vnum[3]{convergence-2d/S_order_8_far} for stencils of order 2, 4, and 8.
 
-The solver is least accurate where the model is not smooth. At
-\vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength, a free surface
-costs up to \vpct{lamb/mirror_coarse_percent_most} against Lamb's problem. This error falls
+The solver is least accurate where the scheme is not smooth, and most of all at a free
+surface. At \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength, a free
+surface costs up to \vpct{lamb/mirror_coarse_percent_most} against Lamb's problem. This error falls
 at an order of \vnum{lamb/mirror_order_least} to \vnum{lamb/mirror_order_most} only,
 whatever the stencil. \Cref{tab:verification:summary} collects the results.
 
@@ -938,7 +938,7 @@ interface which dips by \ang{0} to \ang{45}. Two lines of 41 two-component recei
 parallel to the interface, \qty{300}{m} above and below it. The survey turns with the
 interface, so every dip poses the same problem. The media are those of
 \cref{sec:verification:interface}. For a strong contrast we also put the upper medium on rock
-with $\vp = \qty{4500}{m/s}$, $\vs = \qty{2600}{m/s}$ and $\rho = \qty{2600}{kg/m^3}$, whose
+with $\vp = \qty{4500}{m/s}$, $\vs = \qty{2600}{m/s}$, and $\rho = \qty{2600}{kg/m^3}$, whose
 compliances are 6.6 times smaller than the upper medium's.
 
 The source is a \qty{10}{Hz} Ricker wavelet. Grids of 10 and \qty{5}{m} give the shortest S
@@ -1014,8 +1014,7 @@ At the strong contrast MLAA halves the stairs' error on \qty{10}{m} below \ang{1
 from \ang{7.5}, and so are the exact cell shares. Averaging cells across such a contrast
 costs more than the stairs once the steps are short.
 
-The band-limited interface still beats
-the cell shares at every dip. Its overshoot stiffens the rock beside the interface, though, and
+The band-limited interface still beats the cell shares at every dip. Its overshoot stiffens the rock beside the interface, though, and
 the reference had to step \qty{22}{\percent} shorter. To avoid that, the solver's flat layers
 average the cells at such a contrast (\cref{sec:numerics:material}). Whether that is too
 cautious we have not tested.
@@ -1076,9 +1075,9 @@ observed order is \vnum[3]{lamb/mirror_order_least} to \vnum[3]{lamb/mirror_orde
 over the four receivers, which is less than the second order we hoped for. With the slope
 it is \vnum[3]{lamb/slope_order_least} to \vnum[3]{lamb/slope_order_most}.
 
-A stencil of order 16 moves the mirror's misfit by less than a point on the \qty{10}{m} and \qty{5}{m} grids.
-Keeping the time error moves it by less than 0.6 of a point. Those two results are from the research
-log's entry of 2026-11-22, which \code{just in accuracy lambs_problem_on_finer_grids}
+A stencil of order 16 moves the mirror's misfit by less than a point on the \qty{10}{m} and
+\qty{5}{m} grids. Keeping the time error moves it by less than 0.6 of a point. Those two
+results are from the research log's entry of 2026-11-22, which \code{just in accuracy lambs_problem_on_finer_grids}
 reproduces.
 
 The error has two parts, which \cref{tab:verification:lamb} separates. The Rayleigh wave

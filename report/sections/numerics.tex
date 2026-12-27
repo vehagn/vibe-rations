@@ -385,11 +385,11 @@ cubic grid with Taylor coefficients the fastest wave then crosses
 \caption{Each order at a glance, for Taylor coefficients on a grid of equal spacings $h$.
   The columns give the stencil's half-length $L$, the sum $\sum\lvert c_n\rvert$ which sets
   its response to the shortest wave, and the largest stable $\vp\dt/h$ in 3D and in 2D from
-  \eqref{eq:numerics:cfl}. The sixth column is the number of
-  points per wavelength at which the phase speed of every longer wave is within
-  \qty{0.1}{\percent} in every direction, once the time error is removed. The last two
-  columns are the points per shortest wavelength below which the solver warns. The sixth
-  column falls quickly with the order while the stability limit only falls slowly.
+  \eqref{eq:numerics:cfl}. The sixth column is the number of points per wavelength at which
+  the phase speed of every longer wave is within \qty{0.1}{\percent} in every direction, once
+  the time error is removed (\cref{sec:numerics:tdt}). The last two columns are the points
+  per shortest wavelength below which the solver warns. The sixth column falls quickly with
+  the order while the stability limit only falls slowly.
   \source{numerics/stencils}}
 \label{tab:numerics:orders}
 \pgfplotstabletypeset[
@@ -1414,7 +1414,8 @@ an addition into one rounding, since a fused multiply-add rounds differently.
 Each derivative of a row adds its $L$ pairs of terms in one pass, with the sum held in a
 register. The nearest pair comes first and the others follow outwards, as the GPU's kernels add
 them at a node. One pass in place of one per term takes 4--\qty{5}{\percent} off a step at order
-8, and 10--\qty{12}{\percent} at orders 12 and 16.
+8, and 10--\qty{12}{\percent} at orders 12 and 16. The research log's entries of 2026-12-22
+record these timings.
 
 The traces are therefore identical whatever the number of threads, the split into bands,
 and the copy of the loops. The tests
@@ -1431,7 +1432,8 @@ bits, so it is not the default. The test
 zero through the subnormal numbers, those below $1.2 \times 10^{-38}$ in single precision. An
 Intel CPU leaves each operation on one to microcode, 100 to 170 times slower. In
 \file{examples/layered.toml} up to \qty{4.4}{\percent} of all values are subnormal at once, all
-within its first 216 steps of 1666.
+within its first 216 steps of 1666. The research log's entry of 2026-12-22 has these numbers
+and those which follow.
 
 The option \code{--flush-subnormals} sets the processor's flags which flush them to zero. It
 takes \qty{21}{\percent} off the explosion example's time and \qty{11}{\percent} off the layered
