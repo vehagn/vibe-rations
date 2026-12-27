@@ -11316,6 +11316,70 @@ noether vibe-rations worker --gpu" examples/go_3d_obs/elastic.toml` without the 
 options; then `python3 -I examples/go_3d_obs/compare_depth.py examples/go_3d_obs/50m
 examples/go_3d_obs/50m-smooth out/go_3d_obs/elastic 3501 601 50 20 1900`.
 
+## 2026-12-27 — GO_3D_OBS: the second inversion, the water held and the update tapered at the OBS
+
+**Question.** With the water held and the update tapered to nothing within 1 km of each OBS
+(2026-12-25, "GO_3D_OBS: the elastic stand-in's first inversion, its steps capped at the OBS"),
+does the update reach the rock, and does it bring the model towards the truth?
+
+**Method.** As the first run, with `fixed_fluids = true` and `source_taper = 1000.0` in
+`examples/go_3d_obs/elastic.toml`, on main at 1dc5d63 with the same `inject` change (c6d6cfa)
+cherry-picked; the cards' tests passed on both machines before it started. The model was set
+against the truth by depth after the second iteration (a copy taken between writes) and at the
+end, with `examples/go_3d_obs/compare_depth.py` as before.
+
+**Results.** *The water is held*: 3,457,026 unknowns, 150,810 fewer, and no water node moved.
+*Time and memory* as the first run: 14.6 hours (52,417 s, 1,667 Mcell/s for the two cards), a
+shot of the first gradient round 324–330 s on gauss's card and 305–320 s on noether's, 5.0 GB
+at the inversion's peak. Every step was taken whole at its first trial. *Misfit*: 98.7, 92.7,
+87.9, 86.1, 85.0, 84.3, 83.7, 83.2, 82.8 and 82.4% of the start's, where the first run reached
+73.5%: most likely what the first fitted at the OBS and in the water, no longer free. *The
+update reaches the rock*: 60.9% of the rock's nodes moved by more than 1% in $v_p$ and 48.4% in
+$v_s$ (11.6% and 13.2% after two iterations; 0.1% and 1.0% after the first run's ten). By depth
+below the seabed:
+
+| Below the seabed | $v_p$ start | $v_p$ ratio, run 1 | $v_p$ ratio | $v_p$ cosine | $v_s$ start | $v_s$ ratio, run 1 | $v_s$ ratio | $v_s$ cosine |
+|---|---|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.995 | 0.970 | +0.30 | 1.277 | 1.001 | 0.997 | +0.00 |
+| 250–500 m | 0.438 | 0.995 | 0.961 | +0.62 | 0.977 | 0.999 | 0.996 | +0.03 |
+| 500–1000 m | 0.344 | 0.997 | 0.974 | +0.44 | 0.727 | 0.994 | 0.989 | +0.18 |
+| 1000–2000 m | 0.180 | 1.001 | 1.031 | −0.33 | 0.312 | 0.990 | 0.951 | +0.32 |
+| 2000–4000 m | 0.083 | 1.002 | 1.045 | −0.23 | 0.127 | 0.997 | 1.017 | −0.02 |
+| 4000–8000 m | 0.055 | 1.003 | 1.186 | −0.29 | 0.068 | 1.002 | 1.070 | −0.07 |
+| 8–16 km | 0.045 | 1.001 | 1.128 | −0.12 | 0.059 | 0.998 | 0.987 | +0.11 |
+| 16 km on | 0.024 | 1.001 | 1.234 | −0.17 | 0.028 | 1.000 | 1.079 | −0.08 |
+| All rock | 0.106 | 0.997 | 1.006 | −0.05 | 0.209 | 0.997 | 0.993 | +0.09 |
+
+The cosines are this run's. Where the first run's update pointed the right way, this one moves
+the model there: $v_p$ down to 1 km below the seabed, 2.6–3.9% closer to the truth, and $v_s$
+from 1 to 2 km, 4.9% closer. Below 1 km $v_p$ moves the wrong way (cosines −0.12 to −0.33), and
+further than it gains above: its error grows by 3–23% in each band, and over the rock $v_p$
+ends 0.6% further from the truth than it began. After two iterations the deep bands were
+already 0.9–5.8% worse, so this is the update's direction from the start, not a late drift. The
+first 500 m of $v_s$, twice too fast in the start (the true update averages −51% over the first
+250 m), barely move (cosines 0.00 and +0.03). *One node set the step again.* From the third
+iteration `largest_change` was 0.109, 0.123, 0.140, 0.163, 0.187, 0.214, 0.250 and 0.294, each
+$0.1/(1 + x)$ for a value at $1 + x$ of its start, from 0.92 down to 0.34: `max_step` at every
+step, taken by one node falling towards zero. The result's smallest values are that node, 50 m
+under the seabed at 156.55 km, 2.45 km from the nearest OBS, so outside the taper: its $v_p$
+went from 4266 to 743 m/s (the truth 2084) and its $v_s$ from 2368 to 525 (the truth 665), to
+$v_p/v_s = \sqrt 2$, where the bounds hold $\lambda \ge 0$. Two other nodes moved far the wrong
+way: $v_p$ 50 m under the seabed at 85.4 km from 3761 to 5054 m/s (the truth 2410), and $v_s$
+500 m under it at 123.6 km, 0.6 km from an OBS, from 2047 to 2483 (the truth 1173).
+
+**Decision.** Holding the water and tapering at the OBS did what they were for: the step no
+longer goes to the OBS and the water, and the update reaches the rock, where it moves the
+shallow $v_p$ and the $v_s$ at 1–2 km towards the truth. The run is still a failure mode, and a
+second one: the deep $v_p$ goes the wrong way, and a single node under the seabed, outside any
+taper, set every step's size from the third iteration while it fell through the truth to
+$\lambda = 0$. Not tested: whether the deep $v_p$ is slowed to make up for the sediments, too
+fast in the start, that the update can't yet reach (the traveltimes of waves diving below
+them), or is the cross-talk of $v_s$; and whether a first stage on traveltimes, or a start that
+keeps the slow sediments, would let L2 follow. What comes next is the maintainer's choice.
+
+**Reproduce.** As the first run, with `examples/go_3d_obs/elastic.toml` as it is on main
+(`fixed_fluids`, `source_taper`).
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
