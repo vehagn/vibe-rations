@@ -49,6 +49,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::shared::out_dir;
 use serde_json::json;
 use vibe_rations::born::{Change, born};
 use vibe_rations::config::{Config, Parameter};
@@ -56,6 +57,9 @@ use vibe_rations::inversion::{Compute, Curvature, Inversion, Observed, shared_op
 use vibe_rations::maths;
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
+
+/// Where it writes, as `<this>/<case>` (`shared::out_dir`).
+const OUT: &str = "out/hessian-contrast";
 
 const H: f64 = 10.0;
 const LAYERS: usize = 20;
@@ -390,12 +394,6 @@ fn scores(s: &Setup, model: &Model, within: f64) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-fn out_dir(case: &str) -> PathBuf {
-    let dir = PathBuf::from("out/hessian-contrast").join(case);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn mkdir(dir: &Path) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     dir.to_path_buf()
@@ -482,7 +480,7 @@ fn nonlinear(survey: Survey, target: Target) -> serde_json::Value {
 }
 
 fn nonlinearity(case: &str, target: Target) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let surveys = [Survey::Edges, Survey::Top];
     let out: Vec<serde_json::Value> = surveys.iter().map(|&s| nonlinear(s, target)).collect();
     fs::write(dir.join("nonlinearity.json"), json!(out).to_string()).unwrap();
@@ -633,7 +631,7 @@ fn keep(i: usize) -> bool {
 }
 
 fn invert(case: &str, survey: Survey, target: Target, method: Option<Curvature>) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let mut s = setup(survey, target);
     let shots = s.inversion.shots().len();
     let mut log = Log {

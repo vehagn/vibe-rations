@@ -361,6 +361,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
                  section-posterior <case>`)
   posterior/     what those share: the prior, the Nyström approximation, the solves
+  shared/        helpers a new study takes (where it writes, a noise level's name, a map on a
+                 section's nodes), kept out of `posterior/` and `tests/common`, which
+                 experiments depend on whole; older studies keep their copies until their
+                 experiment is rerun
   posterior_calibration.rs  whether those error bars cover the errors they claim to: truths
                  drawn from the prior, seeded noise, the posterior's mean by L-BFGS, its
                  errors along the start's eigenvectors and at the nodes, by noise level, with

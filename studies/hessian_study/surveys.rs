@@ -65,6 +65,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::shared::{out_dir, percent, write_map};
 use rayon::prelude::*;
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
@@ -82,6 +83,9 @@ use vibe_rations::simulation::Simulation;
 #[path = "../posterior/mod.rs"]
 mod posterior;
 use posterior::*;
+
+/// Where it writes, as `<this>/<case>` (`shared::out_dir`).
+const OUT: &str = "out/surveys";
 
 const H: f64 = 10.0;
 const LAYERS: usize = 20;
@@ -558,15 +562,6 @@ fn scores(s: &Setup, r: &[f64], a: &[f64], within: f64) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-fn out_dir(case: &str) -> PathBuf {
-    let base = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("out/surveys"));
-    let dir = base.join(case);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn mkdir(dir: &Path) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     dir.to_path_buf()
@@ -581,7 +576,7 @@ fn keep(i: usize) -> bool {
 /// `noise`, of data with that much noise ([`setup`]), the history's first line saying the
 /// misfit at the truth.
 fn invert(case: &str, survey: Survey, contrast: f64, noise: Option<f64>, family: Family) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let clock = Instant::now();
     let mut s = setup(survey, contrast, noise, family);
     let shots = s.inversion.shots().len();
@@ -682,7 +677,7 @@ fn medium(model: &Model, n: usize) -> [f64; 3] {
 /// included, where J differs from the background's. In (vp, vs, ρ) J is the identity and the
 /// products are those transmission's `_psf` takes, bit for bit.
 fn point_spread(case: &str, survey: Survey) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let clock = Instant::now();
     let s = setup(survey, CONTRAST, None, Family::Velocities);
     let (cx, cz) = survey.centre();
@@ -843,25 +838,11 @@ fn data_weight(survey: Survey, eta: f64) -> f64 {
     survey.receiver_count() as f64 * 2.0 * BAND * survey.duration() / (eta * eta)
 }
 
-/// Writes one parameter's part of the unknowns `v` as a map on the interior grid, NaN off
-/// the free nodes.
-fn write_map(dir: &Path, name: &str, prior: &Prior, v: &[f64]) {
-    let mut field = vec![f32::NAN; prior.nx * prior.nz];
-    for (&n, &v) in prior.nodes.iter().zip(v) {
-        field[n] = v as f32;
-    }
-    npy::write(&dir.join(name), &[prior.nz, prior.nx], &field).unwrap();
-}
-
-fn percent(eta: f64) -> String {
-    format!("{}", (eta * 100.0).round())
-}
-
 /// `hessian_posterior`'s `posterior` for the disk truth, at the start or after 200 iterations
 /// of L-BFGS; with `noise`, of data with that much noise, so that the actual error can be set
 /// beside the error bars at that level.
 fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let clock = Instant::now();
     let sigma = PRIOR_STD;
     let mut s = setup(survey, CONTRAST, noise, Family::Velocities);
@@ -972,7 +953,13 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
     for (i, w) in w.iter().take(4).enumerate() {
         for (p, q) in PARAMETERS.iter().enumerate() {
             let name = format!("eigen-{}-{}.npy", i + 1, q.name());
-            write_map(&dir, &name, &prior, &w[p * nn..(p + 1) * nn]);
+            write_map(
+                &dir,
+                &name,
+                (prior.nx, prior.nz),
+                &prior.nodes,
+                &w[p * nn..(p + 1) * nn],
+            );
         }
     }
 
@@ -985,7 +972,13 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
     if at_final {
         for (p, q) in PARAMETERS.iter().enumerate() {
             let name = format!("error-{}.npy", q.name());
-            write_map(&dir, &name, &prior, &error[p * nn..(p + 1) * nn]);
+            write_map(
+                &dir,
+                &name,
+                (prior.nx, prior.nz),
+                &prior.nodes,
+                &error[p * nn..(p + 1) * nn],
+            );
         }
     }
     let target: Vec<bool> = prior
@@ -1039,7 +1032,13 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
                 json!(mean(&|i| target[i])),
             );
             level.insert(format!("std_{}_free", q.name()), json!(mean(&|_| true)));
-            write_map(&dir, &format!("std-{tag}-{}.npy", q.name()), &prior, &ratio);
+            write_map(
+                &dir,
+                &format!("std-{tag}-{}.npy", q.name()),
+                (prior.nx, prior.nz),
+                &prior.nodes,
+                &ratio,
+            );
         }
         for (p, q) in [(0, 1), (0, 2), (1, 2)] {
             let corr: Vec<f64> = (0..nn)
@@ -1064,7 +1063,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
                 PARAMETERS[p].name(),
                 PARAMETERS[q].name()
             );
-            write_map(&dir, &file, &prior, &corr);
+            write_map(&dir, &file, (prior.nx, prior.nz), &prior.nodes, &corr);
         }
         if let Some(solved) = &resolutions {
             let (y, products, residual) = &solved[level_index];
@@ -1084,7 +1083,8 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
                 write_map(
                     &dir,
                     &format!("resolved-{tag}-{}.npy", q.name()),
-                    &prior,
+                    (prior.nx, prior.nz),
+                    &prior.nodes,
                     &scaled,
                 );
             }
@@ -1152,7 +1152,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
 /// the truth, its traces' largest velocity in each tenth of a second, to see the free surface's
 /// side layers drain without their plain damping.
 fn ring(case: &str, survey: Survey, seconds: f64) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let text = config(survey, Some(CONTRAST)).replacen(
         &format!("duration = {}", survey.duration()),
         &format!("duration = {seconds}"),
@@ -1286,7 +1286,7 @@ fn configurations() {
                 survey.receiver_count(),
                 cfg.grid.points
             );
-            let path = out_dir("configurations").join(format!(
+            let path = out_dir(OUT, "configurations").join(format!(
                 "{survey:?}-{}.toml",
                 contrast.map_or("start", |_| "truth")
             ));

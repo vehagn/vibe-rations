@@ -40,6 +40,8 @@ use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
 
+mod shared;
+
 /// Transmission against reflection on `hessian_disk`'s disk: surface, VSP and crosswell
 /// surveys, inverted and set beside their Hessians' blocks and posteriors
 /// (`studies/hessian_study/transmission.rs`, `just transmission <case>`).

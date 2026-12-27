@@ -35,15 +35,15 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
+use crate::shared::{out_dir, percent, write_map};
 use rayon::prelude::*;
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
-use vibe_rations::npy;
 use vibe_rations::simulation::Simulation;
 
 // transmission.rs and surveys.rs load the same file, privately.
@@ -51,6 +51,9 @@ use vibe_rations::simulation::Simulation;
 #[path = "../posterior/mod.rs"]
 mod posterior;
 use posterior::*;
+
+/// Where it writes, as `<this>/<case>` (`shared::out_dir`).
+const OUT: &str = "out/loh1-seabed";
 
 const H: f64 = 50.0;
 const LAYERS: usize = 20;
@@ -253,30 +256,8 @@ fn data_weight(water: Water, eta: f64) -> f64 {
     receivers() as f64 * 2.0 * BAND * water.duration() / (eta * eta)
 }
 
-fn out_dir(case: &str) -> PathBuf {
-    let base = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("out/loh1-seabed"));
-    let dir = base.join(case);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// One parameter's part of `v` as a map on the interior grid, NaN off the free nodes.
-fn write_map(dir: &Path, name: &str, prior: &Prior, v: &[f64]) {
-    let mut field = vec![f32::NAN; prior.nx * prior.nz];
-    for (&n, &v) in prior.nodes.iter().zip(v) {
-        field[n] = v as f32;
-    }
-    npy::write(&dir.join(name), &[prior.nz, prior.nx], &field).unwrap();
-}
-
-fn percent(eta: f64) -> String {
-    format!("{}", (eta * 100.0).round())
-}
-
 fn true_model(case: &str, water: Water, seed: u64) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let clock = Instant::now();
     let (inversion, model) = setup(water);
     let free = inversion.free();
@@ -357,7 +338,13 @@ fn true_model(case: &str, water: Water, seed: u64) {
     for (i, w) in w.iter().take(4).enumerate() {
         for (p, q) in PARAMETERS.iter().enumerate() {
             let name = format!("eigen-{}-{}.npy", i + 1, q.name());
-            write_map(&dir, &name, &prior, &w[p * nn..(p + 1) * nn]);
+            write_map(
+                &dir,
+                &name,
+                (prior.nx, prior.nz),
+                &prior.nodes,
+                &w[p * nn..(p + 1) * nn],
+            );
         }
     }
 
@@ -495,7 +482,7 @@ fn true_model(case: &str, water: Water, seed: u64) {
                         PARAMETERS[*p].name(),
                         image.name()
                     );
-                    write_map(&dir, &name, &prior, &scaled);
+                    write_map(&dir, &name, (prior.nx, prior.nz), &prior.nodes, &scaled);
                 }
             }
         }
@@ -513,7 +500,8 @@ fn true_model(case: &str, water: Water, seed: u64) {
                 write_map(
                     &dir,
                     &format!("std-{tag}-{}.npy", q.name()),
-                    &prior,
+                    (prior.nx, prior.nz),
+                    &prior.nodes,
                     &ratio[p * nn..(p + 1) * nn],
                 );
             }
@@ -523,7 +511,7 @@ fn true_model(case: &str, water: Water, seed: u64) {
                     PARAMETERS[p].name(),
                     PARAMETERS[q].name()
                 );
-                write_map(&dir, &name, &prior, &corr[k]);
+                write_map(&dir, &name, (prior.nx, prior.nz), &prior.nodes, &corr[k]);
             }
         }
         println!("η {tag}%: {}", serde_json::Value::Object(level.clone()));
@@ -541,7 +529,7 @@ fn true_model(case: &str, water: Water, seed: u64) {
 /// A run of `seconds` from the middle shot, its largest velocity anywhere in each tenth of a
 /// second.
 fn ring(case: &str, water: Water, seconds: f64) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let mut cfg = Config::from_toml(&config(water)).unwrap();
     cfg.time.duration = seconds;
     let middle = cfg.sources.len() / 2;
