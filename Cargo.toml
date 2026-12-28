@@ -139,7 +139,7 @@ test = false
 [[test]]
 name = "long_offset_posterior"
 path = "studies/long_offset_posterior.rs"
-test = false
+test = true
 
 [[test]]
 name = "staircase"

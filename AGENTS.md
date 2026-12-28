@@ -300,8 +300,8 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  root (`cargo test --release --test <study> <case> -- --ignored`, or a `just`
                  recipe), each a test target in Cargo.toml; `cargo test` builds only those
                  with checks of their own (`test = true`: analytic_inversion,
-                 gradient_accuracy, hessian_posterior, marmousi2_study,
-                 posterior_calibration, staircase)
+                 gradient_accuracy, hessian_posterior, long_offset_posterior,
+                 marmousi2_study, posterior_calibration, staircase)
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids, the free surface's
                  excess by frequency and depth, and the Born run and the Hessian against
                  Lamb's problem (ignored; `just accuracy`; the last is the report's
