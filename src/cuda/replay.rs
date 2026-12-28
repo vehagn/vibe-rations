@@ -15,16 +15,16 @@
 use anyhow::{Result, bail, ensure};
 
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, Terms, bytes, bytes_mut};
-use crate::adjoint::Adjoint;
+use crate::adjoint::{Adjoint, Keeping};
 use crate::gradient::{
-    Gradient, LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
-    curved_loss_at, losses_to_nodes, reconstruction_segment, relaxed_to_nodes, residuals_of,
-    to_nodes, weight,
+    LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
+    curved_loss_at, reconstruction_segment, residuals_of, sums_to_nodes, to_nodes, weight,
 };
+use crate::medium::Medium;
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
 use crate::simulation::Simulation;
-use crate::solver::{Field, PointOp, State, StrainOp};
+use crate::solver::{Field, PointOp, Relaxation, State, StrainOp};
 
 /// [`crate::gradient::gradient`] on `device`: runs `sim` (fresh, at step 0) forward with a
 /// checkpoint every `checkpoint_every` steps (by default [`checkpoint_interval`]'s), hands the
@@ -178,7 +178,11 @@ fn rebuild<D: Device>(
     forward.download(&mut sim.solver)?;
     let (misfit, residuals) = residuals_of(sim, adjoint_source)?;
     let pressure = PressureResiduals::new(sim, &residuals);
-    let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
+    let back = adjoint_run(
+        &device,
+        Medium::Elastic(&Adjoint::new(sim, residuals)?),
+        steps,
+    )?;
     // One slot: the velocities after the step being taken back.
     let mut c = Correlations::new(device, back, pressure, steps, 1, None)?;
     c.add_pressure(steps)?;
@@ -234,8 +238,6 @@ pub(super) struct Replayed<D: Device> {
     pub(super) run: Run,
     /// The correlations' sums the gradient came from.
     pub(super) sums: Sums,
-    /// Those for 1/Q in a medium that attenuates, else empty.
-    pub(super) losses: Losses,
     /// The forward run on the device, as the last replay left it.
     pub(super) forward: GpuSolver<Shared<D>>,
     /// Per step and position asked for, as `hessian_block` keeps them on the CPU: the
@@ -247,9 +249,17 @@ pub(super) struct Replayed<D: Device> {
     /// adjoint run's as kept, the forward run's with the velocities after each step rather
     /// than their change.
     pub(super) kept_at: [u64; 2],
-    /// In a medium that attenuates, what the CPU keeps besides, and where the device holds
-    /// its two runs' rows, six values a position for each step.
-    pub(super) lossy: Option<(Lossy, [u64; 2])>,
+    /// What a medium that attenuates has besides.
+    pub(super) medium: Medium<(), LossyReplayed>,
+}
+
+/// What [`Replayed`] has besides in a medium that attenuates: the sums for 1/Q, what the
+/// CPU keeps besides at the positions, and where the device holds its two runs' rows there,
+/// six values a position for each step (nothing, and 0, where none were asked for).
+pub(super) struct LossyReplayed {
+    pub(super) losses: Losses,
+    pub(super) kept: Lossy,
+    pub(super) rows: [u64; 2],
 }
 
 /// [`gradient`], keeping the values at the padded positions `points` for every step.
@@ -292,17 +302,27 @@ pub(super) fn replay<D: Device>(
     // The adjoint run, from the state Adjoint::new starts it in. In a medium that attenuates
     // it keeps what its relaxations make of its strain, the last pressure residuals' share
     // in it from the start, as on the CPU.
-    let adjoint = match relaxing {
-        Some(_) => Adjoint::keeping(sim, residuals)?,
-        None => Adjoint::new(sim, residuals)?,
-    };
-    let back = adjoint_run(&device, &adjoint, steps)?;
+    let adjoint = Adjoint::in_medium(sim, residuals)?;
+    let back = adjoint_run(&device, adjoint.as_ref(), steps)?;
+    // On the host, while the adjoint run is set up: the run, the checkpoints, the pressure
+    // residuals and the adjoint run as it starts, the solver it is uploaded from among them,
+    // with a copy of what its relaxations keep, interleaved for the device.
+    let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
+    let setting_up = sim.memory_bytes()
+        + held
+        + pressure.memory_bytes()
+        + adjoint.run().memory_bytes()
+        + adjoint
+            .as_ref()
+            .lossy()
+            .map_or(0, |a| a.kept().memory_bytes());
     // Where values are kept at positions in a medium that attenuates: where each lies among
     // the interior nodes, as the mechanisms' memory is stored, and what the second
     // derivative of the adjoint strain's relaxations with respect to 1/Q is made of at the
     // run's start, the last pressure residuals' share (`Correlator::keep_at` on the CPU).
-    let lossy_start = match &adjoint.relaxed {
-        Some(relaxed) if !points.is_empty() => {
+    let lossy_start = match &adjoint {
+        Medium::Lossy(adjoint) if !points.is_empty() => {
+            let (relaxation, relaxed) = (adjoint.relaxation(), adjoint.kept());
             let [hx, hy, hz] = g.halos();
             let [_, sy, sz] = g.strides();
             let at: Vec<usize> = points
@@ -313,7 +333,10 @@ pub(super) fn replay<D: Device>(
                 .iter()
                 .zip(&at)
                 .map(|(&p, &at)| {
-                    LOSSY.map(|c| curved_loss_at(&adjoint.solver, c, p, at, relaxed.strain[c][p]))
+                    LOSSY.map(|c| {
+                        let strain = relaxed.strain[c][p];
+                        curved_loss_at(&adjoint.solver, relaxation, c, p, at, strain)
+                    })
                 })
                 .collect();
             Some((at, curving))
@@ -357,10 +380,10 @@ pub(super) fn replay<D: Device>(
                     }
                 }
             }
-            let lossy = match (&k.lossy, lossy_start) {
-                (Some(l), Some((_, curving))) => {
+            let lossy = match (sim.solver.medium(), &k.lossy, lossy_start) {
+                (Medium::Lossy(medium), Some(l), Some((_, curving))) => {
                     let rows = l.fetch(&mut c.device, steps * np)?;
-                    let curved = curved(sim, points, &adjoint, &rows, curving);
+                    let curved = curved(sim, medium.relaxation, points, &adjoint, &rows, curving);
                     let [forward_lost, adjoint_lost] = rows.losses;
                     let lossy = Lossy {
                         kept: [forward_lost, adjoint_lost],
@@ -375,32 +398,38 @@ pub(super) fn replay<D: Device>(
         None => ([Vec::new(), Vec::new()], None),
     };
     let (sums, losses, illumination) = c.finish()?;
-    // On the host: the run, the checkpoints and the sums.
-    let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
-    let memory_bytes =
-        sim.memory_bytes() + held + 64 * len + 40 * losses.len() + 8 * illumination.len();
+    // On the host at the end: the run, the checkpoints and the sums; or more, as the adjoint
+    // run was set up.
+    let lost = losses.as_ref().lossy();
+    let memory_bytes = setting_up.max(
+        sim.memory_bytes()
+            + held
+            + std::mem::size_of_val(sums.as_slice())
+            + lost.map_or(0, |l| std::mem::size_of_val(l.as_slice()))
+            + std::mem::size_of_val(illumination.as_slice()),
+    );
     let run = Run {
-        gradient: match relaxing {
-            Some(_) => Gradient {
-                loss: Some(losses_to_nodes(&sim.solver, &sums, &losses)),
-                ..relaxed_to_nodes(&sim.solver, &sums, &losses)
-            },
-            None => to_nodes(&sim.solver, &sums),
-        },
+        gradient: sums_to_nodes(&sim.solver, &sums, losses.as_ref().map(|_| (), |l| l)),
         misfit,
         checkpoint_every: every,
         memory_bytes,
         illumination,
         strategy: Strategy::Checkpoints { every: Some(every) },
     };
+    let medium = losses.map(
+        |()| (),
+        |losses| {
+            let (kept, rows) = lossy.unwrap_or_default();
+            LossyReplayed { losses, kept, rows }
+        },
+    );
     Ok(Replayed {
         run,
         sums,
-        losses,
         forward,
         kept,
         kept_at,
-        lossy,
+        medium,
     })
 }
 
@@ -414,13 +443,13 @@ pub(super) fn replay<D: Device>(
 /// since nothing touches them between a step's stresses and the next step's correlations.
 fn curved(
     sim: &Simulation,
+    relaxation: &Relaxation,
     points: &[usize],
     adjoint: &[[f32; 9]],
     rows: &LossyRows,
     mut curving: Vec<[f32; 6]>,
 ) -> Vec<[f64; 5]> {
     let solver = &sim.solver;
-    let relaxation = solver.relaxation().expect("a medium that attenuates");
     // Each strain's modulus's 1/Q, in the order of LOSSY.
     let lost = [
         &relaxation.bulk,
@@ -803,9 +832,13 @@ impl<D: Device> replay::Back for Segments<D> {
 /// [`Adjoint::injections`] lists them, zeros skipped.
 pub(super) fn adjoint_run<D: Device>(
     device: &Shared<D>,
-    adjoint: &Adjoint,
+    run: Medium<&Adjoint, &Keeping>,
     steps: usize,
 ) -> Result<GpuSolver<Shared<D>>> {
+    let adjoint = match run {
+        Medium::Elastic(adjoint) => adjoint,
+        Medium::Lossy(keeping) => keeping,
+    };
     let mut back = GpuSolver::new(device.clone(), &adjoint.solver)?;
     let ([velocity, stress], values) = adjoint.injections();
     let columns = velocity.len() + stress.len();
@@ -820,8 +853,8 @@ pub(super) fn adjoint_run<D: Device>(
     if !strains.is_empty() {
         back.attach_strains(&strains)?;
     }
-    if let Some(relaxed) = &adjoint.relaxed {
-        back.keep(relaxed)?;
+    if let Medium::Lossy(run) = run {
+        back.keep(run.kept())?;
     }
     Ok(back)
 }
@@ -962,14 +995,17 @@ impl<D: Device> Correlations<D> {
 
     /// The sums, those for 1/Q in a medium that attenuates (else none), and the
     /// illumination.
-    fn finish(mut self) -> Result<(Sums, Losses, Vec<f64>)> {
+    fn finish(mut self) -> Result<(Sums, Medium<(), Losses>, Vec<f64>)> {
         let mut sums: Sums = vec![[0.0; 8]; self.len];
         self.device.download(self.args.sums, bytes_mut(&mut sums))?;
-        let mut losses: Losses = vec![[0.0; 5]; if self.relaxing { self.len } else { 0 }];
-        if self.relaxing {
+        let losses = if self.relaxing {
+            let mut losses: Losses = vec![[0.0; 5]; self.len];
             self.device
                 .download(self.args.lost, bytes_mut(&mut losses))?;
-        }
+            Medium::Lossy(losses)
+        } else {
+            Medium::Elastic(())
+        };
         let mut illumination = vec![0.0f64; self.interior];
         self.device
             .download(self.args.lit, bytes_mut(&mut illumination))?;

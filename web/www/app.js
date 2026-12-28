@@ -506,7 +506,8 @@ const on = {
   },
   /// The first Run of a configuration on the server has made its run and started it: the run
   /// the page is on from now on, with the server's info, which may count other steps than the
-  /// plan where spheres hide a layer (AGENTS.md, "The model before Run is planned on the page").
+  /// plan where spheres hide a layer (docs/notes/page-forms.md, "The model before Run is
+  /// planned on the page").
   started({ id, info }) {
     state.runId = state.listed = id;
     setInfo(info);

@@ -1,0 +1,48 @@
+{
+  "experiment": "verification/lamb-hessian",
+  "title": "The Born run and the Hessian against Lamb's problem",
+  "tier": "study",
+  "commit": "a28a4bf48124e7406d370929963f387ff520447d",
+  "commit_date": "2026-12-22T08:24:14+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924",
+    "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
+    "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/lamb-hessian.toml": "69644f34aebb9660ece62bc70582c5a88d541ace",
+    "studies/accuracy.rs": "e81fbf52801e913af0c6cce3c7d0fea8a228d1bc",
+    "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863"
+  },
+  "date": "2026-12-22T08:49:13Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v4990"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test accuracy hessian_against_lambs_problem -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 1054.5
+    }
+  ],
+  "seconds": 1054.5,
+  "files": {
+    "hessian.csv": {
+      "bytes": 1306,
+      "sha256": "646d1f9ca4902e158d6f438216f2ecc09d7d8a569dd3acef46b047ece81a3ff0"
+    },
+    "traces.csv": {
+      "bytes": 764,
+      "sha256": "85f775088a84e254c81c789afdd45a8a29b01096d975f5ae000e7a5b712966c5"
+    },
+    "values.json": {
+      "bytes": 2834,
+      "sha256": "564322a38aa877018a87a0faf8e657b1ee7c7e262bf0ba0a1cf20829e3b3d600"
+    }
+  }
+}

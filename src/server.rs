@@ -36,7 +36,8 @@
 //!                                         few of each kind on each device, in 2D and
 //!                                         in 3D (machine::Ran), kept in
 //!                                         DATA/speeds.json
-//! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
+//! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory);
+//!                                         413 over CONFIG_LIMIT, 16 MiB
 //! POST   /api/plan                        body: TOML, or multipart/form-data with the TOML in
 //!                                         a part named config and each model file in a part
 //!                                         named as the TOML names it → its plan, allocating
@@ -44,10 +45,11 @@
 //!                                         413 over PLAN_LIMIT, 1 GiB
 //! GET    /api/runs                        every run's status, newest first
 //! POST   /api/runs?name=N&kind=K&key=Y    body: TOML → a new run (K: run, the default, or
-//!                                         inversion); `needs` lists files to upload. With
-//!                                         a key of the client's (1 to 64 letters, digits,
-//!                                         - or _), the run that key made while it is kept,
-//!                                         as it is: sent again, no second run
+//!                                         inversion); `needs` lists files to upload; 413
+//!                                         over CONFIG_LIMIT. With a key of the client's (1
+//!                                         to 64 letters, digits, - or _), the run that key
+//!                                         made while it is kept, as it is: sent again, no
+//!                                         second run
 //! GET    /api/runs/ID                     its status
 //! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml),
 //!                                         its length declared (Content-Length; 411
@@ -135,7 +137,7 @@ use http::{
 };
 use status::now;
 
-pub use form::PLAN_LIMIT;
+pub use form::{CONFIG_LIMIT, PLAN_LIMIT};
 pub use status::{Forget, Kind, Phase, Status};
 
 /// The file an inversion's true model comes in.
@@ -414,6 +416,44 @@ struct Server {
     /// run is kept ([`create_keyed`]). Held while such a run is made, so that two tries with
     /// one key make one run.
     keys: Mutex<BTreeMap<String, String>>,
+    /// Memory promised to set-ups under way, which the system doesn't count as taken yet.
+    reserved: Reserved,
+}
+
+/// Memory promised to the set-ups under way ([`start`]), from the check that a run fits until
+/// it has allocated what it needs: two starts at once each saw the memory the other was about
+/// to take as free, and both set up.
+#[derive(Default)]
+struct Reserved(Mutex<u64>);
+
+impl Reserved {
+    /// Promises `need` bytes of `free`, the memory the system says is available, unless the
+    /// set-ups under way were promised too much of it already, and then gives what is left.
+    /// The promise lasts as long as what it returns.
+    fn take(&self, need: u64, free: u64) -> Result<Promise<'_>, u64> {
+        let mut held = lock(&self.0);
+        let left = free.saturating_sub(*held);
+        if need > left {
+            return Err(left);
+        }
+        *held += need;
+        Ok(Promise {
+            reserved: self,
+            bytes: need,
+        })
+    }
+}
+
+/// Memory [`Reserved::take`] promised, given back when dropped.
+struct Promise<'a> {
+    reserved: &'a Reserved,
+    bytes: u64,
+}
+
+impl Drop for Promise<'_> {
+    fn drop(&mut self) {
+        *lock(&self.reserved.0) -= self.bytes;
+    }
 }
 
 /// Serves until the process is stopped.
@@ -443,6 +483,7 @@ pub fn serve(opts: Options) -> Result<()> {
         load: Arc::default(),
         guard: Guard::new(&[&opts.listen, &bound], opts.allow),
         keys: Mutex::default(),
+        reserved: Reserved::default(),
     });
     // Bound to every address (0.0.0.0 or [::], as in its container), it is reached here at
     // the loopback address: a client sends the address it was given as its Host, and the
@@ -1226,7 +1267,9 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
     Ok(sh.status())
 }
 
-/// Sets a run up, if it fits in the memory available, and runs it or holds it at step 0.
+/// Sets a run up, if it fits in the memory available and not promised to another set-up
+/// under way, and runs it or holds it at step 0. An inversion allocates as it goes, beyond
+/// what its set-up takes, which no check here can see.
 fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error> {
     // Held throughout, so two starts can't both set it up.
     let mut st = run.state();
@@ -1249,18 +1292,23 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let cfg = run.config()?;
     let kind = run.shared().status.kind;
     let need = kind.estimate(&cfg, &run.dir)?.peak;
-    if let Some(mut free) = memory::available() {
-        if need > free {
-            free += evict(server, run, need - free);
-        }
-        if need > free {
-            let [need, free] = memory::human_pair(need, free);
-            return Err(Error(
-                507,
-                format!("the run needs {need} and only {free} is available"),
-            ));
-        }
-    }
+    // Held until the set-up has allocated, when the system counts it.
+    let _promise = match memory::available() {
+        None => None,
+        Some(free) => Some(match server.reserved.take(need, free) {
+            Ok(promise) => promise,
+            Err(left) => {
+                let freed = evict(server, run, need - left);
+                server.reserved.take(need, free + freed).map_err(|left| {
+                    let [need, left] = memory::human_pair(need, left);
+                    Error(
+                        507,
+                        format!("the run needs {need} and only {left} is available"),
+                    )
+                })?
+            }
+        }),
+    };
     if kind == Kind::Inversion {
         return start_inversion(
             run,
@@ -1449,6 +1497,26 @@ mod tests {
     use super::status::tests::status;
     use super::*;
     use crate::image::Map;
+
+    /// Set-ups under way are promised memory until they have allocated it: a second start
+    /// that would fit only in what the first was promised is refused, and fits once that
+    /// promise is given back.
+    #[test]
+    fn a_set_up_under_way_keeps_its_memory() {
+        let reserved = Reserved::default();
+        let first = reserved.take(6, 10).unwrap();
+        assert_eq!(reserved.take(6, 10).err(), Some(4));
+        let second = reserved.take(4, 10).unwrap();
+        assert_eq!(reserved.take(1, 10).err(), Some(0));
+        drop(first);
+        assert_eq!(reserved.take(7, 10).err(), Some(6));
+        drop(second);
+        let third = reserved.take(10, 10).unwrap();
+        // The system's count can fall below what was promised: nothing is left, not less.
+        assert_eq!(reserved.take(1, 4).err(), Some(0));
+        drop(third);
+        assert_eq!(*lock(&reserved.0), 0);
+    }
 
     /// A run's id is drawn again while a run has it, and making its directory is what takes
     /// it: two runs never share one, however their digits fall.

@@ -51,6 +51,7 @@ Then, in the container:
 | `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed"); `--slabs N` splits the grid along x into slabs stepped side by side, the same traces bit for bit (a prototype) |
 | `just gradient <config> <observed>` | The misfit gradient for $v_p$, $v_s$ and $\rho$ against traces in `<observed>` |
 | `just invert <config>` | Inverts observed traces for the model with L-BFGS, as `[inversion]` says |
+| `just gathers <manifest> --out <dir>` | Turns ocean-bottom receiver gathers (SEG-Y) into an inversion's shots by reciprocity (see "Ocean-bottom data") |
 | `just web` | Builds the web app into `web/dist` |
 | `just mac` | Builds the command line for macOS on Apple silicon into `out/mac/vibe-rations` |
 
@@ -93,8 +94,8 @@ opened in your editor to tidy. It then pushes both. The Publish workflow
 the [GitHub release](https://github.com/vehagn/vibe-rations/releases) from the notes once
 both are there. A version with a suffix, such as `1.0.0-rc.1`, is a pre-release.
 
-Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
-notes behind the numerics, and `.claude/skills/` has task guides.
+Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions,
+[docs/notes](docs/notes) the notes behind the numerics, and `.claude/skills/` has task guides.
 
 ## Web app
 
@@ -331,7 +332,7 @@ The configuration's TOML is the whole story, and four tabs work on it:
   truth as two files with the same time step, layers and coefficients, and the commands that
   make the observed traces from the truth and invert them (`run --shots`, then `invert`),
   which give what the page gives.
-  The steps, times and memory come from `settings.rs` (`commands`, `script`,
+  The steps, times and memory come from `web/src/settings/` (`commands`, `script`,
   `estimate_time`), natively tested: the page only shows them.
 
 ```bash
@@ -344,7 +345,8 @@ headers (`--plain` without the isolation ones). The page has tests of its own, o
 dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
 what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
 Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
-then `playwright install chromium`), checking threads, a run, a pause, its replay, errors,
+then `playwright install chromium`); `just web-check` type-checks the page's files marked
+`// @ts-check` with TypeScript's compiler (`npm install --global typescript@6.0.3`). The tests check threads, a run, a pause, its replay, errors,
 the commands, a phone's width, the list of examples and every example, and what has gone wrong before (quick presses, a solver
 that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
 the page or the solver changes.
@@ -409,7 +411,7 @@ surface.
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`; a volume is written as `.npy` alone), `clip` (the PNGs' colour limit; by default each snapshot's 99.5th percentile of its magnitudes) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`, and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`; `ip`, `is` or `lambda`, `mu` in place of `vp`, `vs`; and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `fixed_fluids` (hold it wherever the start is fluid, however deep the water), `source_taper` (taper the update to nothing within that many metres of each source, a factor $\sin^2(\pi d / 2r)$ on the preconditioner), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho`, `qp`, `qs` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
@@ -540,6 +542,19 @@ same misfits, steps and models bit for bit. Shortened, it cost a gradient run wh
 forward run would have done, and the searches after it start with a forward run again until
 such a step is taken whole. A stage's first step, the gradient scaled to `initial_step`, is
 a guess and is tried with a forward run.
+
+The unknowns are each parameter's relative change, $m/m_0 - 1$, at its free nodes. In place
+of $v_p$ and $v_s$ they can be the impedances, $I_p = \rho v_p$ and $I_s = \rho v_s$
+(`parameters = ["ip", "is", "rho"]`), or the Lamé parameters (`["lambda", "mu", "rho"]`),
+with $\rho$ or without it. The model is still $v_p$, $v_s$ and $\rho$, changed at each node
+as the parametrisation says, and the gradient and the Hessian's products are taken through
+that change of variables, the full products with its second derivatives applied to the
+gradient (`src/parametrisation.rs`). The misfit is the same function of the model, but
+L-BFGS takes other steps: its first guess at the Hessian is a multiple of the identity in
+whichever unknowns it is given. The bounds stay in $v_p$, $v_s$ and $\rho$ (`vp_range`,
+`vs_range`, `rho_range`, and $\lambda \ge 0$), and `[inversion.scale]` takes `ip`, `is`,
+`lambda` and `mu`. One parametrisation at a time, both of its speeds, and the quality
+factors only beside $v_p$, $v_s$ and $\rho$.
 
 The misfit is `l2` by default: half the squared differences, each component weighted by
 1/(its observed energy) with `balance`. `traveltime` measures each trace's cross-correlation
@@ -1128,9 +1143,13 @@ threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25
 and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the
 command line, about 12 s on the web page, which draws it as it goes).
 
-`extrude` reads a 2D section as SEG-Y (IBM or IEEE floats), averages it over each node's
+`extrude` reads a 2D section as SEG-Y (IBM or IEEE floats) or as Seismic Unix files (`.su`,
+SEG-Y's traces without its file headers, as GO_3D_OBS's), averages it over each node's
 cell (density arithmetically, $\rho v_p^2$ and $\rho v_s^2$ harmonically, the long-wave
-averages across fine layers of Backus 1962; a node is fluid when most of its cell is),
+averages across fine layers of Backus 1962; a node is fluid when most of its cell is, and a
+solid node whose water would leave $v_p$ under $\sqrt{4/3}\,v_s$, as at a hard seabed, takes
+its rock's averages alone), with `--qp` and `--qs` the quality factors too ($1/Q$ averaged
+with the compliances as weights, as the solver averages it at an interface),
 optionally smooths the solid part for a starting model (its speeds, or with `--slowness` its
 slownesses, which keeps a thin slow layer slow), optionally caps Poisson's ratio first
 (`--max-poisson 0.25`, as the published elastic inversions of Marmousi2 did), and writes
@@ -1184,6 +1203,106 @@ brings that back, at the cost of moving $v_s$ further away at 1–1.5 km: nothin
 $v_s$ below 1 km. Every choice here (the mute line, the stages, which variant does best) was
 made on this part against its own true model, and the held-out western 6 km hasn't been run
 yet. The research log ("Marmousi2" and the entries after it) has the details.
+
+## Ocean-bottom data
+
+An ocean-bottom survey records every airgun shot at each seismometer (OBS) on the seabed:
+thousands of shots, tens of receivers, delivered as receiver gathers, a SEG-Y file an OBS and
+component, a trace a shot. An inversion steps a run a shot and needs the same receivers for
+every shot, so `vibe-rations gathers` turns the survey round by reciprocity (Aki & Richards
+2002, §2.3): each OBS a source, every airgun shot a receiver of pressure. A hydrophone's
+gather becomes an explosion at its OBS, a vertical geophone's a force down, a radial one's
+(rotated to the line) a force along it. The airgun's signature and the constants (the bulk
+moduli at the two ends, a geophone's polarity) are left to each source's wavelet until one is
+estimated from the data; `scale` multiplies a gather's traces.
+
+```bash
+just gathers obs/gathers.toml --out out/obs
+```
+
+```toml
+config = "line.toml"     # the run: grid, model, [time], [output] record_every; no sources or receivers
+wavelet = { kind = "ricker", frequency = 5.0 }  # each OBS's source, for now
+shot_key = "ffid"        # the header naming a trace's shot: "ffid" (bytes 9–12) or "source_point" (17–20)
+shift = 0.0              # seconds added to every trace's times
+# reduction_velocity = 8000.0   # undoes a reduced time scale, t − offset/v
+# shot_depth = 10.0      # in place of the headers' source depth
+
+[line]                   # the 2D section's line; left out, through the two OBS farthest apart
+from = [142.1, 38.2]     # longitude and latitude (or x and y in metres)
+to = [144.9, 38.6]
+origin = 5000.0          # the run's x where `from` lies
+units = "degrees"        # what the headers mean where they don't say (bytes 89–90 of 0); metres by default
+
+[[gather]]
+file = "obs/OBS01_hyd.sgy"
+component = "p"          # "p", "vz", or "vx" (radial, positive along the line)
+name = "OBS01"
+# position = [142.5, 38.4, 5600.0]  # in place of the headers': map coordinates, depth below the sea
+# shift = 0.0            # seconds, this gather's own
+# scale = 1.0
+```
+
+Positions come from the trace headers (bytes 73–88, scaled by bytes 71–72, in the units of
+bytes 89–90: metres, arc seconds, degrees, or degrees, minutes and seconds), depths from the
+receiver's elevation or water depth and the source's depth (bytes 41–68, scaled by 69–70).
+Points go on the line by their geodesic distances on WGS 84 (Vincenty 1975), and the command
+says how far off it each lies. The shots, ordered along the line, are every source's
+receivers, a shot at the mean of where its gathers put it. For each gather it writes
+`observed/shot-NNN/` as `invert` reads it: `p.npy` (shots × samples), `time.npy` (the run's
+labels for its samples) and `live.npy` (1 where the gather holds a trace for that shot, 0
+where it has none, or a dead or silent one), sampled at the run's times with a sinc under a
+Kaiser window (a 10 Hz Ricker wavelet from 2 ms to 0.5 ms within $4 \times 10^{-7}$ of its
+peak). Besides: `survey.toml`, the sources and receivers to append to the configuration, and
+`sources.csv` and `receivers.csv`, where each went. It reads SEG-Y rev 1 (Norris & Faichney
+2002) and rev 0, either byte order, IBM or IEEE floats or integers, and refuses a 3D grid and
+a configuration with sources or receivers of its own.
+
+Five airgun shots run the field's way round, written as SEG-Y gathers, read back and run the
+other way give the same traces to $1.6 \times 10^{-6}$ (hydrophone) and $2.8 \times 10^{-6}$
+(geophone) of the peak (`receiver_gathers_become_the_reciprocal_runs_shots`; the research
+log's "Ocean-bottom receiver gathers by reciprocity"). Three things to know:
+
+- **A hydrophone between nodes near the seabed breaks reciprocity**, by 12% of the peak 5 m
+  above it: its explosion spreads over water and rock, whose bulk moduli differ. Give it a
+  `position` (map coordinates and depth) that puts it on a node in the water; `gathers`
+  warns otherwise. A geophone may sit anywhere.
+- **In 2D the time-dispersion transform spreads a record's end over it**: run longer than
+  the window the data are compared over.
+- **Not yet for field data**: the misfit doesn't read `live.npy`, so L2 would fit zeros
+  where a gather has no trace; the wavelet isn't estimated; and an inversion holds every
+  shot's observed traces (`memory --invert` counts them), 10.5 GiB for 75 OBS of 2,500 shots,
+  60 s at 4 ms (`[output] record_every` thins them).
+
+**GO_3D_OBS** (Górszczyk & Operto 2021) stands in for field data until there are some: a
+visco-elastic model of a subduction zone, 175 km along dip, 100 km across and 30 km deep at
+25 m, with $v_p$, $v_s$, $\rho$, $Q_p$ and $Q_s$. `just go-3d-obs` fetches its 2D samples
+(five inlines 25 km apart, Seismic Unix files, 842 MB, checked against the authors' SHA-256
+sums) into `data/go_3d_obs/` and makes model files of its central inline in
+`examples/go_3d_obs/` (both git-ignored: the model is licensed CC BY-NC-SA 4.0, so neither
+it nor what is made of it is committed). The whole model is 132 GB a parameter and isn't
+fetched. `examples/go_3d_obs/line-true.toml` is an ocean-bottom line through that inline at
+50 m, the field's way turned round: 29 OBS 6 km apart (the Japan Trench line's spacing,
+Kakhkhorov et al. 2024), each an explosion on the last node of water above the seabed, and
+airgun shots every 200 m, 10 m down, as receivers of pressure; `line.toml` inverts its data
+for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held, and `elastic-true.toml` and
+`elastic.toml` are the same without $Q$, the stand-in to try first, on the GPUs;
+`elastic-shift.toml` fits the first arrivals' time shifts before L2, in windows that
+`windows.py` makes from the observed traces and the start's. What a 60 s record costs,
+from `vibe-rations plan` and `memory --invert` (29 shots, 856 receivers):
+
+| Grid | Highest frequency | With $Q$ | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
+|---|---|---|---|---|---|---|---|
+| 50 m | 2.0 Hz | no | $4.9 \times 10^{10}$ | 2.5 GiB rebuilt | 0.75 GiB rebuilt | 5.1 GiB | 7.1 GiB |
+| 50 m | 2.0 Hz | yes | $4.9 \times 10^{10}$ | 23 GiB | 12 GiB | 26 GiB | 12 GiB |
+| 25 m | 4.0 Hz | no | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
+| 25 m | 4.0 Hz | yes | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
+
+The gradients are the true model's, the inversions at 50 m `line.toml`'s from its start.
+The highest frequency is what 4.5 points per wavelength of the 445–474 m/s sediments under
+the seabed allow. A gradient with $Q$ replays checkpoints, since a step in a medium that
+attenuates can't be taken back; `invert --gpu` replays too unless `reconstruct = true`. One
+OBS's 60 s at 50 m with $Q$ takes about 10 minutes on four cloud cores (84 Mcell/s).
 
 ## Numerics
 
@@ -1610,7 +1729,7 @@ Planned next, following Fichtner (2011), ch. 7–11:
    (`[[inversion.mute]]`), fixed weights on observed and synthetic traces alike, keep the
    gradient exact ($8.7 \times 10^{-7}$ for muted, filtered L2; $2.6 \times 10^{-5}$ for
    windowed time shifts).
-6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion.rs`).
+6. **Optimisation** (L-BFGS and frequency continuation done: `src/inversion/`).
    Preconditioned L-BFGS (Nocedal 1980; Liu & Nocedal 1989) on relative model changes, with
    bounds and an Armijo line search; each source a shot; the illumination (Shin et al. 2001)
    as preconditioner. Frequency continuation (Bunks et al. 1995) in stages, each low-pass filtering observed and synthetic traces with a zero-phase

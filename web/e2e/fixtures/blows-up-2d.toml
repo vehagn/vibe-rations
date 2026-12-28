@@ -1,6 +1,6 @@
 # A run that blows up, slowly, for the page's energy sparkline (web/e2e/energy.test.mjs): a free
 # surface over a soft layer (vp/vs 3.3) with the side layers' plain damping off (pml_sponge = 0),
-# which grows in the corners where the layers meet the surface (AGENTS.md, "The CPML
+# which grows in the corners where the layers meet the surface (docs/notes/numerics.md, "The CPML
 # instability along a free surface"). Its largest velocity fades to about 0.3 m/s by 5 s,
 # then grows tenfold every 3 to 4 s, and is no longer finite at about 132 s.
 

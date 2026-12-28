@@ -340,6 +340,48 @@ fn refuses_plans_it_cannot_read_and_takes_large_ones() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A configuration sent alone, to make a run or estimate one, is refused (413) over
+/// [`server::CONFIG_LIMIT`] before it is sent, and (400) if it isn't UTF-8; nothing is set
+/// up, and the server answers on after them.
+#[test]
+fn refuses_configurations_it_will_not_hold() {
+    let dir = scratch("config-refused");
+    let server = Server::start(&dir.join("data"), None);
+    let len = server::CONFIG_LIMIT + 1;
+    for path in ["/api/runs", "/api/estimate"] {
+        for expect in ["", "Expect: 100-continue\r\n"] {
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\n\
+                 Content-Length: {len}\r\n{expect}\r\n"
+            );
+            let answer = raw_request(&server.url, &head);
+            assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+            assert!(answer.contains("a configuration may be"), "{answer}");
+        }
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut r = agent
+        .post(format!("{}/api/runs", server.url))
+        .send(&b"\xff\xfe[grid]"[..])
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 400);
+    let e: serde_json::Value =
+        serde_json::from_str(&r.body_mut().read_to_string().unwrap()).unwrap();
+    assert!(error(&e).contains("isn't UTF-8"), "{e}");
+    assert!(server.client().runs().unwrap().is_empty());
+    let r = agent
+        .post(format!("{}/api/runs", server.url))
+        .send(CONFIG)
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(server.client().runs().unwrap().len(), 1);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// `POST /api/plan` with `body` as `kind`: the status and the JSON answer.
 fn plan_request(server: &Server, body: Vec<u8>, kind: &str) -> (u16, serde_json::Value) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -609,7 +651,7 @@ fn says_it_is_a_server_whatever_its_page_holds() {
 /// a connection on a pool thread for as long as it stays open, waking an idle thread for each
 /// new one, and its pool counted a thread woken but not yet run as idle: a connection that
 /// came meanwhile was queued with a wake-up that reached nobody, and waited until another
-/// connection closed (AGENTS.md, Notes, "Remote runs"; `vendor/tiny_http`). A fresh server
+/// connection closed (`docs/notes/server.md`, "Remote runs"; `vendor/tiny_http`). A fresh server
 /// has four idle threads, so a burst of 16 on one is the case: without the fix, 47 and 52 of
 /// 60 bursts here left some unanswered (1 to 12 of 16); with it, every burst was answered
 /// within 16 ms alone, 22–55 ms in the whole suite (beside its simulations), and 94 ms

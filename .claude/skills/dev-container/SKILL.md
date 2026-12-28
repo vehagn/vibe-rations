@@ -11,8 +11,8 @@ All building, testing and running happens in the dev container defined in
 install a toolchain on the host. Tools the project needs go in `.devcontainer/Containerfile`.
 The one exception so far is the page's Node tests (`just web-test`, `just web-e2e`): they
 need Node 22 and Playwright, which the container hasn't got, so they run in CI, in a cloud
-container, or on a host where you choose to install those (AGENTS.md, Notes, "The page's
-tests").
+container, or on a host where you choose to install those (`docs/notes/page.md`, "The
+page's tests").
 
 ## Running things
 

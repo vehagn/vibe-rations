@@ -4595,7 +4595,8 @@ moves the Born data (0.83%). So in a full space the product is the analytic one 
 wavefields' error, and what is left is how the grid samples the model.
 
 **Against Lamb's problem** (`hessian_against_lambs_problem` in `studies/accuracy.rs`, `just
-accuracy hessian_against_lambs_problem`, 20 minutes). The survey of "The free surface against
+accuracy hessian_against_lambs_problem`, 20 minutes; since 2026-12-22 the report's experiment
+`verification/lamb-hessian`). The survey of "The free surface against
 Lamb's problem" (a vertical force on a Poisson solid, $v_z$ on the surface 150–330 m away),
 with the half-space's speeds ($v_p$ and $v_s$ together, so it stays a Poisson solid) and its
 density changed uniformly, every node and the layers' too. Pekeris's closed form gives the
@@ -9360,6 +9361,140 @@ built. Gullfaks's 2D sections go on a CPU, not a card.
 VIBE_RATIONS_REPORT_RAW=out/section-posterior-dense just section-posterior gullfaks_1500`,
 and likewise `gullfaks_750` and `gullfaks_2250` (10–21 h each on a CPU).
 
+## 2026-12-22 — Ocean-bottom receiver gathers by reciprocity
+
+**Question.** Paper 3 inverts ocean-bottom data: an OBS line records thousands of airgun
+shots at tens of seismometers, delivered as receiver gathers (a SEG-Y file an OBS and
+component, a trace a shot), as JAMSTEC's database and the group's Japan Trench line
+[@kakhkhorov2024] have them. An inversion steps a run a shot and needs the same receivers
+for every shot, so each OBS must become a source and every airgun shot a receiver of
+pressure [@aki2002, §2.3]. How exactly does the solver's discrete scheme keep reciprocity
+for the two pairs a gather needs (a hydrophone's pressure against an explosion, a
+geophone's velocity against a force), where must the OBS sit for it to hold, and can a
+reader take a gather through SEG-Y to an inversion's shot without losing it?
+
+**Method.** In the solver's conventions (z down, $p = -\operatorname{tr}\sigma/3$), with
+the airgun an explosion of moment rate $w$ at $A$ and the OBS at $B$: the hydrophone's
+$p_B = (K_B/K_A)\, p_A$ of an explosion $w$ at $B$, and a geophone's $v_i(B) = -p_A/K_A$ of
+a force $w$ along $i$ at $B$. Pairs of 2D runs on 201 × 81 nodes at 10 m (and 401 × 161 at
+5 m), water ($v_p$ 1500 m/s, $\rho$ 1030) to 300 m over rock (2500, 1200, 2100), a free
+surface, 1.2 s: the airgun at $x$ = 600 m, 10 m (or 100 m) deep, the OBS at $x$ = 1400 m,
+5 m above the seabed between nodes (295 m) or 20 m into the rock on a node (320 m). The
+velocities a run records at sample $m$ are of time $(m + \tfrac12)\Delta t$, the pressure of
+$(m + 1)\Delta t$ (the stresses'), so the geophone's pair is compared after an exact shift
+of half a sample (by FFT), over the first 0.8 of the record. Then end to end
+(`receiver_gathers_become_the_reciprocal_runs_shots`): five airgun shots run the field's
+way round, recorded every 2 ms by an OBS 50 m above the seabed, written as two SEG-Y
+gathers (positions in centimetres along a line at an angle on the map, shuffled), read by
+`vibe-rations gathers`'s code and resampled to the reciprocal run's 0.5 ms steps, against
+that run.
+
+**Results.** *The pairs in the scheme.* The geophone's holds wherever the OBS is: within
+$1.2$–$1.5 \times 10^{-5}$ of the peak at 295 m on 10 m (with and without the time-dispersion
+transform, the airgun at 10 or 100 m), $2.6 \times 10^{-5}$ on 5 m, $3.4 \times 10^{-5}$ at
+320 m. (A first comparison that aligned the half step by averaging two samples gave
+$3.1 \times 10^{-3}$ and $4.2 \times 10^{-4}$, falling with the step: the averaging's error,
+not the scheme's.) The hydrophone's holds where the bulk modulus is the same over the nodes
+each explosion spreads over: at 320 m on a node the best scale is 3.9236, $K_B/K_A$ of rock
+over water to five figures, and the traces agree to $1.1 \times 10^{-6}$; at 295 m between
+nodes the best scale is 0.676 and the traces still differ by 11.6% of the peak, as the
+explosion at $B$ spreads over water and rock (the seabed's nodes cell-averaged). *End to
+end*, first 5% for the farthest shot: its arrival came at 0.95 s of a 1 s record and the
+field's record ended there too, so the interpolation's kernel was cut short over the last
+16 samples; field records that run on past the run's, as a field's do, ended that. Then the
+traces agreed to $3.4 \times 10^{-5}$ (hydrophone) and $2.7 \times 10^{-5}$ (geophone), at a
+scale of 1.00002 for every trace: the resampling's ripple. A sinc under a Hann window
+reaching 16 samples changes a 10 Hz Ricker taken from 2 ms to 0.5 ms by $-3.5 \times
+10^{-5}$ in amplitude, the window's sidelobes reaching the pass band; under a Kaiser window
+the change is $3.2 \times 10^{-5}$ at $\beta = 8$, $3.1 \times 10^{-6}$ at 10, $7 \times
+10^{-8}$ at 12 and $-6 \times 10^{-8}$ at 14, the pass band narrowing from about 0.8 to 0.72
+of the cut-off. With $\beta = 12$ and each output divided by its weights' sum (a constant
+then passes exactly) the end-to-end traces agree to $1.6 \times 10^{-6}$ and $2.8 \times
+10^{-6}$ of the peak. With the time-dispersion transform on they agree to $2.5$–$5.2 \times
+10^{-4}$ for the four shots arriving before 0.8 s and 5–10% for the one at 0.95 s: in 2D the
+un-warp spreads a record's cut end over it [@koene2018], and the two runs end at different
+times.
+
+**Decision.** `vibe-rations gathers` (`src/gathers.rs`, on `src/segy.rs`) turns receiver
+gathers into shots this way: a hydrophone's gather an explosion at its OBS, a vertical
+geophone's a force down, a radial one's a force along the line, every airgun shot a receiver
+of pressure, the constants and the airgun's signature left to each source's wavelet. Points
+go on the line by their geodesic distances on WGS 84 [@vincenty1975]; traces are sampled at
+the run's times with the Kaiser window at $\beta = 12$. It warns when a hydrophone's OBS lies
+between nodes: give it a node in the water. Not done, and needed before field data:
+`live.npy` marks the shots a gather lacks or has dead, but the misfit doesn't read it, so
+L2 would fit zeros there; a source that is pressure's own transpose (a volume injection)
+would let a hydrophone sit on the seabed; the wavelet is still a Ricker or a Gaussian, not
+estimated from the data; and an inversion holds every shot's observed traces, 10.5 GiB for
+75 OBS of 2,500 shots, 60 s at 4 ms.
+
+**Reproduce.** `cargo test --release --test physics receiver_gathers -- --nocapture` (the
+end to end, 10 s), `cargo test --release --lib gathers` (the geodesic against Vincenty's
+Flinders Peak–Buninyong line, places along and across a line, coordinate units, the
+interpolator), `cargo test --release --test cli gathers` (the command). The pairs: run
+the configuration above with an explosion at the airgun recording `vz` and `p` at the OBS,
+then a force down and an explosion at the OBS recording `p` at the airgun.
+
+## 2026-12-22 — GO_3D_OBS: an ocean-bottom line to stand in for field data
+
+**Question.** Until the Japan Trench data come, can GO_3D_OBS [@gorszczyk2021] stand in for
+them, and what does a 2D ocean-bottom line through it cost the solver?
+
+**Method.** Its 2D samples (five inlines 25 km apart of $v_p$, $v_s$, $\rho$, $Q_p$ and $Q_s$,
+Seismic Unix files, 842 MB, their SHA-256 the authors' own) read by `extrude`, which now
+takes Seismic Unix files and the quality factors. The central inline (2001, $y = 50$ km),
+175 km along dip and 30 km deep at 25 m, averaged onto 50 m nodes and kept at 25 m. A line
+the field's way turned round: 29 OBS 6 km apart, as on the Japan Trench line
+[@kakhkhorov2024], each an explosion on the last node of water above the seabed, and 856
+airgun shots 200 m apart, 10 m down (our assumption), as receivers of pressure; a Ricker of
+0.8 Hz (1.6 Hz at 25 m), 60 s, the time error removed, the bottom layer's $\alpha$ at
+5 Hz; at 50 m the time step (2.6 ms), the layers' speed and the operator's band pinned alike
+in the true model and the start, so their traces share their sampling. Sized with `plan` and `memory --invert`; one OBS, over the trench under 7.9 km of
+water, run for 60 s at 50 m with $Q$ on four cloud cores.
+
+**Results.** *Averaging*: the first 50 m extrusion was refused, a node at the seabed coming
+out at $v_p$ 1581 m/s and $v_s$ 1369 m/s, a negative $\lambda$. The seabed is hard ($v_s/v_p$
+0.43 in the rock under the water): with a third of its cell water, the water's compliance
+lowers the node's P modulus while its S modulus is the rock's alone. 25 of the inline's
+2.1 M nodes are so; they now take the rock's averages alone, and only they, so Marmousi2's
+soft seabed and its files are unchanged. $1/Q$ is averaged with the compliances as weights,
+the loss of the harmonic mean of the complex moduli to first order and the solver's rule at
+an interface. No sample of GO_3D_OBS lets its bulk modulus amplify (the least margin
+$1/Q_p - \frac43 (v_s/v_p)^2/Q_s$ is $1.7 \times 10^{-3}$), but 1537 averaged nodes did,
+the water's $Q$ of 10000 diluting a seabed node's P loss while its S loss is the rock's;
+their $1/Q_p$ is raised to the shear part. At 50 m $v_s$ runs from 474 m/s, $Q_s$ from 11.5;
+at 25 m from 445 m/s and 10.8. *Cost*, 29 shots and 856 receivers, 60 s:
+
+| Grid | Highest frequency | $Q$ | Steps | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
+|---|---|---|---|---|---|---|---|---|
+| 50 m | 2.0 Hz | no | 23,077 | $4.9 \times 10^{10}$ | 2.5 GiB rebuilt | 0.75 GiB rebuilt | 5.1 GiB | 7.1 GiB |
+| 50 m | 2.0 Hz | yes | 23,077 | $4.9 \times 10^{10}$ | 23 GiB | 12 GiB | 26 GiB | 12 GiB |
+| 25 m | 4.0 Hz | no | 45,172 | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
+| 25 m | 4.0 Hz | yes | 45,305 | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
+
+The gradients' memory is the true model's, the inversions' at 50 m `line.toml`'s smoothed
+start's (a few percent apart). With the time error kept (the earlier sizing's layered
+stand-in) a run took 2.7 times the steps. *The run*, before the time step was pinned
+(2.66 ms, 22,566 steps): 571 s at 83 Mcell/s; the peak $|v|$ fell from $2.9 \times 10^{-4}$ m/s at
+5 s to $1.4 \times 10^{-5}$ at 58 s, with nothing growing in the layers.
+
+**Decision.** `just go-3d-obs` fetches and converts it (`examples/go_3d_obs/`, the data and
+model files git-ignored: CC BY-NC-SA 4.0); `line-true.toml` makes the stand-in's data,
+`line.toml` inverts them for $v_p$ and $v_s$ with $Q$ held; `elastic-true.toml` and
+`elastic.toml` are the same without $Q$. At 50 m an elastic stand-in fits the GTX 1080s
+(7.1 GiB replayed, 0.75 rebuilt); one with $Q$ fits only gauss's memory, on its CPU. The
+elastic stand-in goes first, on the cards, the run with $Q$ after (the coordinator's pick,
+22 Dec). Not chosen yet: the start (smoothed over 2 km, $v_s$ under the seabed starts at
+1116 m/s against 474, so the slow sediments' waves will skip cycles), mutes, stages, the
+misfit, and holding the water's $v_p$ below a seabed that isn't flat (`fixed_above` is a
+depth).
+
+**Reproduce.** `just go-3d-obs` (about 3 minutes after the download), then `vibe-rations
+plan` and `vibe-rations memory --invert` on the two configurations; the 25 m rows with
+`points = [7001, 1, 1201]`, `spacing = 25.0`, `pml_width = 40`, 25m/'s files and a 1.6 Hz
+Ricker, the elastic rows without `qp` and `qs`. The run: `line-true.toml` with the OBS at
+123 km alone.
+
 ## 2026-12-22 — The line search's first trial as the gradient run
 
 **Question.** An iteration of an inversion is a line search and the gradient where it ends.
@@ -9978,6 +10113,155 @@ out/overthrust-l2/observed-2d` and `vibe-rations invert examples/overthrust-l2/s
 For 3D, the same with `-3d` and `--gpu`, and `--worker` for a second card. `invert` keeps
 only the latest model, so a watcher copied each iteration's `vp.npy` for `vp_error.py`.
 
+## 2026-12-22 — The disk under a free surface and under water, and its coupling in three parametrisations
+
+**Question.** Paper 2 asks what decides how an elastic inversion couples its parameters and
+what error bars it can claim: the target, the survey or the parameters it is described by.
+On the disk the $v_s$–$\rho$ coupling of the Gauss–Newton Hessian was 0.59 from every side,
+0.84 from the top, 0.58 for the VSP and 0.09 for the crosswell (the transmission entry). Every
+one of those surveys had absorbing boundaries, where marine data have a free surface and
+water; and every one was in $v_p$, $v_s$ and $\rho$. How much of the coupling is the
+parametrisation's: in the impedances $(I_p, I_s, \rho)$ or the Lamé parameters
+$(\lambda, \mu, \rho)$, does density come apart?
+
+**Method.** Three pieces of code, then the disk's blocks again.
+(1) *Surveys* (`studies/hessian_study/surveys.rs`, `just surveys <case>`; a module of
+`hessian_study`, so the report's experiments stay current). The four absorbing surveys are
+transmission's configurations to the character (checked, so their runs are its runs bit for
+bit). `surface` is the top survey under a free surface 50 m above its line; `seabed` puts
+255 m of water (1500 m/s, 1000 kg/m³) under the free surface, explosions 10 m down, receivers
+on the first solid node (260 m), the disk's centre at 810 m, 555 m below the seabed. LOH.1
+under water (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`): the posterior
+study's 2D section of LOH.1 under 1025 m (`deep`) or 225 m (`shallow`) of water, explosions
+50 m down, receivers on the first solid node, the rock free. Both keep `pml_sponge = 0`: the
+side layers' plain damping reflects trapped waves (the LOH.1 entry), and every case drains
+without it, run on with no sources: the free surface to $6.5 \times 10^{-8}$ of its peak at
+6 s, the seabed to $2.6 \times 10^{-5}$ (falling by 0.46 every 0.6 s, the water's
+reverberation off a seabed that reflects about two thirds), LOH.1 under 1 km of water to
+$1.0 \times 10^{-3}$ at 20 s and under 225 m to $1.5 \times 10^{-4}$ by 10 s and
+$6.2 \times 10^{-5}$ at 80 s, slowly, but never growing.
+(2) *Noise* (`src/noise.rs`): Gaussian, band-limited by an eighth-order zero-phase
+Butterworth, its rms a level times each component's own in each shot, one SplitMix64 stream
+per shot, component and receiver through `crate::maths`, so the same seed is the same bits on
+every machine and worker.
+(3) *Parametrisations* (`src/parametrisation.rs`): the maps between $(v_p, v_s, \rho)$ and
+either family, with first and second derivatives. A block in a family comes from Born runs of
+that family's own bumps, $J\,\mathrm{diag}(q_0)$ at each node, so it is exact wherever the
+model isn't homogeneous; the full Hessian's adds the change of variables' curvature applied
+to the gradient. At a homogeneous start every node has the same Jacobian $C$, and there the
+Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$ (two shots of
+`top`), so the four absorbing surveys' start blocks convert exactly from the report's data;
+at the truth they don't (the top's $I_s$–$\rho$ at the centre would read $-0.66$ by the
+start's $C$, where it is $-0.38$). The `_psf` cases of `top`, `surface` and `seabed` ran with
+every family on four cloud cores (8 shots each; 28, 24 and 32 minutes); the top's velocity
+blocks are the report's to every printed digit (diagonals to $3.6 \times 10^{-6}$).
+
+**Results.** *The coupling with density at the disk's centre, Gauss–Newton at the start*
+(the speeds' second parameter with $\rho$, then the first's):
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ | $v_p\rho$ | $I_p\rho$ | $\lambda\rho$ |
+|---|---|---|---|---|---|---|
+| top | 0.843 | −0.218 | 0.660 | 0.227 | −0.007 | 0.187 |
+| top under a free surface | 0.849 | −0.119 | 0.707 | 0.234 | −0.017 | 0.189 |
+| seabed | 0.784 | −0.013 | 0.803 | 0.412 | −0.028 | 0.352 |
+| every side | 0.595 | −0.736 | −0.195 | 0.119 | −0.129 | −0.023 |
+| VSP | 0.580 | −0.744 | −0.239 | 0.082 | −0.140 | −0.059 |
+| crosswell | 0.088 | −0.882 | −0.783 | −0.005 | −0.253 | −0.222 |
+
+No parametrisation takes density apart from every survey. The impedances do it for the
+reflection survey (the top's $I_s\rho$ is a quarter of $v_s\rho$, $I_p\rho$ nil) and make
+transmission worse (the crosswell's 0.09 becomes −0.88); the velocities do the opposite; the
+Lamé parameters sit between, as what they hold does: a change of density moves $v_s$ as
+$\rho^0$ at a fixed $v_s$, as $\rho^{-1/2}$ at a fixed $\mu$ and as $\rho^{-1}$ at a fixed
+$I_s$. The top survey's
+other points agree (right: 0.843, −0.246, 0.652; top edge: 0.813, −0.349, 0.558; outside:
+0.850, −0.237, 0.679). The full Hessian at the start moves the top's centre by at most 0.06
+(0.834, −0.207, 0.660), and at the truth the coupling is 0.804, −0.381 and 0.452: the
+impedances still couple least there. A free surface over the top survey changes the coupling
+little. Under water, with explosions in it and receivers on the seabed, $v_p$ couples with
+$\rho$ nearly twice as much as from the top (0.41 against 0.23), the impedances take density
+apart almost entirely at the start ($I_s\rho$ −0.013, $I_p\rho$ −0.028), and the Lamé
+parameters couple it most ($\mu\rho$ 0.80, $\lambda\rho$ 0.35). At the truth the seabed's
+three are 0.754, −0.219 and 0.527, the free surface's 0.756, −0.301 and 0.419: the 20% disk
+moves the impedances' coupling away from zero, and the order stays.
+
+*L-BFGS in each parametrisation* (`top_20_lbfgs_impedances`, `top_20_lbfgs_lame`: 200
+iterations each on two cloud cores, 50 minutes; the velocities' run is the report's
+`disk-top`), scored within 200 m of the centre in $v_p$, $v_s$ and $\rho$ as the disk study
+scores, and in each family's own two parameters (the misfit as a fraction of the start's):
+
+| Unknowns | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | first's error | second's error |
+|---|---|---|---|---|---|---|
+| $v_p, v_s, \rho$ | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | | |
+| $I_p, I_s, \rho$ | $1.1 \times 10^{-3}$ | 0.780 | 0.795 | 0.382 | 0.655 | 0.625 |
+| $\lambda, \mu, \rho$ | $4.5 \times 10^{-3}$ | 1.236 | 1.066 | 0.956 | 0.914 | 0.902 |
+
+The impedances hold density's cross-talk at about 0.39 from iteration 40 on (0.394, 0.388
+and 0.382 at 50, 100 and 200), where the velocities' grows (0.394, 0.430, 0.473) and the Lamé
+parameters' grows fastest (0.735, 0.837, 0.956). Between velocities and impedances the
+cross-talk ranks as the coupling does. But less wrong density doesn't make better speeds: the
+impedances fit the data better and end further from the true $v_p$ and $v_s$, while their own
+parameters come closest (0.655 and 0.625, cosines 0.76 and 0.78). The data fix the
+impedances; how they split into speed and density is still their weak direction. The Lamé run
+is no test of the coupling: the disk's +20% in $v_p$ and −20% in $v_s$ is +204% in $\lambda$
+and −36% in $\mu$, so its relative unknowns have ten times as far to go in $\lambda$, and its
+$v_p$ never turns towards the truth (cosine −0.04). A disk that changes $\lambda$ and $\mu$ by
+20% would test it.
+
+*L-BFGS under a free surface and under water* (`surface_20_lbfgs`, `seabed_20_lbfgs`, the
+velocities, 200 iterations on two cloud cores each, 46 and 60 minutes), scored as above:
+
+| Survey | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | $v_p$ cosine | $v_s$ cosine |
+|---|---|---|---|---|---|---|
+| top | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | 0.74 | 0.70 |
+| top under a free surface | $1.2 \times 10^{-3}$ | 0.640 | 0.640 | 0.341 | 0.77 | 0.77 |
+| seabed | $1.1 \times 10^{-3}$ | 0.587 | 0.694 | 0.412 | 0.81 | 0.72 |
+
+Both do better than the top survey with every side absorbing. The free surface takes a
+quarter off density's cross-talk (0.34 against 0.47), though at the start its coupling is
+the top's (0.849 against 0.843). So the coupling at the centre at the start doesn't predict
+the cross-talk by itself; why the surface helps isn't traced. Under water $v_p$ comes
+closest (0.587), though its coupling with density is largest there (0.41), most likely as
+explosions in water send only P waves down, which convert at the seabed. The cross-talk
+there (0.41) sits between the other two.
+
+*Noise* (`top_20_lbfgs_n10`, `seabed_20_lbfgs_n10`: 10% of each component's rms, white in
+the band, 200 iterations, 50 and 62 minutes). The level is the record's, so what it is next
+to the disk's signal depends on the survey. From the top the noise's energy is 2% of the
+start's misfit (its rms 0.14 of the disk's signal); under water it is 69% (1.5 times the
+signal), as the water's reverberations set each component's rms. From the top the noise
+changes nothing: after 200 iterations $v_p$ 0.675, $v_s$ 0.719 and density's cross-talk
+0.471, as without noise (0.680, 0.715, 0.473), the misfit 4% above the truth's. Under water
+the misfit falls below the truth's at iteration 23, and the model goes on improving well past
+that: $v_p$ is best at iteration 141 (0.704) and $v_s$ at 90 (0.827), then both turn away
+(0.755 and 0.957 at 200) and density's cross-talk reaches 0.69. Stopping where the misfit
+meets the noise (the discrepancy principle) would stop at iteration 23, where $v_p$ and $v_s$
+have barely moved (0.940 and 0.948). Under water, then, when to stop decides the result, and
+the misfit can't say when. Compare surveys at a noise level relative to the target's signal,
+not to the record.
+
+**Decision.** The coupling is the survey's in a given parametrisation, and the
+parametrisation that removes it is the survey's too: report a coupling with the
+parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
+and the Lamé parameters as unknowns (`[inversion] parameters`, the AGENTS note), and the study
+inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`): on the top survey the
+impedances' cross-talk is the least, as their coupling is, and their speeds are not the
+better for it. Judge a parametrisation by the speeds and density it recovers, not by its
+cross-talk alone. Still to run, on gauss and noether once the pod's
+Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
+`crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
+half hours), the posteriors on the free-surface and seabed surveys, the inversions in each
+parametrisation on the other surveys, the other noisy runs (`_n3`, `_n30`, the edges' and the
+free surface's `_n10`, the posteriors' `_final_n*`) and LOH.1 under water.
+
+**Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
+`out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys top_20_lbfgs_impedances` and
+`top_20_lbfgs_lame`, `surface_20_lbfgs`, `seabed_20_lbfgs`, `top_20_lbfgs_n10` and
+`seabed_20_lbfgs_n10` (`history.jsonl` and models beside it; a noisy run's first line holds the
+misfit at the truth); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
+conversions from the report's `blocks.csv` by $C^T B C$ at the start.
+
 ## 2026-12-23 — The Hessian for a change of Q on the cards
 
 **Question.** The kernels for a change of $1/Q$, in the Born run and the Hessian's products
@@ -10306,6 +10590,195 @@ web/test/config.test.mjs`. The costs: the built page's `config.js` and `pkg/` in
 1.6 km and 301 × 301 × 301 nodes of float32 files, each timed with a `MessageChannel` pinging itself, with
 `Emulation.setCPUThrottlingRate` at 4 and 1.
 
+## 2026-12-23 — Newton where the waves scatter many times
+
+**Question.** The disk study (2026-12-01) and the probe after L-BFGS (2026-12-11) found L-BFGS
+ahead of truncated Gauss–Newton and full Newton at equal work. The publishability review asked
+whether that holds only where the target scatters weakly: Métivier et al. [@metivier2013] found
+the opposite on two concrete foundations, 4000 m/s in soil of 300 m/s, seen from all sides,
+where only full Newton converged, L-BFGS and Gauss–Newton stopping in their line searches.
+Their reason: waves scattered back and forth between strong bodies make the full Hessian
+indefinite, which neither L-BFGS's curvature nor Gauss–Newton's can be. So: (1) how far from
+linear were the disk's data, and how far are a target like theirs? (2) At equal work, does full
+Newton beat L-BFGS on such a target?
+
+**Method** (`studies/hessian_study/contrast.rs`, `just hessian-contrast <case>`, c08af67). The
+disk study's set-up in everything but the target: the Poisson solid, the 1.2 km square at 10 m,
+32 shots on all four sides or 8 on the top, the free circle 400 m in radius, L2 with the
+balancing weights, the illumination preconditioner, the costs of each kind of run (a forward run
+0.2508 of a gradient, a Gauss–Newton product 1.702, a full one 2.878). The target: two disks
+60 m in radius whose centres lie 100 m left and right of the centre, 80 m of background between
+them, faster in $v_p$ and $v_s$ by a fifth (`pair_20`, for the nonlinearity alone), by half
+(`pair_50`) or twice as fast (`pair_100`), $\rho$ unchanged, so that any $\rho$ is cross-talk.
+The inversions may take $v_p$ and $v_s$ to 2.5 times the background. Start and truth share
+$\Delta t$, which the faster truth sets (1.280, 1.287, 1.029 and 0.772 ms for the disk and the
+three pairs). How far from linear, for the disk at 20% and each pair: the Born error
+$\lVert \Delta d - J\Delta m\rVert / \lVert \Delta d\rVert$ over every trace of every shot
+($\Delta m$ the truth less the start, $\Delta d$ their traces' difference, unweighted); the
+misfit along the straight path $m_0 + t a$ from the start ($t = 0$) to the truth ($t = 1$); and
+the curvature along it, $a^T G a$ and $a^T H a$, set beside the path's own: the curvature
+$k^* = 2(f(1) - f_0 - g^T a)$ of the parabola through $f_0$, the slope $g^T a$ and $f(1) = 0$.
+The inversions: each method until its work reaches 250 gradient runs per shot (about the disk
+study's 200 L-BFGS iterations); truncated steps of at most 10 products to a relative residual of
+0.1, as the disk study's.
+
+**Results: how far from linear** (relative to the start's misfit $f_0$; GN and full: the
+curvature along $a$, and in brackets what that quadratic model predicts at the truth, where the
+misfit is 0):
+
+| Target, survey | Born error | $f(0.5)$ | $f(1.2)$ | $k^*$ | GN | full |
+|---|---|---|---|---|---|---|
+| disk 20%, edges | 0.94 | 0.42 | 0.12 | 0.01 | 1.78 (0.88) | −0.73 (−0.37) |
+| disk 20%, top | 0.95 | 0.60 | 0.43 | 0.22 | 1.90 (0.84) | 2.08 (0.93) |
+| pair 20%, edges | 0.57 | 0.22 | 0.03 | 2.48 | 3.09 (0.31) | 2.93 (0.22) |
+| pair 20%, top | 0.63 | 0.29 | 0.05 | 1.29 | 2.08 (0.39) | 0.57 (−0.36) |
+| pair 50%, edges | 1.30 | 0.21 | 0.02 | 2.54 | 5.70 (1.58) | 2.61 (0.03) |
+| pair 50%, top | 0.95 | 0.36 | 0.06 | 0.23 | 2.12 (0.94) | −0.46 (−0.34) |
+| pair 100%, edges | 2.48 | 0.18 | 0.01 | 2.53 | 13.7 (5.59) | 1.41 (−0.56) |
+| pair 100%, top | 1.02 | 0.35 | 0.04 | 0.40 | 2.60 (1.10) | 2.22 (0.91) |
+
+None of the misfits rises along the path: no case is cycle-skipped on the way to its truth. But
+none is near linear either, the disk included: its Born error is 94%, from all sides the misfit
+falls in a straight line ($k^* \approx 0$) and the full Hessian's curvature along the true update
+is negative. The disk was not a weak scatterer for these data: transmitted through 200 m of $v_s$
+20% slow, S arrives 29 ms late, a large part of a period at 10–25 Hz. Gauss–Newton overestimates
+the path's curvature in every case, and from all sides more as the contrast grows: 1.25 times for
+the pair at 20%, 2.2 times at 50% and 5.4 times at 100%, as the Born error grows from 0.57 to 1.30
+and 2.48; the full Hessian has it within 18%, 3% and 45% short. From the top the path is nearly
+straight at 50% and twice the speed, as for the disk, and both models are poor at every
+contrast.
+
+**Results: at equal work, from the top** (the pair at 50%; the misfit relative to the start's,
+the errors of $v_p$ and $v_s$ relative to the target's own, and $\rho$'s cross-talk, all over the
+target's circle; Gauss–Newton's and Newton's last rows at 251 and 259):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.023, 0.956, 0.947, 0.220 | 0.088, 0.982, 0.975, 0.172 | 0.468, 0.992, 0.974, 0.129 |
+| 50 | 0.0095, 0.935, 0.908, 0.251 | 0.018, 0.950, 0.936, 0.223 | 0.313, 1.008, 0.895, 0.249 |
+| 100 | 0.0036, 0.888, 0.831, 0.282 | 0.010, 0.936, 0.916, 0.238 | 0.045, 0.994, 0.900, 0.223 |
+| 150 | 0.0020, 0.852, 0.778, 0.294 | 0.0064, 0.922, 0.894, 0.252 | 0.011, 0.979, 0.879, 0.236 |
+| 250 | 0.00076, 0.790, 0.694, 0.303 | 0.0040, 0.905, 0.860, 0.264 | 0.0057, 0.958, 0.857, 0.247 |
+
+L-BFGS leads at every work, as on the disk: it reaches Gauss–Newton's last misfit at 93 gradient
+runs a shot of 251, and full Newton's at 73 of 259. At those misfits its $\rho$ cross-talk is
+0.277 and 0.266, against their 0.264 and 0.247: the Hessian's steps leave a little less $\rho$
+for the misfit they reach, as on the disk, and much more error in $v_p$. Full Newton's first two
+steps took the indefinite model at its word: the first met negative curvature after six products
+and was cut to the largest change allowed, predicting a fall of 13.1 where the misfit was 4.0 and
+fell by 2.1; the second predicted 7.1 and got 0.62. From the third step on, both truncated
+Newton methods predicted their falls to a few per cent, and every inner solve ran out of its ten
+products with the residual at 0.15–1.1 of the gradient: the step is short of the Newton step,
+and L-BFGS's cheap steps go further for the work. At the end the full Hessian's blocks at the
+disks are Gauss–Newton's to two or three figures; at the start the full one's $v_p$ diagonal was
+2.4 times Gauss–Newton's, all positive.
+
+**Results: at equal work, from all sides** (as above, the pair at 50%; every method's last row
+at 250 gradient runs a shot):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0021, 0.433, 0.322, 0.163 | 0.047, 0.693, 0.461, 0.226 | 1.0, 1.0, 1.0, 0 (no step yet) |
+| 50 | 0.00023, 0.405, 0.300, 0.113 | 0.00063, 0.400, 0.305, 0.122 | 0.081, 0.817, 0.564, 0.434 |
+| 125 | 0.000069, 0.303, 0.290, 0.092 | 0.00012, 0.370, 0.297, 0.107 | 0.00062, 0.386, 0.320, 0.161 |
+| 250 | 0.000013, 0.247, 0.270, 0.083 | 0.000075, 0.331, 0.292, 0.098 | 0.00012, 0.357, 0.308, 0.130 |
+
+L-BFGS leads here too, on every score at the end: it reaches Gauss–Newton's last misfit at about
+120 gradient runs a shot and full Newton's at about 90. Gauss–Newton keeps level with it in the
+model up to about 90, then falls behind. Full Newton's first step, from the start where the
+full Hessian's parabola along the true update had predicted the truth's misfit to 3%, predicted
+a fall of 11.6 where the misfit was 3.03, and got 1.43: the conjugate gradients' direction is not
+the true update, and along it the quadratic model was eight times too deep. The step took
+$\rho$'s cross-talk to 0.41, which the next eight steps worked down to 0.13. Its second step's
+prediction held to 4%, the next three to 15%, and from the seventh on to three figures; every
+inner solve but the second used all ten products. Gauss–Newton's first two steps fell 51% and
+16% further than it predicted (its curvature too large, as the nonlinearity check found), and
+from the third on its predictions held to three figures. At the start
+the full Hessian's blocks at the disks differed from Gauss–Newton's (the $v_p$ diagonal 3.1 times
+larger, $v_s$–$\rho$ coupling 0.27 against 0.58, all diagonals positive); at every method's last
+model they agree to 4% or better.
+
+**Results: at twice the speed, from all sides** (as above, the pair at 100%; each method's
+model at its step nearest the mark: Gauss–Newton's at 27.6, 52.2, 107, 144 and 253 gradient runs
+a shot, full Newton's at 34.2, 64.2, 94.2, 148.5 and 238.6, its steps 24–30 apart):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.0074, 0.494, 0.367, 0.189 | 0.18, 0.693, 0.643, 0.219 | 0.21, 0.835, 0.696, 0.143 |
+| 50 | 0.00094, 0.390, 0.315, 0.111 | 0.042, 0.576, 0.492, 0.205 | 0.15, 0.769, 0.645, 0.168 |
+| 100 | 0.00012, 0.322, 0.317, 0.129 | 0.0020, 0.410, 0.346, 0.130 | 0.12, 0.727, 0.614, 0.179 |
+| 150 | 0.000059, 0.292, 0.310, 0.136 | 0.00035, 0.345, 0.331, 0.121 | 0.0050, 0.504, 0.398, 0.186 |
+| 250 | 0.000019, 0.261, 0.295, 0.129 | 0.00010, 0.307, 0.323, 0.127 | 0.00068, 0.372, 0.348, 0.137 |
+
+Where the data are furthest from linear, L-BFGS still leads on the misfit, $v_p$ and $v_s$: it
+reaches Gauss–Newton's last misfit at about 112 gradient runs a shot and full Newton's at about
+56, and its $v_s$ is better than either's last from about 37 on. Gauss–Newton ends with the
+least $\rho$ cross-talk, 0.127 against L-BFGS's 0.129, and at Gauss–Newton's last misfit
+L-BFGS's was 0.131: as at 50%, the Hessian's steps leave a few per cent less $\rho$ for the
+misfit they reach. Where the full Hessian should have helped, it cost. Its first two steps met
+negative curvature after three and eight products and were cut to the largest change allowed,
+predicting falls 8.7 and 6.0 times what they got (25.9 where the misfit was 5.0 and fell by 3.0;
+then 5.7 against 0.94). The next two ran out of their ten products with the residual at
+0.65–0.75 and predicted four to five times too much. Those four steps took 94 gradient runs a
+shot to bring the misfit to 0.12, where L-BFGS was at $1.5 \times 10^{-4}$. The fifth step, its
+inner solve converged in eight products, fell as predicted, by a factor of 6.7; the next three
+fell 8–13% further than predicted, and from the ninth on the predictions held to 2%.
+Gauss–Newton's first three steps fell 52–56% further than it predicted, its curvature too large,
+as the check found; the next four got 72–88% of their predictions, and from the ninth on
+98–100%. Its inner solves converged in three to eight products for five steps, then took all
+ten. At the start the full Hessian's blocks at the disks differed from Gauss–Newton's more than
+at 50% in the coupling and about as much on the diagonal: its $v_p$ diagonal 2.7–2.8 times
+Gauss–Newton's, its $v_s$ and $\rho$ diagonals 0.37–0.50 of it, all positive, and its
+$v_s$–$\rho$ coupling −0.07 and −0.16 against 0.58. At the last models of L-BFGS and
+Gauss–Newton they are Gauss–Newton's to 2%, with $v_s$–$\rho$ coupling of 0.85–0.87 at the
+disks' centres, 0.35 between them and 0.56 outside. At full Newton's own last model (its tenth
+step, at 269 gradient runs a shot) the diagonals agree to 3% and the couplings to 0.02, but for
+the $v_p$ diagonal at the disks' centres, 17–19% above Gauss–Newton's: the misfit there,
+$4.8 \times 10^{-4}$, is nearly five times Gauss–Newton's last and 26 times L-BFGS's, and the
+second-order part grows with the residual.
+
+**Results: at twice the speed, from the top** (each method's model at its step nearest the mark:
+Gauss–Newton's at 31.4, 49.7, 104.5, 141 and 251, full Newton's at 12.8, 39.9, 100, 160 and 250):
+
+| Work | L-BFGS | Gauss–Newton | full Newton |
+|---|---|---|---|
+| 25 | 0.021, 0.979, 0.967, 0.199 | 0.040, 0.977, 0.970, 0.194 | 0.28, 1.000, 0.989, 0.100 |
+| 50 | 0.0093, 0.970, 0.955, 0.224 | 0.019, 0.972, 0.969, 0.202 | 0.16, 1.003, 0.950, 0.186 |
+| 100 | 0.0040, 0.952, 0.917, 0.258 | 0.0088, 0.968, 0.957, 0.222 | 0.034, 0.985, 0.946, 0.229 |
+| 150 | 0.0023, 0.945, 0.890, 0.281 | 0.0071, 0.964, 0.949, 0.228 | 0.0090, 0.979, 0.940, 0.225 |
+| 250 | 0.0010, 0.924, 0.860, 0.302 | 0.0050, 0.960, 0.931, 0.239 | 0.0064, 0.972, 0.932, 0.232 |
+
+As at 50%: L-BFGS reaches Gauss–Newton's last misfit at about 86 gradient runs a shot and full
+Newton's at about 72. The Hessian's methods end with less $\rho$ cross-talk because they moved
+$v_s$ less: at Gauss–Newton's last $v_s$ error, which L-BFGS reaches at about 82, L-BFGS's
+cross-talk is 0.245 against 0.239. From the top the cross-talk follows how far $v_s$ has moved,
+whichever method moves it. Full Newton's first two steps met negative curvature, after four and
+nine products, and the second and third predicted five times what they got. Gauss–Newton's
+predictions held to 10% for seven steps, then fell to 0.33–0.84 of what it predicted: with the
+misfit still at 0.5–0.7% of the start's, the second-order part is not negligible here, and at
+Gauss–Newton's last model the full Hessian's $v_p$ diagonal at the disks differs from its own by
+up to 13%. Yet full Newton, which has that part, ended behind it.
+
+**Decision.** At contrasts of half again and twice the background, the data are as far from
+linear as Métivier et al.'s argument needs: Born errors of 1.3 and 2.5 from all sides, the full
+Hessian indefinite along the way, Gauss–Newton's curvature 2.2 and 5.4 times too large. There
+L-BFGS stays ahead of truncated Gauss–Newton and full Newton at equal work in all four cases, on
+the misfit and on $v_p$ and $v_s$, and every run used its whole budget. The Hessian's methods
+save at most a few per cent of $\rho$ cross-talk for the misfit they reach. The full Hessian's
+indefiniteness, which L-BFGS's curvature cannot follow, cost Newton its first steps rather than
+helping it: truncated conjugate gradients stop where the curvature turns negative, and the cut
+step's quadratic model promised up to eleven times the fall it got. So the negative result of
+2026-12-01 and 2026-12-11 holds for strong multiple scattering at these contrasts: the Hessian
+stays a probe, not an optimiser. Métivier et al.'s foundations were 13 times as fast as the
+soil, from a homogeneous start, where L-BFGS's line search failed. Ours stop at twice, where
+every method ran its whole budget; a pair five to thirteen times as fast would test the regime
+in which they saw Newton win. Not run.
+
+**Reproduce:** `just hessian-contrast nonlinearity_{disk_20,pair_20,pair_50,pair_100}` (20–32
+minutes each on one cloud thread), then `{edges,top}_pair_{50,100}_{lbfgs,gn,newton}`: from the
+top 3.6–3.7 hours each on one thread of noether, from all sides 11.5–15 hours at 50% on noether
+and 17.7–21 hours at 100% on gauss, whose $\Delta t$ is 25% shorter.
+
 ## 2026-12-24 — The error bars on the survey lit from every side
 
 **Question.** On the disk's top survey (2026-12-23, "Calibrating the Hessian's error bars")
@@ -10402,6 +10875,586 @@ minutes a draw), then `edges_10` (10–14 minutes a draw) and
 `CALIBRATION_DRAWS=3 just posterior-calibration edges_10_map` (about 90 minutes a draw). The
 ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from any draw's
 `c`.
+
+## 2026-12-24 — The surveys on the cards: error bars under a free surface and under water, every survey in three parametrisations, and noise by level
+
+**Question.** The 2026-12-22 entry on these surveys left the runs that need a card or a day: the posteriors under a
+free surface and under water, the blocks and inversions in each parametrisation on the other
+surveys, noise at more levels and on the other surveys, and LOH.1 under water. Four questions.
+Do the free surface and the water cost the disk its error bars, and do the posterior's
+correlations follow the blocks? Do the three parametrisations rank alike on every survey? What
+does noise do at each level and on each survey? And what do an ocean-bottom survey's error bars
+look like on LOH.1, against the land survey's?
+
+**Method.** The study's code as that entry left it (`0eab992`), built once on gauss into
+one binary (sha256 `bf2ef1f7…`) and copied to noether. Three lanes took jobs one at a time:
+gauss's card, noether's card and two of gauss's threads, each giving way to other work on the
+machines. First, a check: noether's card ran `top_20_lbfgs_impedances` and gave the cloud CPU's
+history and models bit for bit (`check_impedances_bits`). The posteriors are the disk study's
+(`studies/hessian_posterior.rs`): 384 products of the Gauss–Newton Hessian under a prior of 10%
+smoothed over 80 m, at assumed noise of 1, 3, 10, 30 and 100% of each component's rms; LOH.1's
+are `loh1_posterior`'s, 768 products under 10% smoothed over 300 m. The noisy inversions take
+noise at a level of each component's rms, white in the band, from fixed seeds. Times on a card:
+an iteration of L-BFGS 6.5 s from the top, 65 s from every side; a posterior on the disk 1.3 to
+1.6 hours (11 and 13.5 s a product); the well surveys' blocks 21 and 24 minutes, every side's
+4 hours; LOH.1 under 225 m of water 7.3 hours (34 s a product). A Lamé inversion from every
+side took 4 hours on noether's card, a 2% disk under water 47 minutes on two of gauss's threads.
+
+**Results.** *The blocks on the other surveys.* At the start the cards give that entry's conversions
+exactly. At the truth, the coupling with density at the disk's centre:
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ |
+|---|---|---|---|
+| every side | 0.607 | −0.802 | −0.285 |
+| VSP | 0.628 | −0.804 | −0.275 |
+| crosswell | 0.143 | −0.919 | −0.764 |
+
+The 20% disk moves each by at most 0.09, and the order stays: the impedances couple most on
+all three, the Lamé parameters least from every side and in the VSP, the velocities least in
+the crosswell. Every side's block at the disk's right edge is its block at the top edge, to
+four figures in every parametrisation, as a quarter turn takes the survey and the disk into
+themselves. Its full block at the centre at the start has negative diagonals in $v_s$ (−0.237
+against Gauss–Newton's +0.309) and $\rho$ (−0.075 against +0.130): there the second-order part
+outweighs Gauss–Newton's.
+
+*The parametrisations on every survey* (L-BFGS, 200 iterations, 20% disk; $v_p$ error, $v_s$
+error and $\rho$ cross-talk within 200 m of the centre):
+
+| Survey | velocities | impedances | Lamé parameters |
+|---|---|---|---|
+| top | 0.680, 0.715, 0.473 | 0.780, 0.795, 0.382 | 1.236, 1.066, 0.956 |
+| top under a free surface | 0.640, 0.640, 0.341 | 0.768, 0.709, 0.340 | 1.253, 1.102, 1.007 |
+| seabed | 0.587, 0.694, 0.412 | 0.711, 0.776, 0.385 | 1.286, 1.146, 1.062 |
+| every side | 0.233, 0.150, 0.050 | 0.265, 0.160, 0.024 | 0.367, 0.188, 0.592 |
+
+The impedances cost the speeds on every survey ($v_p$ 14–21% worse, $v_s$ 7–12%). They cut
+density's cross-talk by 52% from every side, 19% from the top, 7% under water and not at all
+under a free surface, and that order isn't their coupling's: from every side they couple with
+density more than the velocities do (−0.74 against 0.60) and halve its cross-talk, under water
+they hardly couple at all (−0.01 against 0.78) and take 7% off. The 22 Dec entry's reading
+from the top, that the cross-talk ranks as the coupling does, holds on that survey alone; with
+the free surface's case there, the coupling at the centre at the start doesn't predict the
+cross-talk. The Lamé parameters turn away from the truth
+on the three reflection surveys (no error ever 2% below the start's), and converge from every
+side only slowly: $v_p$ reaches 1.64 at iteration 10 and density's cross-talk 1.30 at 50 before
+both fall, the misfit $3.6 \times 10^{-4}$ of the start's where the velocities' is
+$2.4 \times 10^{-6}$. That still says more about relative unknowns than about the coupling: the
+disk is +204% in $\lambda$.
+
+*A 2% disk* (the velocities, 200 iterations): $v_p$ error 0.748 from the top, 0.634 under a
+free surface, 0.723 under water and 0.245 from every side; $v_s$ 0.669, 0.540, 0.732 and 0.179;
+density's cross-talk 0.152, 0.152, 0.124 and 0.035, a third to a half of the 20% disk's on the
+reflection surveys and 0.7 of it from every side. The weak disk's speeds are no better
+recovered than the strong one's in 200 iterations (from the top and under water worse), so
+what is left at 20% is not its nonlinearity.
+
+*The posteriors at the start.* At the same assumed noise, the free surface and the water cost
+the disk most of what the top survey keeps:
+
+| Level | top | top under a free surface | seabed |
+|---|---|---|---|
+| largest eigenvalue (whitened) | 2120 | 3.09 | 8.17 |
+| degrees of freedom at 1% | 282 | 195 | 221 |
+| at 10% | 221 | 111 | 136 |
+| at 100% | 144 | 30 | 45 |
+| $v_s\rho$ correlation at the disk, 1% | −0.66 | −0.59 | −0.39 |
+| at 10% | −0.55 | −0.27 | −0.10 |
+
+The level is a fraction of each component's rms, and that rms is set by different waves: the
+direct and reflected waves from the top, the surface waves under a free surface, the water's
+reverberations under water. Next to the disk's own signal, 10% is noise of 0.14 of the signal's
+rms from the top, 3.6 times it under a free surface and 1.5 times under water (from the noisy
+runs' misfits at the truth). The surface's loss is that and no more: the noise's energy grows
+630 times against the top's and the largest eigenvalue falls 690 times. Under water it falls
+260 times for 110 times the noise: the water costs the disk more than its noise level does.
+The posterior's correlation between $v_s$ and $\rho$ is weaker under water at every level
+(−0.39 at 1% against the top's −0.66), where the blocks' coupling at the centre is nearly the
+top's (0.78 against 0.84): the posterior's correlations are the prior's as much as the data's
+wherever the data say little.
+
+*The posteriors at L-BFGS's model after 200 iterations* say how wrong the model still is only
+where the survey sees little. From the top the model's error is 30 times the error bar ($z$ rms
+29.7 for $v_p$ at 10%), and 10% noise in the data changes nothing (`top_final_n10`: 29.5 and 264
+degrees of freedom against 264). Under a free surface $z$ is 2.9 for $v_p$ and 0.9 for $\rho$,
+under water 5.7 and 1.5. The error left is the unconverged inversion's, not the noise's, and a
+linearised posterior can't see it. At the final models density comes apart in the posterior
+($|$correlation$|$ < 0.15). From every side, where 200 iterations do converge, the bars after a
+noisy inversion (`edges_final_n10`, 10% noise, 768 products) are the noise-free run's to three
+figures: at 10%, 286 degrees of freedom and error bars of 0.0107, 0.0049 and 0.021 in $v_p$,
+$v_s$ and $\rho$ at the target, as in the report's `posterior-edges-final`. The model's errors
+grew with the noise it fitted, and $z$ with them: 27.6, 44.8 and 7.3 rms against 21.5, 32.3 and
+2.4. The bars follow the model, which the noise barely moves, and say nothing of what the model
+has fitted. After an inversion that fitted the noise early (`surface_final_n10`, below) they
+mean nothing at all ($z$ 23 for $v_p$).
+
+*Noise by level.* From the top, 3, 10 and 30% leave the inversion where it was without noise:
+after 200 iterations $v_p$ 0.674, 0.675 and 0.676, $v_s$ 0.715, 0.719 and 0.734, density's
+cross-talk 0.472, 0.471 and 0.484 (none: 0.680, 0.715, 0.473), though at 30% the noise is 16%
+of the start's misfit and the misfit falls below the truth's at about iteration 100. Every side
+at 10% (noise 8.4% of the start's misfit) reaches the truth's misfit by about iteration 20 and
+goes on improving: $v_p$ is best at iteration 123 (0.263) and $v_s$ at 98 (0.181), against 0.233
+and 0.150 without noise, and after 200 they are 0.290 and 0.212 with density's cross-talk 0.149,
+three times the noise-free run's. Under a free surface 10% is 93% of the start's misfit: the
+misfit is below the truth's from about iteration 10, $v_p$ best at 41 (0.883), and after 200
+iterations the disk is gone under what was fitted ($v_p$ 1.625, $v_s$ 1.681, cross-talk 1.535).
+Under water (2026-12-22) the noise was 69% and $v_p$ was best at iteration 141. Every
+side at 3% (noise 0.8% of the start's misfit) is the noise-free run: $v_p$ 0.231, $v_s$ 0.153
+and cross-talk 0.066 after 200 iterations, still improving. At 30% (45% of the start's misfit)
+$v_s$ is best at iteration 30 (0.211) and $v_p$ at 54 (0.298), and from there the model is lost
+to the noise: 0.688, 0.477 and 0.401 after 200, while the misfit falls by another 0.1%. So noise
+hurts once the inversion has fitted what the target makes, and every iteration after that fits
+noise. From every side L-BFGS gets there in 20 to 100 iterations, so 10% costs a little after
+iteration 100 and 30% most of the result; from the top 200 iterations don't get there, so even
+30% (16% of the start's misfit) changes nothing; under a free surface the target makes less
+than a tenth of the misfit and the noise wins from iteration 10. The fraction of the start's
+misfit that is noise says how soon; whether 200 iterations have reached it says whether it
+matters.
+
+*LOH.1 under 225 m of water* (`loh1_seabed::shallow`, the posterior at the true model): the
+land survey's shots and receivers, 29,463 unknowns, a record 0.5 s longer (12.5% more data).
+Degrees of freedom at 1, 3, 10, 30 and 100% are 713, 652, 564, 465 and 327, against 617, 539,
+450, 358 and 238 on land, 15–37% more. Below the seabed the error bars are about half the land
+survey's in the rock's top kilometre (at 10%: $v_p$ 0.39–0.53, $v_s$ 0.52–0.64, $\rho$ 0.48–0.84
+of land's, depth for depth below the rock's top) and 0.6–0.8 of them deeper; 30% gives the same.
+The correlations follow land's within about 0.1 from 275 m down; at the seabed $v_p$ and $v_s$
+correlate positively (+0.15 and +0.30 at 25 and 75 m, land −0.26 and −0.11) and $v_s$ and $\rho$
+more strongly (−0.31 against −0.15). The same relative noise is a different noise: on land
+vertical forces on the free surface make Rayleigh waves that set each component's rms, as under
+the disk's free surface; under water the explosions send P waves alone. Not traced further.
+Under 1025 m of water (`loh1_seabed::deep`, a record of 5.5 s, 22% more data than under 225 m;
+9.2 hours, 43 s a product) the degrees of freedom are 731, 682, 602, 506 and 368. Depth for
+depth below the seabed, $v_p$'s error bars are 0.78–0.86 of the shallow case's from 200 m down,
+$v_s$'s 0.89–1.00 and $\rho$'s 0.91–1.07, about what the longer record buys (0.90 for 22% more
+data), a little more for $v_p$; the correlations follow the shallow case's within about 0.1,
+the $v_s\rho$ correlation at the seabed −0.43. The depth of the water changes the error bars
+little; being under water at all halves them.
+
+**Decision.** Compare surveys at noise relative to the target's own signal, not to the record:
+at the same fraction of the record's rms the free surface's surface waves and the water's
+reverberations make the noise 26 and 11 times the top survey's next to the disk. Report the
+fraction of the start's misfit that is noise with every noisy inversion, and stop by a rule,
+not a count: an inversion that converges goes on to fit the noise, at 30% from every side from
+iteration 30 to 54 on. The impedances buy
+less cross-talk with worse speeds on every survey, by amounts their coupling at the start
+doesn't predict, and the Lamé parameters need unknowns other than relative changes. A linearised posterior after an unconverged inversion understates the
+error by the inversion's own: read error bars at a model only once the inversion has converged.
+The bars after a converged noisy inversion are the noise-free one's, so they don't show the
+noise it fitted either.
+
+**Reproduce:** from the root, with `POSTERIOR_DEVICE=cuda` for a card: `just surveys <case>`
+for `vsp_psf`, `crosswell_psf`, `edges_psf`; `surface_start`, `seabed_start`,
+`surface_final`, `seabed_final`, `top_final_n10`, `seabed_final_n10`, `surface_final_n10`,
+`edges_final_n10` (`posterior.json`); `<survey>_20_lbfgs_impedances` and `_lame` for `edges`,
+`surface`, `seabed`; `surface_2_lbfgs`, `seabed_2_lbfgs`; `top_20_lbfgs_n3`, `_n30`,
+`edges_20_lbfgs_n3`, `_n10`, `_n30`, `surface_20_lbfgs_n10`; `just loh1-seabed shallow` and `deep`
+(`out/loh1-seabed/<case>/`, profiles by depth as `loh1_posterior`'s). The land survey's numbers
+are the report's `posterior-loh1`.
+
+## 2026-12-24 — A long-offset inversion that worked, replicated
+
+**Question.** None of our remedies made the long-offset Marmousi2 survey work (2026-12-13,
+"Marmousi2: remedies for cycle skipping at long offsets", and the 2D screen after it). Every
+published long-offset success we found used something our runs lacked: time damping from the
+first arrivals, a lowest frequency low for its start, and often an offset ladder. Does this
+solver and inversion reproduce a published elastic long-offset inversion that worked? If it
+does, the Marmousi2 failure belongs to the problem (the soft seabed, the start, the
+frequencies); if it doesn't, to us. And does time damping turn our own 2D Marmousi2 around?
+
+**Literature** (a search of 2026-12-24; the Claude Doc "A long-offset FWI case to
+replicate" has the candidates and why the others weren't taken). Brossier, Operto & Virieux
+invert a 20 × 4.65 km dip section of the SEG/EAGE Overthrust in 2D, elastic, with a free
+surface: $v_s = v_p/1.71$, density uniform and known; 199 explosions 25 m deep every 100 m,
+198 two-component receivers on the surface; the start the truth smoothed by a 500 m Gaussian
+[@brossier2009]. Two frequency groups, 1.7–3.5 and 3.5–7.2 Hz, each through five damping
+factors from the first arrivals, 1.5, 1, 0.5, 0.1 and 0.033 per second ($\tau$ 0.67 to
+30 s), each once plain and once with a gain growing as offset squared; L-BFGS with five pairs,
+a diagonal pseudo-Hessian and a smoothed update, up to 45 iterations a step. Their best ends
+at a misfit of 0.146 with model errors of 0.0503 ($v_p$) and 0.0539 ($v_s$). Raw data without
+damping didn't converge, and starting at 3.5 Hz left $v_s$ in a local minimum. Virieux and
+Operto describe the same groups and damping [@virieux2009]. Petrov & Newman invert elastic
+Marmousi-2 (invariant along $y$, $v_s$ below 1000 m/s raised to 1000) from a start growing
+linearly with depth ($v_p$ 1500 to 2500, $v_s$ 1000 to 1600 m/s) at 1.5–6 Hz: every offset to
+9 km at once stalled at 40% of the misfit, and a ladder of 5, 6.2, 7.5 and 9 km, damped at 3,
+2, 1 and 0.5 per second, then once more at 9 km, reached under 4% [@petrov2017].
+
+**Method.**
+
+- *The Overthrust* (`examples/overthrust-elastic`). `make_model.py` cuts SLIM's copy of the
+  model [@aminzadeh1997overthrust] along $x$ at $y$ = 10 km (the paper doesn't say where),
+  801 × 187 at 25 m without the water, density 1000 kg/m³, and smooths the start by a
+  Gaussian of 500 m standard deviation (`extrude --smooth`'s convention; the paper's isn't
+  given). `true.toml`: every fourth shot (50, 400 m apart, the same offsets), a 4 Hz Ricker
+  (1.7 and 7.2 Hz at about 0.4 of its peak), the 198 receivers of $v_x$ and $v_z$, 20 s (surface
+  waves at about 1.2 km/s cross 20 km), $\Delta t$ 1.85 ms, `pml_sponge = 0` (the sponge
+  reflects trapped surface waves, LOH.1's note), order 8, with $\Delta t$, `pml_vp_max` and
+  `optimised_for` held for truth and start alike. `first_breaks.py` picks the observed first
+  breaks and fits one line $t = |x|/v + d$ no more than 0.25 s after any of them, the one
+  whose largest lead on a first break is least; `make_configs.py --line v d` then writes
+  `start.toml`, ten stages of ten iterations (low-pass to 3.5 Hz, then 7.2 Hz, each through
+  the five damping factors as exponential mutes after the line), and `start-undamped.toml`,
+  the control (20 iterations to 3.5 Hz, then 10 to 7.2 Hz, nothing damped). `scores.py` gives
+  the mean of $|\delta m|/m$, the RMS of $\delta m/m$ and $\lVert\delta m\rVert/\lVert m\rVert$
+  inside the layers, by depth band too: the copy of the paper we read garbled its equation 12.
+  **What differs from theirs:** our bands hold everything below their corner, theirs a few
+  frequencies within it, and nothing here is high-passed, so the control that starts at
+  3.5 Hz needs a filter the code lacks and isn't run; damping from one straight line, not
+  from each trace's pick; no gain with offset; the illumination as preconditioner, not their
+  pseudo-Hessian, and no smoothing of the update; ten iterations a stage, where they allowed
+  45; the time domain, not the frequency domain.
+- *Marmousi2* (`studies/marmousi2_study.rs`, `long_offset_2d_ladder`). The long-offset survey
+  cut to 2D with a 14 s record (9 shots 2 km apart, 641 receivers, offsets to 16 km), Petrov &
+  Newman's ladder and damping as stage mutes (a mute that spares the rung's offsets, an
+  exponential one after a line fitted to the observed first breaks within the rung, as for
+  the Overthrust), three iterations a stage. Four variants: `floored`, theirs as far as they
+  say ($v_s$ floored at 1000 m/s and $v_p$ at 1.5 times that where it was slower, their
+  linear start below our water, a 3 Hz Ricker for their band, low-pass stages to 1.5, 3 and
+  6 Hz on every rung: 15 stages, 45 iterations); `floored-ladder`, the same undamped (as our
+  `long-offset-1km-grow` was); `floored-all`, every offset to 9 km at once, undamped, 15
+  iterations to each corner (their failure); and `1km`, the ladder and damping alone on our
+  own problem (the survey's truth and 1.2 Hz Ricker, the 1 km start, to 1.5 Hz then as
+  recorded: 10 stages, 30 iterations). Each prints `region_table` against its own start and
+  the RMS relative error by depth band against its truth, so that variants from different
+  starts compare.
+- *Checked in the cloud.* The Overthrust's plan: 169,099 nodes, 10,811 steps, 5.1 points per
+  wavelength, no warnings; a gradient 827 MiB, the inversion 1.24 GiB, `invert --gpu`
+  494 MiB a shot. On a stand-in section (speeds growing with depth, the same grid and survey)
+  two shots ran at 170 Mcell/s on four cores; the peak $|v|$ fell from $1.0 \times 10^{-7}$ to
+  $9.1 \times 10^{-8}$ over the 20 s, so the free surface holds without the sponge; the picker
+  kept 396 of 396 picks; and one iteration of each damped band took the misfit to 89% and
+  91% of its start, 66 s a gradient shot. An iteration over 50 shots should take about 26
+  minutes on gauss's CPU and both cards together, the hundred about 44 hours.
+  `the_ladders_stages_mutes_and_lines` holds the ladder's stages, its mutes' weights and its
+  line fit; the Marmousi2 files aren't in the cloud, so the study itself hasn't run here.
+
+**Results.** Run on gauss from 2026-12-24: the data and the Marmousi2 variants on its CPU at
+nice 10 (ten threads) while the cards finished other threads' work, then the Overthrust's
+inversion on both cards and the CPU.
+
+- *The Overthrust's data.* The 50 observed shots took 6.5 minutes on gauss's CPU, 264 Mcell/s
+  for this 2D grid, where the cloud's four cores gave 170 and the plan above assumed 120.
+  `first_breaks.py` kept 9,682 of 9,900 picks and fitted $t = |x|/4140\ \text{m/s} + 0.335$ s.
+  The first breaks lie up to 0.25 s before the line at short and the longest offsets, and
+  after it from 4 to 16 km, by 0.12–0.22 s at the median from 6 to 12 km and 1.37 s at worst,
+  where the first stage's $\tau$ of 0.67 s keeps 0.13 of the arrival: a straight line is a
+  coarse stand-in for the paper's picks. The start is 9.6% from the truth (RMS of
+  $\delta m/m$).
+- *The Overthrust's inversion* (`start.toml`, 2026-12-25 23:40 to 2026-12-26 08:50 UTC:
+  9 h 10 min). `invert --gpu --cpu` with gauss's and noether's GTX 1080s and gauss's CPU, built
+  from 75de070 with another thread's c6d6cfa (a source's terms added a GPU thread per target,
+  the same bits); the library's six real-card tests passed on both cards before it began. A
+  gradient shot took 12.1–13.1 s on either card and 50–54 s on the CPU, so a round of 50 shots
+  went 23, 22 and 5 and took about 270 s. An iteration averaged 330 s, about 630 s where a
+  stage began (the new misfit's gradient, then a trial by forward runs): 9 h against the
+  44 hours estimated above. 93 of the 100 iterations took the full step at the first trial, the
+  other seven two or three trials. Each stage measures its misfit under its own corner and
+  damping, so the misfits compare only within a stage:
+
+  | stage | corner | damping (1/s) | misfit, start → end |
+  |---|---|---|---|
+  | 1 | 3.5 Hz | 1.5 | 10.68 → 1.350 (12.6%) |
+  | 2 | 3.5 Hz | 1 | 1.943 → 0.546 (28.1%) |
+  | 3 | 3.5 Hz | 0.5 | 0.853 → 0.439 (51.5%) |
+  | 4 | 3.5 Hz | 0.1 | 0.789 → 0.497 (63.0%) |
+  | 5 | 3.5 Hz | 0.033 | 0.541 → 0.441 (81.5%) |
+  | 6 | 7.2 Hz | 1.5 | 1.474 → 0.375 (25.4%) |
+  | 7 | 7.2 Hz | 1 | 0.488 → 0.221 (45.2%) |
+  | 8 | 7.2 Hz | 0.5 | 0.362 → 0.251 (69.5%) |
+  | 9 | 7.2 Hz | 0.1 | 0.553 → 0.379 (68.6%) |
+  | 10 | 7.2 Hz | 0.033 | 0.425 → 0.331 (77.7%) |
+
+  The model's error against the truth (`scores.py`, inside the layers):
+
+  | | start | iteration 50 (3.5 Hz done) | iteration 100 |
+  |---|---|---|---|
+  | $v_p$: mean of $\lvert\delta m\rvert/m$, RMS of $\delta m/m$ | 0.0806, 0.0964 | 0.0725, 0.0869 | 0.0637, 0.0780 |
+  | $v_s$: the same | 0.0806, 0.0964 | 0.0582, 0.0713 | 0.0473, 0.0601 |
+  | $v_p$ RMS at 0–1.5, 1.5–3, 3–4.675 km | 0.113, 0.107, 0.066 | 0.091, 0.102, 0.065 | 0.072, 0.097, 0.063 |
+  | $v_s$ RMS at the same depths | 0.113, 0.107, 0.066 | 0.061, 0.092, 0.058 | 0.046, 0.078, 0.053 |
+
+  **It worked as theirs did, in kind:** every stage lowered its misfit, none turned the model
+  away, and every depth band ended nearer the truth for both speeds, from a start 9.6% off.
+  Brossier et al.'s best ended at 0.0503 ($v_p$) and 0.0539 ($v_s$). On the mean of
+  $\lvert\delta m\rvert/m$ our $v_s$ is below theirs and our $v_p$ above; on the RMS both are
+  above. The copy we read garbled their equation 12, and we have no start error of theirs to
+  set beside ours. **$v_s$ is recovered better than $v_p$, and $v_p$ barely moves below
+  1.5 km** (0.107 to 0.097 at 1.5–3 km, 0.066 to 0.063 below), most likely because surface
+  waves dominate these records and see $v_s$ near the top (not measured). Of what differs from
+  the paper, its gain growing as offset squared weights the diving waves that reach $v_p$ at
+  depth, and its stages ran up to 45 iterations against our ten. Our last stage still cut its
+  misfit by 1.6–4.2 points of its start in each of its last three iterations, and both errors
+  were still falling, if slowly, at iteration 100. Which difference holds $v_p$ back is
+  untested.
+- *Marmousi2 in 2D* (each variant 3.1–5.0 hours on gauss's CPU). The error ratio against each
+  variant's own start, by depth band (500–750, 750–1000, 1000–1500, 1500–2500 and
+  2500–3125 m), over the whole section:
+
+  | variant | $v_p$ | $v_s$ |
+  |---|---|---|
+  | `floored` (ladder, damped) | 0.490, 0.423, 0.708, 1.031, 1.011 | 0.412, 0.724, 0.855, 1.020, 1.021 |
+  | `floored-ladder` (ladder, undamped) | 0.666, 0.540, 0.882, 1.021, 1.009 | 0.546, 0.740, 0.996, 1.059, 1.044 |
+  | `floored-all` (every offset, undamped) | 0.572, 0.429, 0.646, 1.030, 1.018 | 0.550, 0.808, 1.062, 1.102, 1.096 |
+  | `1km` (ladder, damped, our problem) | 0.557, 0.601, 0.716, 1.106, 1.025 | 0.848, 0.978, 1.061, 1.007, 1.029 |
+
+  The three floored variants start from the same model, RMS relative error 0.083, 0.108,
+  0.149, 0.291 and 0.367 in $v_p$ by band, 0.106, 0.148, 0.207, 0.247 and 0.295 in $v_s$;
+  `floored` ends at 0.044, 0.050, 0.100, 0.303, 0.374 and 0.044, 0.107, 0.175, 0.245, 0.299.
+  **The damping does most of the work, not the ladder:** the damped ladder has the least
+  $v_s$ error at every depth and the least $v_p$ error above 750 m, and the same ladder
+  undamped is worse than it everywhere above 1500 m. **Petrov & Newman's failure doesn't
+  happen here:** every offset at once made the west's top worse in its first stage ($v_p$ 2.38
+  times the start's error at 500–750 m, as its misfit fell to 44% of the start's, about where
+  theirs stalled) but recovered (0.955 there at the end), and its $v_p$ at 750–1500 m matches
+  the damped ladder's; its $v_s$ ends worst of the three below 750 m. **No variant improves
+  anything below 1500 m**: the ratios stay at or above 1, the cosines with the true update
+  mostly negative. From our own 1 km start the ladder and damping don't cycle-skip, where
+  every offset with L2 did ($v_p$ 1.299, 1.192, 1.181 in the 2D screen), but they do no
+  better than near offsets alone (0.581, 0.599, 0.685) and worse than a traveltime stage
+  first (0.370, 0.380, 0.483) or a start from tomography (0.374, 0.305, 0.409); those were
+  20 iterations with a 7 s record, which the 14 s rerun left a little worse, so the
+  comparison is rough. $v_s$ barely moves and turns away at 1000–1500 m (1.061, cosine
+  −0.31). So time damping alone doesn't turn our long-offset Marmousi2 around: where the
+  start is far off, the deep part isn't reached at all, and $v_s$ under the soft seabed still
+  goes its own way.
+
+**Decision.** The solver and the inversion reproduce a published elastic long-offset
+inversion in kind, so the long-offset Marmousi2 failure is most likely the problem's (its
+soft seabed, a start far off), not the code's. Time damping from the first arrivals is the
+remedy to try first on long offsets; an offset ladder adds little to it. Not run then: the
+undamped control (`start-undamped.toml`, 30 iterations, about 3 hours on the cards at this
+pace), which would show whether this problem, like the paper's, needs the damping (run
+since: the entry of 2026-12-27, "The Overthrust without time damping"); and a
+gain with offset (not in the code) and longer stages, which would test the gap in $v_p$ at
+depth.
+
+**Reproduce:** `examples/overthrust-l2/fetch.sh`, `python3
+examples/overthrust-elastic/make_model.py` (numpy, h5py), `vibe-rations run --shots
+examples/overthrust-elastic/true.toml --out out/overthrust-elastic/observed`, `python3
+examples/overthrust-elastic/first_breaks.py`, `python3
+examples/overthrust-elastic/make_configs.py --line <v> <d>` as it prints, `vibe-rations invert --gpu --cpu --worker "ssh <host> vibe-rations worker --gpu"
+examples/overthrust-elastic/start.toml` (a watcher copying each iteration's `vp.npy` and
+`vs.npy` for `scores.py`, since `invert` keeps only the latest). Marmousi2: `just marmousi2`,
+then `LADDER=<variants> just marmousi2-study long_offset_2d_ladder`
+(`LONG_OFFSET_2D_DEVICE=cuda` for a card).
+
+## 2026-12-25 — GO_3D_OBS: the elastic stand-in's first inversion, its steps capped at the OBS
+
+**Question.** From the start smoothed over 2 km, does L2 recover the GO_3D_OBS line's $v_p$
+and $v_s$ from its 29 OBS (2026-12-22, "GO_3D_OBS: an ocean-bottom line to stand in for field
+data"), and what does an inversion cost on the two cards?
+
+**Method.** `examples/go_3d_obs/elastic.toml` (`50m-smooth/`, 3501 × 601 nodes at 50 m,
+3,607,836 unknowns) against the traces `elastic-true.toml` records (`run --shots --gpu` on
+gauss's card: 48 s stepping a shot at about 1,000 Mcell/s, 37 minutes for the 29 with their
+files). `invert --gpu --worker "ssh noether … worker --gpu"`, each card taking the next shot
+when free; $v_p$ and $v_s$ free below 1900 m, $\rho$ held; 10 iterations of L2 on the traces
+as recorded (a 0.8 Hz Ricker, up to 2 Hz); the illumination's preconditioner (water level
+$10^{-3}$); `initial_step` 0.02, `max_step` 0.1, five pairs. The build was main at 71efcb5
+with the long-offset thread's change to the `inject` kernel (c6d6cfa, a GPU thread per
+target where one thread added every term; not on main yet): the adjoint's 856 pressure
+residuals are 12,840 terms a step, which one thread would have added in about 10 ms against a
+2 ms step. The model was then set against the truth by depth below the seabed
+(`examples/go_3d_obs/compare_depth.py`): outside the absorbing layers and below 1900 m, each
+band's rms relative error of the start and of the result, their ratio, and the cosine between
+the update and the true update, both relative to the start.
+
+**Results.** *Memory.* Replaying checkpoints, the first shot ran out of a card's memory as it
+allocated a padded field of 8.5 MB: the plan was 7.05 GiB of the card's 8, 6.8 GB of it a
+segment's 795 copies of one field (cause not traced). Rebuilt from the band (`reconstruct =
+true`, now in the example) the plan is 766 MiB and the card held 968, the rest the driver's
+context; the inversion counted 4.7 GiB at its peak (5.5 GB resident on gauss), noether's
+worker 2.2 GB. *Time.* 14.5 hours for the
+start's gradient and 10 iterations (52,371 s; 1,799 forward runs' work at 1,668 Mcell/s for
+the two cards). A round of gradients took 77–78 minutes, gauss's card 324–331 s a shot for 14
+of them and noether's 305–319 s for 15: gauss's host was shared with another thread's CPU
+lane. Every step was taken whole at its first trial, so iterations 2 to 10 were one gradient
+round each; the first, a stage's first, tried its guess with a round of forward runs (870 s).
+*Misfit*: 99.7, 97.6, 94.9, 91.5, 87.0, 81.2, 77.7, 75.8, 74.4 and 73.5% of the start's.
+*The model barely moved*:
+
+| Below the seabed | $v_p$ start | $v_p$ ratio | $v_p$ cosine | $v_s$ start | $v_s$ ratio | $v_s$ cosine |
+|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.995 | +0.19 | 1.277 | 1.001 | −0.10 |
+| 250–500 m | 0.438 | 0.995 | +0.56 | 0.977 | 0.999 | +0.04 |
+| 500–1000 m | 0.344 | 0.997 | +0.41 | 0.727 | 0.994 | +0.33 |
+| 1000–2000 m | 0.180 | 1.001 | −0.05 | 0.312 | 0.990 | +0.44 |
+| 2000–4000 m | 0.083 | 1.002 | −0.21 | 0.127 | 0.997 | +0.05 |
+| 4000–8000 m | 0.055 | 1.003 | −0.23 | 0.068 | 1.002 | −0.11 |
+| 8–16 km | 0.045 | 1.001 | −0.11 | 0.059 | 0.998 | +0.13 |
+| 16 km on | 0.024 | 1.001 | −0.17 | 0.028 | 1.000 | −0.06 |
+| All rock | 0.106 | 0.997 | +0.09 | 0.209 | 0.997 | +0.16 |
+
+"Start" is the start's rms relative error, "ratio" the result's over the start's. The start's
+error is under the seabed, where the smoothing gives the slow sediments the speeds of the rock
+below: the true update averages −33% in $v_p$ and −51% in $v_s$ over the first 250 m. The
+update points the right way in $v_p$ down to 1 km and in $v_s$ from 500 m to 2 km, but moves
+the model by 0.03–0.05% on average; 0.1% of the nodes moved by more than 1% in $v_p$, 1.0% in
+$v_s$. *The steps were capped.* `max_step` holds a step's largest change to 0.1 of a value's
+start, and `largest_change` reports it relative to the value as it stood: iterations 2 to 5
+gave 0.098, 0.089, 0.082 and 0.076, a node rising by 0.1 of its start a step from +2%
+($0.1/1.02$ to $0.1/1.32$), and 7 to 10 gave 0.116 to 0.165, which a node falling by 0.1 of
+its start a step towards half of it fits. The nodes that moved most are at the OBS: the water's $v_p$
+at the OBS at 141 km rose from 1491 to 2378 m/s, the true 1491 (`fixed_above` is a depth, and
+the water reaches 2–8 km down: 4.4% of the water's nodes moved by more than 1%); the rock 50 m
+under the OBS at 165 km went from 3993 to 2018 m/s (true 2093) and its $v_s$ from 2173 to 1427
+(true 671); and under the OBS at 147 km $v_s$ rose from 1974 to 2118 m/s, where the truth is
+643.
+
+**Decision.** The run is a failure mode, kept as one: a misfit that fell by a quarter while the
+model stayed where it began, because the step's scale was set by a few nodes at the OBS, where
+the gradient grows without bound, and the other 3.6 million moved by what was left. Two
+options, off by default: `[inversion] fixed_fluids` holds every node where the start is fluid,
+whatever the seabed's depth, and `source_taper = r` multiplies the preconditioner by
+$\sin^2(\pi d / 2r)$ within $r$ of each source, a change of variables as `scale`'s factors are
+(the inversion's unit tests hold both, and the memory plan counts the preconditioner a taper
+alone makes). The rerun holds the water and tapers over 1 km, with the start as it is (the
+coordinator's pick, 25 Dec), on the cards after the long-offset threads' runs. Not known yet:
+whether a capped step was all that held the model, or whether the sediments' S waves, twice
+too fast in the start, skip cycles once the step is free.
+
+**Reproduce.** `just go-3d-obs`; `vibe-rations run --shots --gpu examples/go_3d_obs/elastic-true.toml`
+(its traces into `out/go_3d_obs/elastic-observed`); `vibe-rations invert --gpu --worker "ssh
+noether vibe-rations worker --gpu" examples/go_3d_obs/elastic.toml` without the two new
+options; then `python3 -I examples/go_3d_obs/compare_depth.py examples/go_3d_obs/50m
+examples/go_3d_obs/50m-smooth out/go_3d_obs/elastic 3501 601 50 20 1900`.
+
+## 2026-12-27 — GO_3D_OBS: the second inversion, the water held and the update tapered at the OBS
+
+**Question.** With the water held and the update tapered to nothing within 1 km of each OBS
+(2026-12-25, "GO_3D_OBS: the elastic stand-in's first inversion, its steps capped at the OBS"),
+does the update reach the rock, and does it bring the model towards the truth?
+
+**Method.** As the first run, with `fixed_fluids = true` and `source_taper = 1000.0` in
+`examples/go_3d_obs/elastic.toml`, on main at 1dc5d63 with the same `inject` change (c6d6cfa)
+cherry-picked; the cards' tests passed on both machines before it started. The model was set
+against the truth by depth after the second iteration (a copy taken between writes) and at the
+end, with `examples/go_3d_obs/compare_depth.py` as before.
+
+**Results.** *The water is held*: 3,457,026 unknowns, 150,810 fewer, and no water node moved.
+*Time and memory* as the first run: 14.6 hours (52,417 s, 1,667 Mcell/s for the two cards), a
+shot of the first gradient round 324–330 s on gauss's card and 305–320 s on noether's, 5.0 GB
+at the inversion's peak. Every step was taken whole at its first trial. *Misfit*: 98.7, 92.7,
+87.9, 86.1, 85.0, 84.3, 83.7, 83.2, 82.8 and 82.4% of the start's, where the first run reached
+73.5%: most likely what the first fitted at the OBS and in the water, no longer free. *The
+update reaches the rock*: 60.9% of the rock's nodes moved by more than 1% in $v_p$ and 48.4% in
+$v_s$ (11.6% and 13.2% after two iterations; 0.1% and 1.0% after the first run's ten). By depth
+below the seabed:
+
+| Below the seabed | $v_p$ start | $v_p$ ratio, run 1 | $v_p$ ratio | $v_p$ cosine | $v_s$ start | $v_s$ ratio, run 1 | $v_s$ ratio | $v_s$ cosine |
+|---|---|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.995 | 0.970 | +0.30 | 1.277 | 1.001 | 0.997 | +0.00 |
+| 250–500 m | 0.438 | 0.995 | 0.961 | +0.62 | 0.977 | 0.999 | 0.996 | +0.03 |
+| 500–1000 m | 0.344 | 0.997 | 0.974 | +0.44 | 0.727 | 0.994 | 0.989 | +0.18 |
+| 1000–2000 m | 0.180 | 1.001 | 1.031 | −0.33 | 0.312 | 0.990 | 0.951 | +0.32 |
+| 2000–4000 m | 0.083 | 1.002 | 1.045 | −0.23 | 0.127 | 0.997 | 1.017 | −0.02 |
+| 4000–8000 m | 0.055 | 1.003 | 1.186 | −0.29 | 0.068 | 1.002 | 1.070 | −0.07 |
+| 8–16 km | 0.045 | 1.001 | 1.128 | −0.12 | 0.059 | 0.998 | 0.987 | +0.11 |
+| 16 km on | 0.024 | 1.001 | 1.234 | −0.17 | 0.028 | 1.000 | 1.079 | −0.08 |
+| All rock | 0.106 | 0.997 | 1.006 | −0.05 | 0.209 | 0.997 | 0.993 | +0.09 |
+
+The cosines are this run's. Where the first run's update pointed the right way, this one moves
+the model there: $v_p$ down to 1 km below the seabed, 2.6–3.9% closer to the truth, and $v_s$
+from 1 to 2 km, 4.9% closer. Below 1 km $v_p$ moves the wrong way (cosines −0.12 to −0.33), and
+further than it gains above: its error grows by 3–23% in each band, and over the rock $v_p$
+ends 0.6% further from the truth than it began. After two iterations the deep bands were
+already 0.9–5.8% worse, so this is the update's direction from the start, not a late drift. The
+first 500 m of $v_s$, twice too fast in the start (the true update averages −51% over the first
+250 m), barely move (cosines 0.00 and +0.03). *One node set the step again.* From the third
+iteration `largest_change` was 0.109, 0.123, 0.140, 0.163, 0.187, 0.214, 0.250 and 0.294, each
+$0.1/(1 + x)$ for a value at $1 + x$ of its start, from 0.92 down to 0.34: `max_step` at every
+step, taken by one node falling towards zero. The result's smallest values are that node, 50 m
+under the seabed at 156.55 km, 2.45 km from the nearest OBS, so outside the taper: its $v_p$
+went from 4266 to 743 m/s (the truth 2084) and its $v_s$ from 2368 to 525 (the truth 665), to
+$v_p/v_s = \sqrt 2$, where the bounds hold $\lambda \ge 0$. Two other nodes moved far the wrong
+way: $v_p$ 50 m under the seabed at 85.4 km from 3761 to 5054 m/s (the truth 2410), and $v_s$
+500 m under it at 123.6 km, 0.6 km from an OBS, from 2047 to 2483 (the truth 1173).
+
+**Decision.** Holding the water and tapering at the OBS did what they were for: the step no
+longer goes to the OBS and the water, and the update reaches the rock, where it moves the
+shallow $v_p$ and the $v_s$ at 1–2 km towards the truth. The run is still a failure mode, and a
+second one: the deep $v_p$ goes the wrong way, and a single node under the seabed, outside any
+taper, set every step's size from the third iteration while it fell through the truth to
+$\lambda = 0$. Not tested: whether the deep $v_p$ is slowed to make up for the sediments, too
+fast in the start, that the update can't yet reach (the traveltimes of waves diving below
+them), or is the cross-talk of $v_s$; and whether a first stage on traveltimes, or a start that
+keeps the slow sediments, would let L2 follow. What comes next is the maintainer's choice.
+
+**Reproduce.** As the first run, with `examples/go_3d_obs/elastic.toml` as it is on main
+(`fixed_fluids`, `source_taper`).
+
+## 2026-12-27 — The Overthrust without time damping
+
+**Question.** Brossier et al.'s inversion of the Overthrust didn't converge on raw data
+without time damping [@brossier2009], and ours with the damping worked in kind (2026-12-24,
+"A long-offset inversion that worked, replicated"). Does ours need the damping too, or does
+the plain L2 misfit get there in this solver's hands?
+
+**Method.** `examples/overthrust-elastic/start-undamped.toml`, written beside `start.toml` by
+`make_configs.py`: the same start, survey, operator and preconditioner, low-passed to 3.5 Hz
+for 20 iterations and then to 7.2 Hz for 10, with no mute. 30 iterations, the damped run's
+first 30 being its first three stages, all at 3.5 Hz. `scores.py` scores every iteration of
+both runs. Like the damped run, our bands hold everything below their corner, the
+frequencies under 1.7 Hz too, where the paper's groups hold a few frequencies from 1.7 Hz up.
+
+**Results.** Run on gauss 2026-12-27 from 13:22 to 16:34 UTC (3 h 12 min, 11,500 s) with
+`invert --gpu` on both GTX 1080s, noether's as a worker, gauss's CPU not taking shots. It was
+the damped run's binary (75de070 with c6d6cfa), and the library's six real-card tests passed
+on both cards before it. A gradient shot took 13.9–14.3 s on gauss's card and 12.4–13.3 s on
+noether's, so an iteration took 383 s. 29 of the 30 iterations took the full step at the
+first trial; the 19th took 0.41 of it after two.
+
+| stage | corner | misfit, start → end |
+|---|---|---|
+| 1 | 3.5 Hz, undamped | 59.91 → 2.880 (4.8%) |
+| 2 | 7.2 Hz, undamped | 17.35 → 5.751 (33.1%) |
+
+The misfits compare only within a stage, and not with the damped run's, whose mutes differ.
+The model's error against the truth, both runs from the same start (mean of
+$\lvert\delta m\rvert/m$ and RMS of $\delta m/m$ over the model, RMS by depth band at 0–1.5,
+1.5–3 and 3–4.675 km):
+
+| | $v_p$ mean, RMS | $v_s$ mean, RMS | $v_p$ RMS by depth | $v_s$ RMS by depth |
+|---|---|---|---|---|
+| start | 0.0806, 0.0964 | 0.0806, 0.0964 | 0.1127, 0.1072, 0.0656 | 0.1127, 0.1072, 0.0656 |
+| undamped, iteration 10 | 0.0800, 0.0958 | 0.0762, 0.0916 | 0.1112, 0.1069, 0.0656 | 0.1031, 0.1036, 0.0653 |
+| damped, iteration 10 | 0.0784, 0.0938 | 0.0770, 0.0928 | 0.1065, 0.1062, 0.0656 | 0.1029, 0.1069, 0.0656 |
+| undamped, iteration 20 | 0.0793, 0.0949 | 0.0715, 0.0861 | 0.1092, 0.1065, 0.0656 | 0.0913, 0.1010, 0.0638 |
+| damped, iteration 20 | 0.0748, 0.0896 | 0.0701, 0.0835 | 0.0969, 0.1041, 0.0656 | 0.0778, 0.1046, 0.0652 |
+| undamped, iteration 30 (end) | 0.0786, 0.0941 | 0.0704, 0.0843 | 0.1074, 0.1061, 0.0656 | 0.0885, 0.0990, 0.0634 |
+| damped, iteration 30 | 0.0734, 0.0879 | 0.0641, 0.0775 | 0.0933, 0.1028, 0.0654 | 0.0671, 0.0983, 0.0638 |
+| damped, iteration 100 (end) | 0.0637, 0.0780 | 0.0473, 0.0601 | 0.0716, 0.0973, 0.0626 | 0.0455, 0.0775, 0.0532 |
+
+- **Without the damping it didn't fail as theirs did, but it moved slowly.** No band ended
+  worse than the start, and every stage lowered its misfit. But after 30 iterations its $v_p$
+  is where the damped run's was after 10 (RMS 0.0941 against 0.0938), and its $v_s$ about
+  where the damped run's was after 20 (0.0843 against 0.0835). At 30 iterations each the
+  damped run had cut the RMS error 3.7 times as far in $v_p$ (0.0085 against 0.0023) and 1.6
+  times as far in $v_s$ (0.0189 against 0.0121).
+- **Its first iterations made $v_s$ worse.** After the second iteration its $v_s$ RMS rose,
+  from 0.0962 to 0.0968 at the fourth, and from 0.1121 to 0.1143 in the top 1.5 km, while
+  the misfit fell to 40% of its start; from the fifth it turned and fell.
+- **The gap is in the top 1.5 km.** There the damped run is ahead in $v_p$ from the tenth
+  iteration and in $v_s$ from the twentieth. Deeper the two are close: at 1.5–3 km the
+  undamped $v_s$ was ahead at iteration 20 (0.1010 against 0.1046), most likely because its
+  records keep the later arrivals that the damping cuts, and the damped run caught up by 30
+  (0.0983 against 0.0990). Below 3 km neither run
+  moves $v_p$ in 30 iterations.
+- **The misfit says little about the model.** The first stage cut its misfit to 4.8% of its
+  start while $v_s$'s RMS error fell by 11% and $v_p$'s by 1.6%. The second stage, at
+  7.2 Hz, cut its misfit to a third and moved the model less still: its first two iterations
+  moved no score by more than 0.0001.
+
+**Decision.** In our setting the damping isn't needed for the inversion to go the right way,
+but it makes each iteration count several times over, most of all for $v_p$. So time damping
+from the first arrivals stays the first remedy for long offsets, as the entry of 2026-12-24
+decided. That the plain misfit didn't fail here, where it did for Brossier et al., most
+likely owes to our bands' frequencies below 1.7 Hz (untested): a control that starts at
+1.7 Hz needs a high-pass the code lacks. Still untested: a gain with offset and longer
+stages, for $v_p$ at depth.
+
+**Reproduce:** as the entry of 2026-12-24, then `vibe-rations invert --gpu --worker "ssh
+<host> vibe-rations worker --gpu" examples/overthrust-elastic/start-undamped.toml` (with the
+same watcher copying each iteration's `vp.npy` and `vs.npy`), and `python3
+examples/overthrust-elastic/scores.py out/overthrust-elastic/start-undamped`.
 
 ## Open questions
 
@@ -10540,6 +11593,13 @@ ranks behind the bins come from the start's `values.bin` with $\sigma^2 c$ from 
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
+- **Newton at Métivier et al.'s contrast.** Two disks half again and twice as fast as the
+  background scatter enough to make the full Hessian indefinite and Gauss–Newton's curvature
+  five times too large, and still L-BFGS led at equal work (2026-12-23, "Newton where the
+  waves scatter many times"). Open: a pair five to thirteen times as fast, from a homogeneous
+  start, where Métivier et al. [@metivier2013] saw L-BFGS's line search fail and full Newton
+  converge; and whether a truncated Newton that follows the negative curvature, rather than
+  stopping at it, would use what the full Hessian knows there.
 - **LOH.1's limit, and the plain damping's default.** Settled by a second reference
   (2026-12-08): the organisers' file is about 2 ms late and 1.2–1.9% small with a signal
   before the arrival, SW4 converges to Axitra's traces, and the solver does once a

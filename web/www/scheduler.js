@@ -1,3 +1,4 @@
+// @ts-check
 // When the worker's solver works, apart from WebAssembly and the browser, so that Node can test
 // it (web/test/scheduler.test.mjs): the handlers of the page's messages, the run loop that
 // steps a simulation in chunks of about CHUNK_MS with its section's values after each, and the inversion
@@ -37,6 +38,19 @@ const message = (e) => String(e?.message ?? e);
 /// A volume of |v| at most this many blocks (the solver's own most, 128³: 2 MiB a frame).
 export const VOLUME_BLOCKS = 1 << 21;
 
+/**
+ * What a [`Scheduler`] works with (its constructor says what each is).
+ * @typedef {object} Hooks
+ * @property {any} Simulator
+ * @property {any} Inverter
+ * @property {(toml: string) => Promise<any>} files
+ * @property {(frame: any) => Promise<{ width: number, height: number, bitmap: ImageBitmap }>} picture
+ * @property {(message: import("./protocol.js").FromSolver, transfer?: Transferable[]) => void} send
+ * @property {() => Promise<void>} tick
+ * @property {() => number} now
+ * @property {(ms: number) => Promise<void>} [sleep]
+ */
+
 export class Scheduler {
   /// `Simulator` and `Inverter` are the WebAssembly classes (or fakes); `files(toml)` resolves
   /// to the model files a configuration names, freed after use; `picture(frame)` takes an
@@ -45,12 +59,21 @@ export class Scheduler {
   /// transfer)` posts to the page; `tick()` resolves after the messages waiting have been
   /// handled; `now()` reads a clock in milliseconds; `sleep(ms)` resolves after `ms` (without
   /// it, the pace of small runs isn't kept).
+  /** @param {Hooks} hooks */
   constructor({ Simulator, Inverter, files, picture, send, tick, now, sleep = async () => {} }) {
-    Object.assign(this, { Simulator, Inverter, files, picture, send, tick, now, sleep });
+    this.Simulator = Simulator;
+    this.Inverter = Inverter;
+    this.files = files;
+    this.picture = picture;
+    this.send = send;
+    this.tick = tick;
+    this.now = now;
+    this.sleep = sleep;
     this.generation = 0;
     this.sim = null;
     this.running = false;
     // What the section and gather show (protocol.js's View); the page colours them.
+    /** @type {import("./protocol.js").View} */
     this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gather: null };
     // The planes and positions ("xz 3") whose model the last frame sent or the page had: the
     // page keeps the last few, and a frame sends the rest.
@@ -106,6 +129,7 @@ export class Scheduler {
     return generation === this.generation && (object === this.sim || object === this.inv);
   }
 
+  /** @param {{ id?: number, [more: string]: unknown }} [state] */
   sendState({ id, ...extra } = {}) {
     this.send({ type: "state", running: this.running, ...extra, ...(id === undefined ? {} : { id }) });
   }
@@ -121,7 +145,7 @@ export class Scheduler {
   /// at once, before anything is awaited, so a load can't pull the simulation from under it.
   async frame(sim) {
     const progress = {
-      type: "frame",
+      type: /** @type {"frame"} */ ("frame"),
       step: sim.step,
       totalSteps: sim.totalSteps,
       time: sim.time,
@@ -322,6 +346,10 @@ export class Scheduler {
     }
   }
 
+  /**
+   * The page's messages by type, each handled with the scheduler as `this`.
+   * @type {Record<string, (this: Scheduler, data: any) => Promise<void>>}
+   */
   static handlers = {
     async load({ toml }) {
       this.generation += 1;

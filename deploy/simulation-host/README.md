@@ -140,6 +140,15 @@ gauss's line is metered, so what crosses it is kept small, within reason:
   of the image (the one `prefetch.sh` made on 2026-11-22 predates them): pull the published
   image instead (`just remote-update gauss`).
 
+- **GO_3D_OBS** (`just go-3d-obs`, `examples/go_3d_obs/`). Fetched once over the metered
+  line on 2026-12-23 for paper 3's elastic stand-in, as `examples/go_3d_obs/fetch.sh` does it:
+  the manual (2.3 MB) and the 2D samples' tar (883 MB) from geodata.igf.edu.pl, 885 MB in
+  all, at about 10 MB/s, 133 s with the checksums and the unpacking. They are in the clone's
+  git-ignored `data/go_3d_obs` (1.7 GB unpacked), which a worktree links to rather than
+  fetches again. The files are CC BY-NC-SA: never commit them or what is made from them. The
+  model files at 50 m (`50m`, `50m-smooth`) were made there by `extrude` and are the cloud's
+  byte for byte.
+
 - **Updates.** `git pull` is a few kB (the whole history is 1.2 MB). `just remote-update gauss`
   fetches only the image's changed layers: the binary (4.4 MB) and the page (2.6 MB, and
   0.35 MB more since it has Marmousi2's examples), and

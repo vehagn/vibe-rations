@@ -534,7 +534,7 @@
           <section>
             <h2>Configuration (TOML)</h2>
             <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration" aria-describedby="editor-error"></textarea>
-            <!-- Why the configuration doesn't read, and where (editor.js, settings.rs's
+            <!-- Why the configuration doesn't read, and where (editor.js, settings/form.rs's
                  config_error): written once typing rests, heard as a polite status, and the
                  caret left alone; Show selects the place. Empty while the text reads. -->
             <div class="editor-error">
@@ -571,7 +571,7 @@
             <p id="fwi-error" class="hint warn" hidden></p>
             <!-- [inversion]'s fields (form.js), each named in words with its help (help.js):
                  what it does, its default and when to change it, from config.rs's doc comments,
-                 the README and AGENTS.md's notes. The rarer ones are folded away. -->
+                 the README and docs/notes. The rarer ones are folded away. -->
             <div id="fwi-fields">
               <!-- qp and qs (data-loss) show where the model attenuates, or where the TOML
                    inverts for them already, so that they can be ticked off (form.js). -->
@@ -812,6 +812,7 @@
               </div>
               <label class="check-line"><input id="plan-quiet" type="checkbox"> Quiet: no progress lines</label>
               <label class="check-line" id="plan-awake-field"><input id="plan-awake" type="checkbox" checked> Keep the Mac awake (caffeinate)</label>
+              <label class="check-line" id="plan-flush-field"><input id="plan-flush" type="checkbox"> Flush subnormal numbers: faster on an Intel CPU, not bit for bit</label>
             </details>
 
             <!-- Why there is no plan: the configuration's error. -->

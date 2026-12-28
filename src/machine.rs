@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 use crate::cuda::{cuda_gpus, opencl_gpus};
-use crate::simd::Kernels;
+use crate::simd::{Kernels, Subnormals};
 use crate::speed::Speed;
 
 /// This machine's CPU and memory.
@@ -575,6 +575,10 @@ pub struct Ran {
     pub kernels: String,
     /// When it finished, in seconds since 1970.
     pub finished: u64,
+    /// Whether its CPU flushed subnormal numbers (`--flush-subnormals`), which takes up to a
+    /// third less time on an Intel CPU: listed only where it did, as its file says it.
+    #[serde(default, skip_serializing_if = "Subnormals::kept")]
+    pub subnormals: Subnormals,
 }
 
 impl Ran {
@@ -602,6 +606,8 @@ impl Ran {
             kernels: String,
             #[serde(default)]
             device: Option<String>,
+            #[serde(default)]
+            subnormals: Subnormals,
             #[serde(flatten)]
             speed: Speed,
         }
@@ -621,6 +627,7 @@ impl Ran {
             threads: r.speed.threads,
             kernels: r.kernels,
             finished: r.speed.finished,
+            subnormals: r.subnormals,
         })
     }
 }
@@ -705,7 +712,8 @@ fn io_error(e: serde_json::Error) -> std::io::Error {
 }
 
 /// `all`, newest first, each once, at most [`KEPT`] of each kind on each device in 2D and in
-/// 3D.
+/// 3D, flushed or not: a server started with `--flush-subnormals` for a while would otherwise
+/// push out every speed of the runs a planner times, which keep them.
 fn kept(mut all: Vec<Ran>) -> Vec<Ran> {
     // Runs finished in the same second go fastest first, so that the list comes out the same
     // whatever order it was put together in (by a server as runs finish, or at its start).
@@ -718,6 +726,7 @@ fn kept(mut all: Vec<Ran>) -> Vec<Ran> {
             r.kind == ran.kind
                 && r.device == ran.device
                 && (r.points[1] == 1) == (ran.points[1] == 1)
+                && r.subnormals == ran.subnormals
         };
         if !kept.contains(&ran) && kept.iter().filter(alike).count() < KEPT {
             kept.push(ran);
@@ -1074,7 +1083,19 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
                 threads: 4,
                 kernels: "avx2".into(),
                 finished: 1800000000,
+                subnormals: Subnormals::Kept,
             }
+        );
+        // A run that flushed says so, and so does its listing; one that kept them doesn't.
+        let flushed = RUN_JSON.replace("\"threads\"", "\"subnormals\": \"flushed\", \"threads\"");
+        let f = Ran::parse("run", &flushed).unwrap();
+        assert_eq!(f.subnormals, Subnormals::Flushed);
+        assert_eq!(serde_json::to_value(&f).unwrap()["subnormals"], "flushed");
+        assert!(
+            serde_json::to_value(&r)
+                .unwrap()
+                .get("subnormals")
+                .is_none()
         );
         // A file from before speeds were recorded has none.
         assert_eq!(
@@ -1142,6 +1163,28 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
         };
         assert_eq!(of(false), [102, 101, 100]);
         assert_eq!(of(true), [206, 205, 204, 203, 202]);
+    }
+
+    /// So are the speeds of runs that flushed subnormal numbers, faster on an Intel CPU than
+    /// the runs a planner times: a server started with `--flush-subnormals` for a while
+    /// pushed out every speed of those.
+    #[test]
+    fn keeps_flushed_runs_apart() {
+        let flushed = |finished: u64| Ran {
+            subnormals: Subnormals::Flushed,
+            ..ran("run", "cpu", finished)
+        };
+        let mut all: Vec<Ran> = (0..2).map(|i| ran("run", "cpu", 100 + i)).collect();
+        all.extend((0..7).map(|i| flushed(200 + i)));
+        let kept = kept(all);
+        let of = |s: Subnormals| {
+            kept.iter()
+                .filter(|r| r.subnormals == s)
+                .map(|r| r.finished)
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(of(Subnormals::Kept), [101, 100]);
+        assert_eq!(of(Subnormals::Flushed), [206, 205, 204, 203, 202]);
     }
 
     /// The speeds outlast the runs and the server: kept in the data directory, and found

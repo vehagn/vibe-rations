@@ -1,6 +1,6 @@
 // What a page `vibe-rations serve` serves shows before Run, against a server of its own
-// (target/release/vibe-rations, or VIBE_RATIONS_BIN; AGENTS.md, "The page's runs on the
-// server"): nothing set up there until Run, whatever the visitor looks at (G1); the picture,
+// (target/release/vibe-rations, or VIBE_RATIONS_BIN; docs/notes/server.md, "The page's runs on
+// the server"): nothing set up there until Run, whatever the visitor looks at (G1); the picture,
 // the info and the traces a paused run of the same text shows, pixel for pixel and byte for
 // byte (G2); and what only the server can refuse said at Run, what the set-up refuses said at
 // load, with nothing left there (G4). Skipped, saying why, when the binary isn't built:

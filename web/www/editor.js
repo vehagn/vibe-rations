@@ -42,7 +42,7 @@ export function followText(text) {
   $("#share-text").hidden = true;
 }
 
-/// Says under the editor why `text` doesn't read, and where (settings.rs's config_error), once
+/// Says under the editor why `text` doesn't read, and where (settings/form.rs's config_error), once
 /// typing has rested (REST; at once for a text put there whole: an example, a file, a form's
 /// edit), or clears it as soon as the text reads. Never touches the selection: the caret
 /// stays where the visitor types, and only Show moves it. Nothing for an empty editor, which

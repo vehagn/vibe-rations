@@ -25,7 +25,7 @@ that `web/build.sh` writes; anything else is a static host too. Only then does i
 are built together (the solver's image), so neither needs to read the other's older ways.
 
 The configuration's text (`#editor`) is the source of truth. The **Settings** tab's form
-reads it and writes into it through `web/src/settings.rs` (`toml_edit`, so comments and
+reads it and writes into it through `web/src/settings/` (`toml_edit`, so comments and
 layout survive), loaded on the page's own thread from the single-threaded `pkg/` whichever
 solver runs; edits show an Apply/Revert bar until applied. The **FWI** tab runs an inversion
 of synthetic data (`view::InversionView`): the configuration's model is the start, a true
@@ -41,13 +41,15 @@ web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindge
                      Planned, Planning (its survey a few depths at a time) → planned.rs
 web/src/planned.rs   a run planned before it is set up: its info, the model under a plane
                      and its traces before the first step, as a set-up's View gives them
-web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
-                     the forward part (without [inversion]: an FWI edit leaves it unchanged),
-                     one configuration's [inversion] put into another (Revert), a
-                     configuration switched to 2D and back (to_2d, to_3d) with its true
-                     model (truth_across), what its first comments say (describe:
-                     about, look_for), and the machines a run is planned for (profiles)
-                     with how long it takes on each (estimate_time)
+web/src/settings/    the TOML read and edited, a module each, with its tests: form.rs (the
+                     form's settings, edits, config_error), commands.rs (the commands that
+                     run it elsewhere), transforms.rs (the inversion's pair of
+                     configurations, the forward part without [inversion], one
+                     configuration's [inversion] put into another (Revert), the switch to
+                     2D and back (to_2d, to_3d, truth_across), what its first comments say
+                     (describe)), profiles.rs (the machines a run is planned for),
+                     estimate.rs (how long it takes on each, estimate_time), bundle.rs (a
+                     run to take away); mod.rs re-exports them
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
@@ -130,7 +132,7 @@ solver…". Check:
   turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
   the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
   since the page writes no snapshots), and one just under it sets up in the threaded page
-  too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
+  too (set-up may free no grid-sized block: `docs/notes/project.md`, "Memory is counted");
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
   (kept in view down the tab, with fields focused under it scrolled clear of it, and an
   error there a few lines high on a phone, a long quoted line scrolling in it rather than
@@ -250,7 +252,7 @@ it overrides `?example=`).
 
 Most of that list is automated, against the built page, where Node 22 and Playwright are
 installed: CI, a cloud container, or a host where you choose to install them; not the dev
-container, which has no Node (AGENTS.md, Notes, "The page's tests"):
+container, which has no Node (`docs/notes/page.md`, "The page's tests"):
 
 ```bash
 just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
@@ -708,8 +710,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   server); `ready`, `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`,
   `inversionFrame`, `modelNpy`, `error` out (`inversionAttached`, `deleted`,
   `reconnecting`, `started` and `sending` from the server). worker.js and remote.js answer
-  the same. **On a run server's page nothing is set up before Run** (B3; AGENTS.md, "The
-  page's runs on the server"): remote.js is made with config.js's `planned` (app.js hands
+  the same. **On a run server's page nothing is set up before Run** (B3; `docs/notes/server.md`,
+  "The page's runs on the server"): remote.js is made with config.js's `planned` (app.js hands
   it the model files), and `load` plans the configuration, answering `loaded` with `id`
   null and the planned info (the server's kernels added; `note` when a plane is too large
   to plan the model under), and the view it is then asked for with a planned frame;
@@ -766,8 +768,14 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   Run is still the latest (`ask` sets `state.running` so): dropped as out of date behind a
   Pause pressed before Run's answer, it left Run doing nothing until a reload, as the solver
   had no run left (`run: null` on every request after).
-  `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
-  message goes there, here and in the README in the same change.
+  `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler in the
+  build or `just lint`), each message its own typedef, `FromSolver` their union. `just
+  web-check` (CI's web job, before the build) runs tsc over the files marked `// @ts-check`
+  (`web/jsconfig.json`: protocol.js, remote.js, worker.js and scheduler.js so far), so a
+  message sent with a field its type lacks, or a field renamed on one side, fails there.
+  Install it as Playwright is: `npm install --global typescript@6.0.3`. A new message goes
+  in protocol.js, here and in the README in the same change; a file newly marked must pass
+  `just web-check` first.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
   anywhere; a server's comes with its pictures, `X-Peak`, so none with live pictures off), `clip`, and, with live pictures, the `section`'s values
   `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
@@ -924,7 +932,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (arrows, Home, End; `aria-controls` their `panel-*`), as the WAI-ARIA Authoring
   Practices' tabs pattern has them. The Settings tab's table rows are named by form.js
   (`fillRows`, below), and the test checks them with the rest.
-- **A field's help** (M7; `web/www/help.js`, AGENTS.md's Notes, "The Settings form speaks
+- **A field's help** (M7; `web/www/help.js`, `docs/notes/page-forms.md`, "The Settings form speaks
   plainly"; `e2e/form.test.mjs`). To give any field its ⓘ, write it in the HTML with
   `data-help` on the element that holds it (one sentence: what it does, its default, when to
   change it, from config.rs's doc comments or the README, never guessed) and, inside, an
@@ -980,7 +988,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   one in view says it, until the next edit is written; and every field shows what the
   configuration holds again (`restore`, which writes the focused field too), so no field
   keeps a value the TOML hasn't. A field that can't be empty, emptied, is restored so too.
-- **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
+- **Settings sections** (M7; `docs/notes/page-forms.md`, "The Settings form reaches what the
   configuration holds"). A field that edits a part of the configuration the form didn't
   have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
   reads them); an edit `settings::edit` takes, with native tests that run it over every
@@ -997,7 +1005,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
   `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
   (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
-  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them,
+  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings/form.rs` writes them,
   and so do the tables' cells (`tableRow` marks them; a qp alone may be 1e9), which are
   cut without "…", as their values overflow by a pixel at most.
   **Snapshots**: a card per `[[snapshot]]` cloned from `#snapshot-card` (index.html's
@@ -1020,7 +1028,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (`data-band`) written together by `editBand`, its defaults (`settings`'s
   `attenuation.default_band` and `default_reference`) shown as placeholders and in
   `#attenuation-default`, which the fields are described by.
-- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, AGENTS.md's Notes, "Copy
+- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, `docs/notes/page-forms.md`, "Copy
   link puts the configuration in the page's address"; `test/share.test.mjs`,
   `e2e/editor.test.mjs`). A link is `#config=` and the text's UTF-8 as raw DEFLATE in
   base64url without padding: `encode` and `decode` in share.js, which touch no document, so
@@ -1043,8 +1051,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   the first `ready` has taken `linkRead`) takes `linkRead`'s place, and `openLink` opens
   the latest (opened at once, it was set up before the worker was there, then taken for an
   example and out of the address). Copy link uses `util.copy`, which says
-  whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
-  error is said at its place"): config.js's `configError` (settings.rs's `config_error`)
+  whether it copied. **Why the text doesn't read** (`docs/notes/page-forms.md`, "A configuration's
+  error is said at its place"): config.js's `configError` (settings/form.rs's `config_error`)
   gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
   selection; a CRLF one unit, as the textarea's value has it) or `{message}` for an error
   with no place, or for the reading itself failing, never a throw; `placed` words it "Line L,
@@ -1052,7 +1060,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   app.js's `edited` runs) calls `checkText`, which says a new reason once typing has rested
   `REST` (1 s, from the editor's own `input` events) and clears one at once; keep it off the
   selection: only Show (`showPlace`) moves the caret, and `depthOf` scrolls the editor to the
-  place, as Chromium doesn't. Tests: settings.rs's native ones (multi-byte text and CRLF
+  place, as Chromium doesn't. Tests: settings/form.rs's native ones (multi-byte text and CRLF
   before the error, every example), wasm.test.mjs (JavaScript's string indices are the
   offsets), and editor.test.mjs (typed, said after the rest, the caret kept, Show; a header
   left open).
@@ -1075,7 +1083,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   **Threads** says "1 of 4" when the policy took fewer than the cores (its title says why);
   a speed is kept under the threads the run had (`measuredSpeed`), and the Plan tab's
   "This browser" times a configuration on the threads it would get here. The limits were
-  measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's size"): a
+  measured in headless Chromium on 4 cores (`docs/notes/page.md`, "Threads by the run's size"): a
   band's hand-over between WebAssembly's threads costs about as much as tens of thousands
   of nodes' updates, so the 2D examples ran 3–10 times slower on 4 threads than on one.
 - **Click moves the source** (`#move-source`, under Live pictures; `moveSourceTo` in
@@ -1214,10 +1222,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   or after a trap. Its refusals are `plan()`'s, in the set-up's words, but two that carry
   `fallback`, for the set-up to decide: `"spheres"` (layers alone unphysical, which spheres
   may hide) and `"large"` (model files too large for the page's WebAssembly; a trap
-  without model files is a plain refusal, in its words). Native tests in
-  planned.rs hold it bit for bit to a set-up over every example and fixture (AGENTS.md,
-  "The model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of
-  the same build. remote.js's `load` is what calls it, on a run server's page, and frees it
+  without model files is a plain refusal, in its words). Native tests in planned.rs hold it
+  bit for bit to a set-up over every example and fixture (`docs/notes/page-forms.md`, "The
+  model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of the
+  same build. remote.js's `load` is what calls it, on a run server's page, and frees it
   once: when another configuration, Run's start, an attach, the page going during Run or the
   solver's end takes its place; a refusal with `fallback` sets the run up on the server to
   show it.
@@ -1332,7 +1340,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60
   min or 90 s) for `run`, `shots`, a gradient by strategy or an inversion, on a machine
   profile: generic names only (decision D8), each speed measured at a stencil order and
-  cited in a comment (the README's tables, AGENTS.md, the research log). The work is the
+  cited in a comment (the README's tables, `docs/notes`, the research log). The work is the
   plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
   inside a surface ×1.25; an inversion's stages, preconditioner runs, a gradient per shot
   per iteration, and one line-search trial's forward run per shot in each stage's first
@@ -1406,13 +1414,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   used to finish the unit first; so does switching solvers. With the server's solver all of
   it goes to the server, as before. `robust.test.mjs` holds the inversion's worker up for
   ten seconds and steps the run meanwhile.
-- Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
+- Logic worth testing goes in Rust: `settings/` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
 - **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
   Settings, FWI or Plan tab open from 1100, read from `main`'s `data-tab`, which `showTab`
   sets: keyed on a `:has()` over `main`, every style recalculation while a run drew took 4.5
-  times as long, AGENTS.md's "The page's look, refreshed") is a column three times a laptop's window, so from 861 px across
+  times as long, `docs/notes/page.md`'s "The page's look, refreshed") is a column three times a laptop's window, so from 861 px across
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
@@ -1460,7 +1468,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Examples in `examples/` appear in the page's menu automatically, `explosion-2d.toml`
   first (`build.sh` puts it at the head of `examples/index.json`), and say what to watch
   for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs` and
-  `settings.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
+  `settings/transforms.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.
@@ -1470,9 +1478,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 
 ## Threads
 
-The threaded build fails in subtle ways; `AGENTS.md` (Notes) lists the four requirements and
-what each looks like when it's missing. In short: nightly `-Z build-std` with atomics, explicit
-shared-memory and TLS linker flags, the rewritten import in wasm-bindgen-rayon's worker
+The threaded build fails in subtle ways; `docs/notes/page.md` ("Threads in the browser")
+lists the four requirements and what each looks like when it's missing. In short: nightly
+`-Z build-std` with atomics, explicit shared-memory and TLS linker flags, the rewritten
+import in wasm-bindgen-rayon's worker
 helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh`,
 `web/Cargo.toml`, the three Containerfiles, the Justfile (static-web-server) and `ci.yaml`;
 `just lint` fails when they disagree.

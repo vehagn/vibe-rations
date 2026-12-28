@@ -611,18 +611,18 @@ fn the_free_surface_excess_by_frequency_and_depth() {
 }
 
 /// The Born run and the Hessian against Lamb's problem (`just accuracy
-/// hessian_against_lambs_problem`). For uniform changes of the half-space, of its speeds (vp
-/// and vs together, so that it stays a Poisson solid) and of its density, Pekeris's closed
-/// form gives the traces' derivatives and the L2 misfit's 2 × 2 Hessian,
-/// χ″_ij = w ⟨∂_i d, ∂_j d⟩ + w ⟨d - d_obs, ∂_ij d⟩, here against observed data from Pekeris
-/// for a solid 2% faster and 1% denser (w = 1/‖d_obs‖²). The solver's Born run and Hessian
-/// products (every node changed, the layers' too) are set beside it, and beside the solver's
-/// own derivatives along the same directions: central differences of its traces for the
-/// speeds (extrapolated, Δt, the layers and the operator held), and the exact scaling for
-/// density (d ∝ 1/ρ at fixed speeds, in the scheme as in the solid). So the error the free
-/// surface puts into the traces can be followed into J and H, at 10 m and 5 m, and at 5 m
-/// with `surface_slope`; and again with the solver's own data for the faster, denser solid,
-/// which leaves its error out of the residual. About 20 minutes.
+/// hessian_against_lambs_problem`; the report's experiment `verification/lamb-hessian`). For
+/// uniform changes of the half-space, of its speeds (vp and vs together, so that it stays a Poisson
+/// solid) and of its density, Pekeris's closed form gives the traces' derivatives and the L2
+/// misfit's 2 × 2 Hessian, χ″_ij = w ⟨∂_i d, ∂_j d⟩ + w ⟨d - d_obs, ∂_ij d⟩, here against observed
+/// data from Pekeris for a solid 2% faster and 1% denser (w = 1/‖d_obs‖²). The solver's Born run
+/// and Hessian products (every node changed, the layers' too) are set beside it, and beside the
+/// solver's own derivatives along the same directions: central differences of its traces for the
+/// speeds (extrapolated, Δt, the layers and the operator held), and the exact scaling for density
+/// (d ∝ 1/ρ at fixed speeds, in the scheme as in the solid). So the error the free surface puts
+/// into the traces can be followed into J and H, at 10 m and 5 m, and at 5 m with `surface_slope`;
+/// and again with the solver's own data for the faster, denser solid, which leaves its error out of
+/// the residual. About 20 minutes.
 ///
 /// Measured (the research log's "The Hessian", 2026-11-27): the speeds' derivative is 1.1–1.3
 /// times as far from Pekeris's as the traces are (17.7–34.7% at 10 m, 6.8–11.5% at 5 m,
@@ -645,9 +645,16 @@ fn hessian_against_lambs_problem() {
     const DENSER: f64 = 0.01;
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let rel = |a: f64, b: f64| (a - b) / b.abs();
+    // The report's experiment `verification/lamb-hessian`.
+    let report = common::report::Report::new("lamb-hessian");
     for (h, slope) in [(10.0, false), (5.0, false), (5.0, true)] {
         let started = Instant::now();
         let label = format!("{h} m{}", if slope { ", surface slope" } else { "" });
+        let (surface, key) = match (h, slope) {
+            (_, true) => ("slope", "h5_slope"),
+            (10.0, false) => ("mirror", "h10"),
+            _ => ("mirror", "h5"),
+        };
         let text = survey::config(h, "", "");
         let text = if slope {
             text.replace(
@@ -806,13 +813,31 @@ fn hessian_against_lambs_problem() {
         for (k, p) in survey::RECEIVERS.iter().enumerate() {
             let at = k * samples..(k + 1) * samples;
             let r = norm(sub(*p, survey::SOURCE));
-            println!(
-                "  {r:5.1} m: traces against Pekeris {:.2}%; ∂d/∂(speeds): solver's against \
-                 Pekeris's {:.2}%, Born against the solver's {:.1e}",
-                100.0 * misfit(&s[at.clone()], &d[at.clone()]),
-                100.0 * misfit(&sa[at.clone()], &da[at.clone()]),
+            let (traces, derivative, born) = (
+                misfit(&s[at.clone()], &d[at.clone()]),
+                misfit(&sa[at.clone()], &da[at.clone()]),
                 misfit(&jacobian[0][at.clone()], &sa[at.clone()]),
             );
+            println!(
+                "  {r:5.1} m: traces against Pekeris {:.2}%; ∂d/∂(speeds): solver's against \
+                 Pekeris's {:.2}%, Born against the solver's {born:.1e}",
+                100.0 * traces,
+                100.0 * derivative,
+            );
+            report.row(
+                "traces",
+                &[
+                    ("spacing", h.into()),
+                    ("surface", surface.into()),
+                    ("distance", r.into()),
+                    ("traces", traces.into()),
+                    ("derivative", derivative.into()),
+                    ("born", born.into()),
+                ],
+            );
+            report.range(&format!("traces_{key}_percent"), 100.0 * traces);
+            report.range(&format!("derivative_{key}_percent"), 100.0 * derivative);
+            report.range("born", born);
         }
         println!(
             "  ∂d/∂(density): Born against -d {:.1e}; the residual's size: Pekeris's {:.2}%, \
@@ -822,8 +847,22 @@ fn hessian_against_lambs_problem() {
             100.0 * misfit(&s, &observed),
             100.0 * misfit(&s, &own),
         );
+        report.value(
+            &format!("residual_{key}_percent"),
+            100.0 * misfit(&s, &observed),
+        );
+        report.value(
+            &format!("own_residual_{key}_percent"),
+            100.0 * misfit(&s, &own),
+        );
+        report.range("pekeris_residual_percent", 100.0 * misfit(&d, &observed));
+        report.range(
+            "born_density",
+            misfit(&jacobian[1], &s.iter().map(|v| -v).collect::<Vec<_>>()),
+        );
         let names = ["speeds, speeds", "speeds, density", "density, density"];
-        for (name, (i, j)) in names.iter().zip([(0, 0), (0, 1), (1, 1)]) {
+        let entries = ["speeds-speeds", "speeds-density", "density-density"];
+        for ((name, entry), (i, j)) in names.iter().zip(entries).zip([(0, 0), (0, 1), (1, 1)]) {
             let (exact, solver) = (
                 gn_exact[i][j] + second_exact[i][j],
                 gn_solver[i][j] + second_solver[i][j],
@@ -844,6 +883,48 @@ fn hessian_against_lambs_problem() {
                 100.0 * rel(gn_solver[i][j] + second_own[i][j], exact),
                 100.0 * rel(second_own[i][j], second_exact[i][j]),
             );
+            let cells = [
+                rel(solver, exact),
+                rel(gn_solver[i][j], gn_exact[i][j]),
+                rel(second_solver[i][j], second_exact[i][j]),
+                rel(gn_solver[i][j] + second_own[i][j], exact),
+                rel(second_own[i][j], second_exact[i][j]),
+            ];
+            report.row(
+                "hessian",
+                &[
+                    ("spacing", h.into()),
+                    ("surface", surface.into()),
+                    ("entry", entry.into()),
+                    ("pekeris", exact.into()),
+                    ("second-share", (second_exact[i][j] / exact).into()),
+                    ("whole", cells[0].into()),
+                    ("gauss-newton", cells[1].into()),
+                    ("second", cells[2].into()),
+                    ("own", cells[3].into()),
+                    ("own-second", cells[4].into()),
+                    ("product", rel(full[i][j], solver).into()),
+                    (
+                        "born-gauss-newton",
+                        rel(gn_born[i][j], gn_solver[i][j]).into(),
+                    ),
+                ],
+            );
+            let names = ["whole", "gauss_newton", "second", "own", "own_second"];
+            for (name, cell) in names.iter().zip(cells) {
+                report.range(&format!("{name}_{key}_percent"), 100.0 * cell.abs());
+                report.range(&format!("{name}_percent"), 100.0 * cell.abs());
+            }
+            report.range(
+                "second_share_percent",
+                100.0 * (second_exact[i][j] / exact).abs(),
+            );
+            report.range("product", rel(full[i][j], solver).abs());
+            report.range(
+                "born_gauss_newton",
+                rel(gn_born[i][j], gn_solver[i][j]).abs(),
+            );
         }
+        report.range("symmetry", rel(full[0][1], full[1][0]).abs());
     }
 }

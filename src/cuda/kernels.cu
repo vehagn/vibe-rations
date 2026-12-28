@@ -39,58 +39,11 @@ typedef struct Wide {
 typedef double Wide;
 #endif
 
-/* Everything a kernel reads, passed by value. Eight-byte members first, then an even number
- * of four-byte ones, so that it has no padding: Args in src/cuda.rs mirrors it. An OpenCL
- * kernel may take no addresses in a structure, so there the arrays are its parameters after
- * the structure, in this order (ARRAYS below), and the structure starts at volume. OpenCL
- * promises room for 1024 bytes of a kernel's parameters and no more (the structure's numbers
- * and eight bytes an array): what can share an array does, as kept's twelve values a node. */
+/* The numbers every kernel reads, passed by value as its first parameter; its arrays follow as
+ * parameters of their own (the families below), since an OpenCL kernel may take no addresses
+ * in a structure. Eight-byte members first, then an even number of four-byte ones, so that it
+ * has no padding: Args in src/cuda.rs mirrors it from its member `volume` on. */
 typedef struct Args {
-#ifndef __OPENCL_VERSION__
-    float *f[9];        /* vx vy vz sxx syy szz sxy sxz syz */
-    float *m[8];        /* bx by bz lam l2m mxy mxz myz, each times dt */
-    float *psi_v[3];    /* CPML memory of the velocity update along x, y, z */
-    float *psi_s[3];    /* and of the stress update */
-    float *profile;     /* CPML coefficients: per axis, at nodes then half nodes, a, b, 1/kappa */
-    float *sponge;      /* the sponge's factors along x, then y, then z */
-    int *term_field;    /* point operators' terms: the field, */
-    int *term_index;    /* the padded index, */
-    float *term_weight; /* the weight, */
-    int *term_source;   /* and the source whose value it takes */
-    float *values;      /* the sources' values: a row per step */
-    float *gathered;    /* what the receivers' terms read: a row per sample */
-    float *peak;        /* the largest velocity of each row of nodes */
-    /* A gradient's (cuda/replay.rs): */
-    float *v[3];        /* the velocities strain differentiates, or copy copies into */
-    float *e[6];        /* the strain rates strain writes or adds to; what inject adds to with which 1 */
-    float *ea[6];       /* the adjoint strain correlate reads */
-    float *before[3];   /* the forward velocities before the step correlated, */
-    float *after[3];    /* and after it */
-    double *sums;       /* the correlations' sums, eight a padded node (gradient::Sums) */
-    double *lit;        /* the illumination, one an interior node */
-    /* A medium that attenuates (Relaxation in src/solver.rs): */
-    float *loss[5];     /* 1/Q of the bulk and of the shear modulus at the nodes, then of the
-                         * shear modulus where sxy, sxz and syz are */
-    float *psi_q[6];    /* the mechanisms' memory of the dilatation, the xx and yy deviators and
-                         * the xy, xz and yz shears: each holds every mechanism's interior
-                         * nodes, one mechanism after another */
-    /* A gradient's in such a medium: */
-    float *kept;        /* what the relaxations have made of a run's strain, twelve a padded
-                         * node (solver.rs's Relaxed): of the dilatation, the xx and yy
-                         * deviators and the three shears, then each one's derivative with
-                         * respect to 1/Q */
-    float *noted;       /* dz vz as the free surface fixed it, a value a node of its plane */
-    double *lost;       /* the correlations' sums for 1/Q, five a padded node
-                         * (gradient::Losses) */
-    /* A Born run's and a Hessian's there (cuda/hessian.rs): */
-    float *stepped;     /* what another run's relaxations made of its last step's strain alone,
-                         * laid out as kept */
-    float *moved;       /* the model change's share in the stress update, ten a padded node:
-                         * the change of lam, of l2m and of the three shear moduli, as the
-                         * material's sit, then of 1/Q of the bulk modulus at the node, of
-                         * the shear modulus where sxy, sxz and syz are, and of the shear
-                         * modulus's own at the node, 1/Qs (zero where Q is held) */
-#endif
     Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
     int halo[3];
@@ -125,6 +78,72 @@ typedef struct Args {
     float qk[3];        /* and what the strain rate itself gains */
 } Args;
 
+/* The arrays, in families: after the numbers each kernel takes the families it reads, those
+ * ARRAYS_<kernel> names above it, and no others, so that its parameters stay well within the
+ * 1024 bytes OpenCL promises (the numbers and eight bytes an array). X(type, name) for each
+ * array of a family, in order; Args::arrays in src/cuda.rs passes the same families in the
+ * same order, and a test there reads them here. A new array goes in a family, here and in
+ * src/cuda.rs's Arrays, and in the lists of the kernels that read it. */
+#define A_FIELDS(X)                                                                         \
+    X(float, f0) X(float, f1) X(float, f2) X(float, f3) X(float, f4) X(float, f5) X(float, f6) \
+    X(float, f7) X(float, f8) /* vx vy vz sxx syy szz sxy sxz syz */
+#define A_MATERIAL(X)                                                                       \
+    X(float, m0) X(float, m1) X(float, m2) X(float, m3) X(float, m4) X(float, m5) X(float, m6) \
+    X(float, m7) /* bx by bz lam l2m mxy mxz myz, each times dt */
+/* CPML memory of the velocity update along x, y, z, and of the stress update; then the
+ * coefficients: per axis, at nodes then half nodes, a, b, 1/kappa. */
+#define A_LAYERS(X)                                                                         \
+    X(float, psi_v0) X(float, psi_v1) X(float, psi_v2) X(float, psi_s0) X(float, psi_s1)    \
+    X(float, psi_s2) X(float, profile_)
+#define A_SPONGE(X) X(float, sponge_)           /* the sponge's factors along x, then y, then z */
+/* Point operators' terms: the field, the padded index, the weight, and the source whose value
+ * it takes; the sources' values, a row per step; what the receivers' terms read, a row per
+ * sample. */
+#define A_TERM_FIELD(X) X(int, term_field_)
+#define A_TERM_INDEX(X) X(int, term_index_)
+#define A_TERM_WEIGHT(X) X(float, term_weight_)
+#define A_TERM_SOURCE(X) X(int, term_source_)
+#define A_VALUES(X) X(float, values_)
+#define A_GATHERED(X) X(float, gathered_)
+#define A_PEAK(X) X(float, peak_)               /* the largest velocity of each row of nodes */
+/* A gradient's (cuda/replay.rs): the velocities strain differentiates, or copy copies into;
+ * the strain rates strain writes or adds to, what inject adds to with which 1; the adjoint
+ * strain correlate reads; the forward velocities before the step correlated, and after it; the
+ * correlations' sums, eight a padded node (gradient::Sums); the illumination, one an interior
+ * node. */
+#define A_V(X) X(float, v0) X(float, v1) X(float, v2)
+#define A_E(X) X(float, e0) X(float, e1) X(float, e2) X(float, e3) X(float, e4) X(float, e5)
+#define A_EA(X)                                                                             \
+    X(float, ea0) X(float, ea1) X(float, ea2) X(float, ea3) X(float, ea4) X(float, ea5)
+#define A_BEFORE(X) X(float, before0) X(float, before1) X(float, before2)
+#define A_AFTER(X) X(float, after0) X(float, after1) X(float, after2)
+#define A_SUMS(X) X(Wide, sums_)
+#define A_LIT(X) X(Wide, lit_)
+/* A medium that attenuates (Relaxation in src/solver.rs): 1/Q of the bulk and of the shear
+ * modulus at the nodes, then of the shear modulus where sxy, sxz and syz are; the mechanisms'
+ * memory of the dilatation, the xx and yy deviators and the xy, xz and yz shears, each holding
+ * every mechanism's interior nodes, one mechanism after another. */
+#define A_LOSS(X) X(float, loss0) X(float, loss1) X(float, loss2) X(float, loss3) X(float, loss4)
+#define A_PSI_Q(X)                                                                          \
+    X(float, psi_q0) X(float, psi_q1) X(float, psi_q2) X(float, psi_q3) X(float, psi_q4)    \
+    X(float, psi_q5)
+/* A gradient's in such a medium: what the relaxations have made of a run's strain, twelve a
+ * padded node (solver.rs's Relaxed): of the dilatation, the xx and yy deviators and the three
+ * shears, then each one's derivative with respect to 1/Q; dz vz as the free surface fixed it,
+ * a value a node of its plane; the correlations' sums for 1/Q, five a padded node
+ * (gradient::Losses). */
+#define A_KEPT(X) X(float, kept_)
+#define A_NOTED(X) X(float, noted_)
+#define A_LOST(X) X(Wide, lost_)
+/* A Born run's and a Hessian's there (cuda/hessian.rs): what another run's relaxations made
+ * of its last step's strain alone, laid out as kept; the model change's share in the stress
+ * update, ten a padded node: the change of lam, of l2m and of the three shear moduli, as the
+ * material's sit, then of 1/Q of the bulk modulus at the node, of the shear modulus where
+ * sxy, sxz and syz are, and of the shear modulus's own at the node, 1/Qs (zero where Q is
+ * held). */
+#define A_STEPPED(X) X(float, stepped_)
+#define A_MOVED(X) X(float, moved_)
+
 #ifndef STENCIL_L
 #define STENCIL_L a.l
 #define STENCIL_L_OF(args) ((args)->l)
@@ -141,41 +160,32 @@ typedef struct Args {
 #define MECHANISMS_OF(args) MECHANISMS
 #endif
 
-/* What the languages word differently. KERNEL(name) opens a kernel, whose arguments are `a`;
- * F(q), M(q), PSI_V(q), PSI_S(q), V(q), E(q), EA(q), BEFORE(q), AFTER(q), LOSS(q), PSI_Q(q)
- * and ARRAY(name) are its arrays, q written as a digit; FIELD(q) is field q for a q worked out as it runs, in a
- * kernel that says FIELDS first, and INTO(q) after TARGETS what `which` says a source adds
- * to, field q or e's q;
- * GLOBAL marks a pointer into an array; GID(x) is the thread's index along x among all the
- * threads of the launch, whatever their blocks. */
+/* What the languages word differently. KERNEL(name) opens a kernel, whose numbers are `a` and
+ * whose arrays are those ARRAYS_name lists, each a parameter (PARAMETER); GLOBAL marks a
+ * pointer into an array; GID(x) is the thread's index along x among all the threads of the
+ * launch, whatever their blocks. */
 #ifdef __OPENCL_VERSION__
 #define GLOBAL __global
 #define INLINE
-#define ARRAYS \
-    GLOBAL float *f0, GLOBAL float *f1, GLOBAL float *f2, GLOBAL float *f3, GLOBAL float *f4, \
-    GLOBAL float *f5, GLOBAL float *f6, GLOBAL float *f7, GLOBAL float *f8, \
-    GLOBAL float *m0, GLOBAL float *m1, GLOBAL float *m2, GLOBAL float *m3, GLOBAL float *m4, \
-    GLOBAL float *m5, GLOBAL float *m6, GLOBAL float *m7, \
-    GLOBAL float *psi_v0, GLOBAL float *psi_v1, GLOBAL float *psi_v2, \
-    GLOBAL float *psi_s0, GLOBAL float *psi_s1, GLOBAL float *psi_s2, \
-    GLOBAL float *profile_, GLOBAL float *sponge_, GLOBAL int *term_field_, \
-    GLOBAL int *term_index_, GLOBAL float *term_weight_, GLOBAL int *term_source_, \
-    GLOBAL float *values_, GLOBAL float *gathered_, GLOBAL float *peak_, \
-    GLOBAL float *v0, GLOBAL float *v1, GLOBAL float *v2, \
-    GLOBAL float *e0, GLOBAL float *e1, GLOBAL float *e2, GLOBAL float *e3, GLOBAL float *e4, \
-    GLOBAL float *e5, \
-    GLOBAL float *ea0, GLOBAL float *ea1, GLOBAL float *ea2, GLOBAL float *ea3, \
-    GLOBAL float *ea4, GLOBAL float *ea5, \
-    GLOBAL float *before0, GLOBAL float *before1, GLOBAL float *before2, \
-    GLOBAL float *after0, GLOBAL float *after1, GLOBAL float *after2, \
-    GLOBAL Wide *sums_, GLOBAL Wide *lit_, \
-    GLOBAL float *loss0, GLOBAL float *loss1, GLOBAL float *loss2, GLOBAL float *loss3, \
-    GLOBAL float *loss4, \
-    GLOBAL float *psi_q0, GLOBAL float *psi_q1, GLOBAL float *psi_q2, GLOBAL float *psi_q3, \
-    GLOBAL float *psi_q4, GLOBAL float *psi_q5, \
-    GLOBAL float *kept_, GLOBAL float *noted_, GLOBAL Wide *lost_, \
-    GLOBAL float *stepped_, GLOBAL float *moved_
-#define KERNEL(name) __kernel void name(Args a, ARRAYS)
+#define KERNEL(name) __kernel void name(Args a ARRAYS_##name(PARAMETER))
+#define GID(d) ((int)get_global_id(AXIS_##d))
+#define GID64(d) ((LONG)get_global_id(AXIS_##d))
+#define AXIS_x 0
+#define AXIS_y 1
+#define AXIS_z 2
+#else
+#define GLOBAL
+#define INLINE static __forceinline__ __device__
+#define KERNEL(name) __global__ void name(Args a ARRAYS_##name(PARAMETER))
+#define GID(d) (blockIdx.d * blockDim.d + threadIdx.d)
+#define GID64(d) ((LONG)blockIdx.d * blockDim.d + threadIdx.d)
+#endif
+#define PARAMETER(type, name) , GLOBAL type *name
+
+/* A kernel's arrays: F(q), M(q), PSI_V(q), PSI_S(q), V(q), E(q), EA(q), BEFORE(q), AFTER(q),
+ * LOSS(q), PSI_Q(q) and ARRAY(name), q written as a digit; FIELD(q) is field q for a q worked
+ * out as it runs, in a kernel that says FIELDS first, and INTO(q) after TARGETS what `which`
+ * says a source adds to, field q or e's q. */
 #define F(q) f##q
 #define M(q) m##q
 #define PSI_V(q) psi_v##q
@@ -195,34 +205,6 @@ typedef struct Args {
                                 a.which ? e3 : f3, a.which ? e4 : f4, a.which ? e5 : f5, \
                                 f6,                f7,                f8};
 #define INTO(q) targets[q]
-#define GID(d) ((int)get_global_id(AXIS_##d))
-#define GID64(d) ((LONG)get_global_id(AXIS_##d))
-#define AXIS_x 0
-#define AXIS_y 1
-#define AXIS_z 2
-#else
-#define GLOBAL
-#define INLINE static __forceinline__ __device__
-#define KERNEL(name) __global__ void name(Args a)
-#define F(q) a.f[q]
-#define M(q) a.m[q]
-#define PSI_V(q) a.psi_v[q]
-#define PSI_S(q) a.psi_s[q]
-#define V(q) a.v[q]
-#define E(q) a.e[q]
-#define EA(q) a.ea[q]
-#define BEFORE(q) a.before[q]
-#define AFTER(q) a.after[q]
-#define LOSS(q) a.loss[q]
-#define PSI_Q(q) a.psi_q[q]
-#define ARRAY(name) a.name
-#define FIELDS
-#define FIELD(q) a.f[q]
-#define TARGETS float **targets = a.which ? a.e : a.f;
-#define INTO(q) targets[q]
-#define GID(d) (blockIdx.d * blockDim.d + threadIdx.d)
-#define GID64(d) ((LONG)blockIdx.d * blockDim.d + threadIdx.d)
-#endif
 
 /* The derivative half a node forward of r along stride s (Stencil::forward). */
 INLINE float forward(GLOBAL const float *f, int r, int s, const float *c, int l)
@@ -278,6 +260,7 @@ INLINE float damped(float d, GLOBAL float *psi, GLOBAL const float *p, int w, in
     const int sz = a.padded[0] * a.padded[1];
 
 /* Adds sign times the velocity increment (VelocityUpdate::row). */
+#define ARRAYS_velocity(X) A_FIELDS(X) A_MATERIAL(X) A_LAYERS(X)
 KERNEL(velocity)
 {
     NODE
@@ -390,6 +373,7 @@ KERNEL(velocity)
     }
 
 /* Adds sign times the stress increment (StressUpdate::row). */
+#define ARRAYS_stress(X) A_FIELDS(X) A_MATERIAL(X) A_LAYERS(X)
 KERNEL(stress)
 {
     NODE
@@ -527,6 +511,7 @@ INLINE float relaxed_keeping(float e, float s, GLOBAL float *psi, int len, const
 /* Adds the stress increment of a medium that attenuates (Relaxation::update). */
 #define RELAXED_ALONE(e, s, psi, c) relaxed(e, s, psi, len, &a)
 #define NOTED_NOWHERE(d)
+#define ARRAYS_relax(X) A_FIELDS(X) A_MATERIAL(X) A_LAYERS(X) A_LOSS(X) A_PSI_Q(X)
 KERNEL(relax)
 {
     RELAXATION(RELAXED_ALONE, NOTED_NOWHERE)
@@ -542,6 +527,8 @@ KERNEL(relax)
 #define NOTED_THERE(d) \
     if (a.note) \
         ARRAY(noted)[j * a.n[0] + i] = d;
+#define ARRAYS_keep(X)  \
+    A_FIELDS(X) A_MATERIAL(X) A_LAYERS(X) A_LOSS(X) A_PSI_Q(X) A_KEPT(X) A_NOTED(X)
 KERNEL(keep)
 {
     RELAXATION(RELAXED_KEPT, NOTED_THERE)
@@ -630,6 +617,9 @@ INLINE void take_strain(GLOBAL float *sxx, GLOBAL float *syy, GLOBAL float *szz,
  * times the value of its source in row `row`; a term whose value is zero adds nothing. A
  * pressure residual enters an adjoint run so (Adjoint's Samples::strain). On the free
  * surface ezz is not the term's but the one that leaves szz as it is. */
+#define ARRAYS_impulse(X)                                                                    \
+    A_FIELDS(X) A_MATERIAL(X) A_TERM_INDEX(X) A_TERM_WEIGHT(X) A_TERM_SOURCE(X) A_VALUES(X)  \
+    A_LOSS(X) A_PSI_Q(X) A_KEPT(X)
 KERNEL(impulse)
 {
     if (GID(x) != 0)
@@ -660,6 +650,7 @@ KERNEL(impulse)
 }
 
 /* Damps every field inside the side layers by the sponge's factors (Solver::damp_layers). */
+#define ARRAYS_damp(X) A_FIELDS(X) A_SPONGE(X)
 KERNEL(damp)
 {
     NODE
@@ -680,6 +671,7 @@ KERNEL(damp)
 /* Mirrors the velocities (which = 0), or szz, sxz and syz (1), across the free surface with
  * sign (Solver::mirror_velocity, Solver::mirror_stress): a thread for each value of a padded
  * plane and each plane above the surface. */
+#define ARRAYS_mirror(X) A_FIELDS(X)
 KERNEL(mirror)
 {
     const int p = GID(x);
@@ -711,6 +703,9 @@ KERNEL(mirror)
  * gradient::PressureResiduals::add does); with skip, a term whose value is zero adds nothing,
  * as in Adjoint's injections; with negate, each value's negative, as Source::withdraw takes
  * a step's sources back. */
+#define ARRAYS_inject(X)                                                                       \
+    A_FIELDS(X) A_TERM_FIELD(X) A_TERM_INDEX(X) A_TERM_WEIGHT(X) A_TERM_SOURCE(X) A_VALUES(X)  \
+    A_E(X)
 KERNEL(inject)
 {
     const int first = a.from + GID(x);
@@ -734,6 +729,7 @@ KERNEL(inject)
 
 /* Copies what the receivers' terms from..to read into row `row` of gathered; the weighted
  * sums are taken where the traces are kept. */
+#define ARRAYS_gather(X) A_FIELDS(X) A_TERM_FIELD(X) A_TERM_INDEX(X) A_GATHERED(X)
 KERNEL(gather)
 {
     const int t = a.from + GID(x);
@@ -748,6 +744,7 @@ KERNEL(gather)
  * from..to, value t of gathered, into the field and index the term reads. A band's record
  * (solver::Band::restore_velocity and restore_stress, a step taken back), its velocities'
  * terms and its stresses' each put back by a launch of their own. */
+#define ARRAYS_place(X) A_FIELDS(X) A_TERM_FIELD(X) A_TERM_INDEX(X) A_GATHERED(X)
 KERNEL(place)
 {
     const int t = a.from + GID(x);
@@ -759,6 +756,7 @@ KERNEL(place)
 
 /* The largest particle-velocity component of each row of nodes, or infinity if any is not
  * finite (Solver::peak_velocity): a thread per row. */
+#define ARRAYS_peak(X) A_FIELDS(X) A_PEAK(X)
 KERNEL(peak)
 {
     const int j = GID(x);
@@ -815,6 +813,7 @@ INLINE void strain_rates(GLOBAL const float *vx, GLOBAL const float *vy, GLOBAL 
 /* The strain rates of the velocities v (Solver::strain_rate), written into e, or with
  * which 1 added to it (Solver::add_strain_rate). With note, dz vz on the free surface is the
  * one noted there, which a step in a medium that attenuates fixed through its memory. */
+#define ARRAYS_strain(X) A_V(X) A_E(X) A_NOTED(X)
 KERNEL(strain)
 {
     NODE
@@ -874,6 +873,7 @@ INLINE void correlate_terms(GLOBAL Wide *sum, double volume, int surface, const 
  * the adjoint velocities (the fields' first three) and the forward velocities' change from
  * before to after; and |after|^2 to the illumination. Only where there is double
  * precision. */
+#define ARRAYS_correlate(X) A_FIELDS(X) A_E(X) A_EA(X) A_BEFORE(X) A_AFTER(X) A_SUMS(X) A_LIT(X)
 KERNEL(correlate)
 {
     NODE
@@ -912,6 +912,7 @@ KERNEL(correlate)
  * change since before[0] held them (three a position, which then takes them for the next
  * step), and the adjoint velocities and strain kept for step `row` in gathered (nine a
  * position), into sums (eight a position). A thread a position. */
+#define ARRAYS_correlate_at(X) A_FIELDS(X) A_TERM_INDEX(X) A_GATHERED(X) A_BEFORE(X) A_SUMS(X)
 KERNEL(correlate_at)
 {
     const int t = GID(x);
@@ -944,6 +945,8 @@ KERNEL(correlate_at)
  * the bulk modulus (sums' fifth), the deviators for twice the shear modulus (its fourth), the
  * same on a free surface. The derivatives' terms go into lost: the bulk modulus's, the
  * deviators', the three shears'. */
+#define ARRAYS_correlate_relaxed(X)  \
+    A_FIELDS(X) A_E(X) A_BEFORE(X) A_AFTER(X) A_SUMS(X) A_LIT(X) A_KEPT(X) A_LOST(X)
 KERNEL(correlate_relaxed)
 {
     NODE
@@ -985,6 +988,9 @@ KERNEL(correlate_relaxed)
  * the three shears', the xx and yy deviators': gradient::LOSSY); into sums, eight a
  * position, and lost, five a position. On a free surface dz vz is the one the Born step
  * noted. */
+#define ARRAYS_correlate_relaxed_at(X)                                                    \
+    A_FIELDS(X) A_TERM_INDEX(X) A_GATHERED(X) A_BEFORE(X) A_SUMS(X) A_KEPT(X) A_NOTED(X)  \
+    A_LOST(X)
 KERNEL(correlate_relaxed_at)
 {
     const int t = GID(x);
@@ -1034,6 +1040,7 @@ KERNEL(correlate_relaxed_at)
  * kept for step `row` in values (nine a position: the velocities' change over the step,
  * then the strain rates). The CPU's add_stress_at then zeroes szz on the free surface,
  * which the stress update has just done. A thread a position. */
+#define ARRAYS_scatter_at(X) A_FIELDS(X) A_MATERIAL(X) A_TERM_INDEX(X) A_VALUES(X)
 KERNEL(scatter_at)
 {
     const int t = GID(x);
@@ -1064,6 +1071,7 @@ KERNEL(scatter_at)
 }
 
 /* Copies the velocities, the whole padded arrays, into v: a thread a value. */
+#define ARRAYS_copy(X) A_FIELDS(X) A_V(X)
 KERNEL(copy)
 {
     const LONG t = GID64(x);
@@ -1078,6 +1086,7 @@ KERNEL(copy)
  * change of the material in m, as the material's bx, by and bz sit (dB/B), times another
  * run's velocities' change over its step, after minus before; a thread a value of the whole
  * padded arrays. */
+#define ARRAYS_scatter_velocity(X) A_FIELDS(X) A_MATERIAL(X) A_BEFORE(X) A_AFTER(X)
 KERNEL(scatter_velocity)
 {
     const LONG t = GID64(x);
@@ -1091,6 +1100,7 @@ KERNEL(scatter_velocity)
 /* And with the stresses (MaterialChange::add_stress): the moduli's change in m, as the
  * material's sit, times the strain rates e. On the free surface's plane the plane-stress
  * moduli's change acts on exx and eyy alone, and szz stays zero at its nodes. */
+#define ARRAYS_scatter_stress(X) A_FIELDS(X) A_MATERIAL(X) A_E(X)
 KERNEL(scatter_stress)
 {
     const LONG t = GID64(x);
@@ -1142,6 +1152,9 @@ KERNEL(scatter_stress)
  * the update does, the bulk modulus's with the dilatation and twice the shear modulus's with
  * the deviators, whose 1/Q, 1/Qs, changes only where the quality factors do. On the free
  * surface szz stays as it is (HOLD_SURFACE). */
+#define ARRAYS_scatter_relaxed(X)                                                     \
+    A_FIELDS(X) A_MATERIAL(X) A_LOSS(X) A_PSI_Q(X) A_KEPT(X) A_NOTED(X) A_STEPPED(X)  \
+    A_MOVED(X)
 KERNEL(scatter_relaxed)
 {
     NODE
@@ -1179,6 +1192,9 @@ KERNEL(scatter_relaxed)
  * as its relaxations made them, and in stepped that's derivative with respect to 1/Q, six a
  * position (the dilatation's, the three shears', the xx and yy deviators'). A thread a
  * position. */
+#define ARRAYS_scatter_relaxed_at(X)                                                      \
+    A_FIELDS(X) A_MATERIAL(X) A_TERM_INDEX(X) A_VALUES(X) A_LOSS(X) A_PSI_Q(X) A_KEPT(X)  \
+    A_NOTED(X) A_STEPPED(X) A_MOVED(X)
 KERNEL(scatter_relaxed_at)
 {
     const int t = GID(x);
@@ -1252,6 +1268,7 @@ INLINE float curved_loss(GLOBAL const float *psi, int len, float s, float relaxe
         total[c] += d[q] * step[6 + c]; \
         total[6 + c] += d[q] * curved_loss(psi + at, len, s[r], step[c], &a); \
     }
+#define ARRAYS_loss_change(X) A_LOSS(X) A_PSI_Q(X) A_KEPT(X) A_STEPPED(X) A_MOVED(X)
 KERNEL(loss_change)
 {
     NODE
@@ -1270,6 +1287,7 @@ KERNEL(loss_change)
 
 /* Adds what a run's relaxations made of its last step alone (stepped) to their sum over its
  * steps (kept), Relaxed::add: a thread a padded node. */
+#define ARRAYS_accumulate(X) A_KEPT(X) A_STEPPED(X)
 KERNEL(accumulate)
 {
     const LONG t = GID64(x);
@@ -1282,6 +1300,7 @@ KERNEL(accumulate)
 }
 
 /* Tells whether the structure arrived as it was sent: its size and its last members. */
+#define ARRAYS_layout(X) A_PEAK(X)
 KERNEL(layout)
 {
     if (GID(x) != 0)

@@ -80,7 +80,7 @@ use anyhow::{Result, bail, ensure};
 
 use rayon::prelude::*;
 
-use crate::adjoint::Adjoint;
+use crate::adjoint::{Adjoint, Keeping};
 use crate::born::{
     Change, MaterialChange, Scattering, add_relaxed_stress_at, add_stress_at, add_velocity_at,
     unwarped,
@@ -91,6 +91,7 @@ use crate::gradient::{
     velocities,
 };
 use crate::grid::Grid;
+use crate::medium::{Attenuating, Medium};
 use crate::model::Model;
 use crate::receiver::Receivers;
 use crate::replay;
@@ -118,6 +119,14 @@ pub struct Product {
 }
 
 impl Product {
+    /// Bytes its gradients hold: the gradient, the product and its two terms (for the GPU's
+    /// count, which a browser hasn't got).
+    #[cfg(unix)]
+    pub(crate) fn arrays_bytes(&self) -> usize {
+        let terms: usize = self.terms.iter().map(Gradient::memory_bytes).sum();
+        self.gradient.memory_bytes() + self.product.memory_bytes() + terms
+    }
+
     /// The product in vp, vs and ρ, for the change of them `speeds` (in that order) that the
     /// change in ρ, λ and μ was made from ([`Change::from_velocities`]) at the nodes of
     /// `model`: the product taken through [`Gradient::velocities`], plus that conversion's own
@@ -222,7 +231,7 @@ pub fn hessian_product_watched(
     replay::run_back(sim, &mut back, &checkpoints, every)?;
     drop(checkpoints);
     let ProductSegments { c, peak, .. } = back;
-    let losses = c.adjoints.relaxed.is_some().then(|| c.losses.each_ref());
+    let losses = c.runs.as_ref().map(|_| (), |l| l.losses.each_ref());
     Ok(Product::new(
         &sim.solver,
         change,
@@ -293,43 +302,50 @@ impl<W> ProductSegments<W> {
         let six = |len: usize| std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
         // In a medium that attenuates the adjoint runs keep their strains themselves, so
         // a step's has no array here, and the sums for 1/Q and the surface's planes do.
-        let relaxes = adjoints.relaxed.is_some();
-        let plane = if relaxes && sim.solver.free_surface() {
+        let plane = if sim.solver.free_surface() {
             g.n[0] * g.n[1]
         } else {
             0
         };
+        let Adjoints {
+            pressure,
+            changed_pressure,
+            runs,
+        } = adjoints;
+        let runs = runs.map(
+            |runs| ElasticProduct {
+                runs,
+                adjoint_step: six(len),
+            },
+            |runs| LossyProduct {
+                runs,
+                losses: std::array::from_fn(|_| vec![[0.0; 5]; len]),
+                surface: std::array::from_fn(|_| vec![0.0f32; plane]),
+            },
+        );
         let c = ProductCorrelator {
             scattering,
-            adjoints,
+            pressure: [pressure, changed_pressure],
+            runs,
             strain: six(len),
             born_strain: six(len),
-            adjoint_step: six(if relaxes { 0 } else { len }),
             ahead: std::array::from_fn(|_| vec![0.0f32; len]),
             sums: std::array::from_fn(|_| vec![[0.0; 8]; len]),
-            losses: std::array::from_fn(|_| vec![[0.0; 5]; if relaxes { len } else { 0 }]),
-            surface: std::array::from_fn(|_| vec![0.0f32; plane]),
             unused: vec![0.0f64; g.interior_len()],
             watch,
         };
-        let a = &c.adjoints;
         let arrays = (c.strain.iter().chain(&c.born_strain))
-            .chain(&c.adjoint_step)
             .chain(&c.ahead)
-            .chain(&a.adjoint_strain)
-            .chain(&a.changed_adjoint_strain)
-            .chain(&c.surface)
             .map(Vec::len)
             .sum::<usize>();
         let fixed = sim.memory_bytes()
             + c.scattering.memory_bytes()
-            + a.adjoint.memory_bytes()
-            + a.changed.memory_bytes()
-            + a.pressure.memory_bytes()
-            + a.changed_pressure.memory_bytes()
-            + a.relaxed.as_ref().map_or(0, Relaxed::memory_bytes)
+            + c.runs.memory_bytes()
+            + c.pressure
+                .iter()
+                .map(PressureResiduals::memory_bytes)
+                .sum::<usize>()
             + 3 * std::mem::size_of_val(c.sums[0].as_slice())
-            + 3 * std::mem::size_of_val(c.losses[0].as_slice())
             + std::mem::size_of_val(c.unused.as_slice())
             + 4 * arrays
             + held;
@@ -366,7 +382,7 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::Back for ProductSegments<W> {
 
     fn replay(&mut self, sim: &mut Simulation, slot: usize) -> Result<()> {
         debug_assert_eq!(slot, self.segment.len());
-        let plane = self.c.surface[0].len();
+        let plane = self.c.runs.plane();
         if plane > 0 {
             let mut noted = [vec![0.0f32; plane], vec![0.0f32; plane]];
             let [forward, born] = &mut noted;
@@ -386,8 +402,10 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::Back for ProductSegments<W> {
 
     fn step_back(&mut self, sim: &Simulation, n: usize, before: usize) -> Result<()> {
         // Planes are noted only in a medium that attenuates under a free surface.
-        if !self.c.surface[0].is_empty() {
-            for (plane, noted) in self.c.surface.iter_mut().zip(&self.surface[before + 1]) {
+        if let Medium::Lossy(l) = &mut self.c.runs
+            && !l.surface[0].is_empty()
+        {
+            for (plane, noted) in l.surface.iter_mut().zip(&self.surface[before + 1]) {
                 plane.copy_from_slice(noted);
             }
         }
@@ -400,9 +418,11 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::Back for ProductSegments<W> {
     }
 
     fn finite(&mut self) -> Result<bool> {
-        let a = &self.c.adjoints;
-        Ok(a.adjoint.solver.peak_velocity().is_finite()
-            && a.changed.solver.peak_velocity().is_finite())
+        let (adjoint, changed) = self.c.runs.runs();
+        Ok(
+            adjoint.solver.peak_velocity().is_finite()
+                && changed.solver.peak_velocity().is_finite(),
+        )
     }
 }
 
@@ -410,26 +430,86 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::Back for ProductSegments<W> {
 struct ProductCorrelator<W> {
     /// The Born run, and the material's change it scatters off.
     scattering: Scattering,
-    adjoints: Adjoints,
-    /// The forward and Born strain rates, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾ (empty in a medium that
-    /// attenuates, where the adjoint run keeps a step's as its relaxations leave it).
+    /// The pressure residuals and their change, which a medium that attenuates takes
+    /// through the adjoint runs themselves.
+    pressure: [PressureResiduals; 2],
+    /// The adjoint runs, and what their medium has besides.
+    runs: Medium<ElasticProduct, LossyProduct>,
+    /// The forward and Born strain rates.
     strain: [Vec<f32>; 6],
     born_strain: [Vec<f32>; 6],
-    adjoint_step: [Vec<f32>; 6],
     /// The adjoint velocities before the step under way.
     ahead: [Vec<f32>; 3],
     /// S(u, ũ), S(δu, ũ) and S(u, δũ).
     sums: [Sums; 3],
-    /// The same three's sums for 1/Q in a medium that attenuates, else empty.
-    losses: [Losses; 3],
-    /// In a medium that attenuates under a free surface, ∂z vz on the surface as the
-    /// forward step being correlated fixed it, in the forward and in the Born run (the way
-    /// back sets them before each step), a value a node of the plane; else empty.
-    surface: [Vec<f32>; 2],
     /// The illumination, which a product doesn't use.
     unused: Vec<f64>,
     watch: W,
 }
+
+/// A Hessian product's way back in an elastic medium: the adjoint runs, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
+struct ElasticProduct {
+    runs: ElasticAdjoints,
+    adjoint_step: [Vec<f32>; 6],
+}
+
+/// A Hessian product's way back in a medium that attenuates: the adjoint runs, which keep
+/// their strains as their relaxations leave them; the sums for 1/Q beside S(u, ũ),
+/// S(δu, ũ) and S(u, δũ); and under a free surface ∂z vz there as the forward step being
+/// correlated fixed it, in the forward and in the Born run (the way back sets them before
+/// each step), a value a node of the plane, else empty.
+struct LossyProduct {
+    runs: LossyAdjoints,
+    losses: [Losses; 3],
+    surface: [Vec<f32>; 2],
+}
+
+impl Medium<ElasticProduct, LossyProduct> {
+    /// The adjoint run and its change, whichever the medium.
+    fn runs(&self) -> (&Adjoint, &Adjoint) {
+        match self {
+            Medium::Elastic(e) => (&e.runs.adjoint, &e.runs.changed),
+            Medium::Lossy(l) => (&l.runs.adjoint, &l.runs.changed),
+        }
+    }
+
+    fn runs_mut(&mut self) -> (&mut Adjoint, &mut Adjoint) {
+        match self {
+            Medium::Elastic(e) => (&mut e.runs.adjoint, &mut e.runs.changed),
+            Medium::Lossy(l) => (&mut l.runs.adjoint, &mut l.runs.changed),
+        }
+    }
+
+    /// The nodes of the surface's plane whose ∂z vz the way back notes: those of the free
+    /// surface in a medium that attenuates, none otherwise.
+    fn plane(&self) -> usize {
+        match self {
+            Medium::Elastic(_) => 0,
+            Medium::Lossy(l) => l.surface[0].len(),
+        }
+    }
+
+    /// Bytes the runs and their medium's arrays hold.
+    fn memory_bytes(&self) -> usize {
+        match self {
+            Medium::Elastic(e) => {
+                let steps = e.adjoint_step.iter().map(Vec::len).sum::<usize>();
+                e.runs.memory_bytes() + 4 * steps
+            }
+            Medium::Lossy(l) => {
+                let planes = l.surface.iter().map(Vec::len).sum::<usize>();
+                l.runs.memory_bytes()
+                    + 3 * std::mem::size_of_val(l.losses[0].as_slice())
+                    + 4 * planes
+            }
+        }
+    }
+}
+
+/// What only a medium that attenuates steps back in halves.
+const IN_HALVES: &str = "only a medium that attenuates steps back in halves";
+/// What only an elastic medium steps back whole.
+const WHOLE: &str = "only an elastic medium steps back a whole step at a time";
 
 impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCorrelator<W> {
     type Forward = Solver;
@@ -443,26 +523,28 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
         forward.strain_rate(after, &mut self.strain);
         forward.strain_rate(born_after, &mut self.born_strain);
         // ∂z vz as each run's free surface fixed it through its memory, where noted.
-        let g = forward.grid();
-        let nx = g.n[0];
-        for (strain, noted) in [&mut self.strain, &mut self.born_strain]
-            .into_iter()
-            .zip(&self.surface)
-        {
-            for (j, noted) in noted.chunks(nx).enumerate() {
-                let row = g.idx(0, j, 0);
-                strain[2][row..row + nx].copy_from_slice(noted);
+        if let Medium::Lossy(l) = &self.runs {
+            let g = forward.grid();
+            let nx = g.n[0];
+            for (strain, noted) in [&mut self.strain, &mut self.born_strain]
+                .into_iter()
+                .zip(&l.surface)
+            {
+                for (j, noted) in noted.chunks(nx).enumerate() {
+                    let row = g.idx(0, j, 0);
+                    strain[2][row..row + nx].copy_from_slice(noted);
+                }
             }
         }
         Ok(())
     }
 
     fn relaxes(&self) -> bool {
-        self.adjoints.relaxed.is_some()
+        self.runs.is_lossy()
     }
 
     fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
-        let adjoint = &mut self.adjoints.adjoint;
+        let (adjoint, _) = self.runs.runs_mut();
         for (a, v) in self
             .ahead
             .iter_mut()
@@ -476,9 +558,7 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
     }
 
     fn changed_velocities(&mut self) -> Result<()> {
-        let Adjoints {
-            adjoint, changed, ..
-        } = &mut self.adjoints;
+        let (adjoint, changed) = self.runs.runs_mut();
         let (material, ahead) = (&self.scattering.material, &self.ahead);
         let back = adjoint.solver.fields.velocities();
         changed.step_velocity_adding(|f| material.add_velocity(f, ahead, back));
@@ -486,33 +566,42 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
     }
 
     fn adjoint_stresses(&mut self) -> Result<()> {
-        let Adjoints {
+        let Medium::Lossy(LossyProduct { runs, .. }) = &mut self.runs else {
+            unreachable!("{IN_HALVES}");
+        };
+        let LossyAdjoints {
             adjoint, relaxed, ..
-        } = &mut self.adjoints;
+        } = runs;
         // The step's alone, for the changed run to scatter; then into the sum.
-        adjoint.relaxed.as_mut().expect("kept").clear();
+        adjoint.kept_mut().clear();
         adjoint.step_stress_adding(|_| {});
-        let step = adjoint.relaxed.as_ref().expect("kept");
-        relaxed.as_mut().expect("kept").add(step);
+        relaxed.add(adjoint.kept());
         Ok(())
     }
 
     fn changed_stresses(&mut self) -> Result<()> {
-        let Adjoints {
+        let Medium::Lossy(LossyProduct { runs, .. }) = &mut self.runs else {
+            unreachable!("{IN_HALVES}");
+        };
+        let LossyAdjoints {
             adjoint, changed, ..
-        } = &mut self.adjoints;
+        } = runs;
         let material = &self.scattering.material;
-        let step = adjoint.relaxed.as_ref().expect("kept");
+        let step = adjoint.kept();
         changed.step_stress_scattering(|solver, kept| {
-            material.add_relaxed_stress(solver, step, kept, None)
+            material.add_relaxed_stress(solver, step, Some(kept), None)
         });
-        let kept = changed.relaxed.as_mut().expect("kept");
-        material.add_loss_change(&adjoint.solver, step, kept);
+        material.add_loss_change(
+            &adjoint.solver,
+            adjoint.relaxation(),
+            step,
+            changed.kept_mut(),
+        );
         Ok(())
     }
 
     fn adjoint_step(&mut self) -> Result<Option<usize>> {
-        let adjoint = &mut self.adjoints.adjoint;
+        let (adjoint, _) = self.runs.runs_mut();
         for (a, v) in self
             .ahead
             .iter_mut()
@@ -525,17 +614,25 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
     }
 
     fn adjoint_step_strain(&mut self, forward: &Solver, n: usize) -> Result<()> {
-        let a = &self.adjoints;
-        forward.strain_rate(a.adjoint.solver.fields.velocities(), &mut self.adjoint_step);
-        a.pressure.add(&mut self.adjoint_step, n);
+        let Medium::Elastic(e) = &mut self.runs else {
+            unreachable!("{WHOLE}");
+        };
+        forward.strain_rate(
+            e.runs.adjoint.solver.fields.velocities(),
+            &mut e.adjoint_step,
+        );
+        self.pressure[0].add(&mut e.adjoint_step, n);
         Ok(())
     }
 
     fn changed_step(&mut self, forward: &Solver) -> Result<()> {
-        let Adjoints {
+        let Medium::Elastic(e) = &mut self.runs else {
+            unreachable!("{WHOLE}");
+        };
+        let ElasticAdjoints {
             adjoint, changed, ..
-        } = &mut self.adjoints;
-        let (material, ahead, step) = (&self.scattering.material, &self.ahead, &self.adjoint_step);
+        } = &mut e.runs;
+        let (material, ahead, step) = (&self.scattering.material, &self.ahead, &e.adjoint_step);
         let back = adjoint.solver.fields.velocities();
         changed.step_adding(
             |f| material.add_velocity(f, ahead, back),
@@ -545,9 +642,9 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
     }
 
     fn show(&mut self, n: usize) {
-        let a = &self.adjoints;
-        (self.watch)(Wavefield::Adjoint, n, &a.adjoint.solver);
-        (self.watch)(Wavefield::ChangedAdjoint, n, &a.changed.solver);
+        let (adjoint, changed) = self.runs.runs();
+        (self.watch)(Wavefield::Adjoint, n, &adjoint.solver);
+        (self.watch)(Wavefield::ChangedAdjoint, n, &changed.solver);
     }
 
     fn correlate(
@@ -557,54 +654,61 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
         [before, born_before]: Self::Velocities<'_>,
         [after, born_after]: Self::Velocities<'_>,
     ) -> Result<()> {
-        let a = &self.adjoints;
         let [sums, born_sums, changed_sums] = &mut self.sums;
-        if let Some(relaxed) = &a.relaxed {
-            // The adjoint run's sum over its steps, or what its change keeps itself.
-            let [losses, born_losses, changed_losses] = &mut self.losses;
-            let changed = a.changed.relaxed.as_ref().expect("kept");
-            let (on, sums, losses, relaxed, strain, before, after) = match term {
-                replay::Term::Gradient => (
-                    &a.adjoint.solver,
+        let e = match &mut self.runs {
+            Medium::Elastic(e) => e,
+            Medium::Lossy(l) => {
+                // The adjoint run's sum over its steps, or what its change keeps itself.
+                let [losses, born_losses, changed_losses] = &mut l.losses;
+                let LossyAdjoints {
+                    adjoint,
+                    changed,
+                    relaxed,
+                } = &l.runs;
+                let (on, sums, losses, relaxed, strain, before, after) = match term {
+                    replay::Term::Gradient => (
+                        &adjoint.solver,
+                        sums,
+                        losses,
+                        relaxed,
+                        &self.strain,
+                        before,
+                        after,
+                    ),
+                    replay::Term::Changed => (
+                        &changed.solver,
+                        changed_sums,
+                        changed_losses,
+                        changed.kept(),
+                        &self.strain,
+                        before,
+                        after,
+                    ),
+                    replay::Term::Born => (
+                        &adjoint.solver,
+                        born_sums,
+                        born_losses,
+                        relaxed,
+                        &self.born_strain,
+                        born_before,
+                        born_after,
+                    ),
+                };
+                correlate_relaxed(
+                    forward,
+                    on,
                     sums,
                     losses,
+                    &mut self.unused,
                     relaxed,
-                    &self.strain,
+                    strain,
                     before,
                     after,
-                ),
-                replay::Term::Changed => (
-                    &a.changed.solver,
-                    changed_sums,
-                    changed_losses,
-                    changed,
-                    &self.strain,
-                    before,
-                    after,
-                ),
-                replay::Term::Born => (
-                    &a.adjoint.solver,
-                    born_sums,
-                    born_losses,
-                    relaxed,
-                    &self.born_strain,
-                    born_before,
-                    born_after,
-                ),
-            };
-            correlate_relaxed(
-                forward,
-                on,
-                sums,
-                losses,
-                &mut self.unused,
-                relaxed,
-                strain,
-                before,
-                after,
-            );
-            return Ok(());
-        }
+                );
+                return Ok(());
+            }
+        };
+        let a = &e.runs;
         let (on, sums, strains, before, after) = match term {
             replay::Term::Gradient => (
                 &a.adjoint.solver,
@@ -633,14 +737,16 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
     }
 
     fn add_adjoint_strain(&mut self, run: replay::Adjoint, n: usize) -> Result<()> {
-        let a = &mut self.adjoints;
+        let Medium::Elastic(e) = &mut self.runs else {
+            unreachable!("{WHOLE}");
+        };
+        let a = &mut e.runs;
+        let [pressure, changed_pressure] = &self.pressure;
         let (on, strain, pressure) = match run {
-            replay::Adjoint::Adjoint => (&a.adjoint, &mut a.adjoint_strain, &a.pressure),
-            replay::Adjoint::Changed => (
-                &a.changed,
-                &mut a.changed_adjoint_strain,
-                &a.changed_pressure,
-            ),
+            replay::Adjoint::Adjoint => (&a.adjoint, &mut a.adjoint_strain, pressure),
+            replay::Adjoint::Changed => {
+                (&a.changed, &mut a.changed_adjoint_strain, changed_pressure)
+            }
         };
         on.solver
             .add_strain_rate(on.solver.fields.velocities(), strain);
@@ -650,27 +756,67 @@ impl<W: FnMut(Wavefield, usize, &Solver)> replay::ProductCorrelate for ProductCo
 }
 
 /// The adjoint runs of a Hessian product, at their start ([`hessian_product`]'s): the
-/// pressure residuals and their change, the adjoint run and its change, and the adjoint
-/// strains ε̃ᴺ and δε̃ᴺ they start from, the changed run starting with δM ε̃ᴺ besides its own
-/// residuals.
-///
-/// In a medium that attenuates each run keeps its strain itself, as its relaxations leave
-/// it ([`Adjoint::keeping`]), and the two arrays of strains are empty: the changed run's
-/// over its steps, which the correlations read; the adjoint run's of a step alone, which
-/// its change scatters, their sum over the steps being `relaxed`.
+/// pressure residuals and their change, and the adjoint run and its change with what their
+/// medium has besides.
 pub(crate) struct Adjoints {
     pub(crate) pressure: PressureResiduals,
     pub(crate) changed_pressure: PressureResiduals,
+    pub(crate) runs: Medium<ElasticAdjoints, LossyAdjoints>,
+}
+
+/// The adjoint runs in an elastic medium, and the adjoint strains ε̃ᴺ and δε̃ᴺ they start
+/// from, the changed run starting with δM ε̃ᴺ besides its own residuals.
+pub(crate) struct ElasticAdjoints {
     pub(crate) adjoint: Adjoint,
     pub(crate) changed: Adjoint,
     pub(crate) adjoint_strain: [Vec<f32>; 6],
     pub(crate) changed_adjoint_strain: [Vec<f32>; 6],
-    /// In a medium that attenuates, what the adjoint run's relaxations have made of its
-    /// strain over the steps it has taken ([`Relaxed`]).
-    pub(crate) relaxed: Option<Relaxed>,
+}
+
+/// The adjoint runs in a medium that attenuates, where each keeps its strain itself, as its
+/// relaxations leave it ([`Adjoint::keeping`]): the changed run's over its steps, which the
+/// correlations read; the adjoint run's of a step alone, which its change scatters, their
+/// sum over the steps being `relaxed`.
+pub(crate) struct LossyAdjoints {
+    pub(crate) adjoint: Keeping,
+    pub(crate) changed: Keeping,
+    /// What the adjoint run's relaxations have made of its strain over the steps it has
+    /// taken ([`Relaxed`]).
+    pub(crate) relaxed: Relaxed,
+}
+
+impl ElasticAdjoints {
+    /// Bytes both runs and both strains hold.
+    fn memory_bytes(&self) -> usize {
+        let strains: usize = (self
+            .adjoint_strain
+            .iter()
+            .chain(&self.changed_adjoint_strain))
+        .map(Vec::len)
+        .sum();
+        self.adjoint.memory_bytes() + self.changed.memory_bytes() + 4 * strains
+    }
+}
+
+impl LossyAdjoints {
+    /// Bytes both runs and the adjoint run's sum hold.
+    fn memory_bytes(&self) -> usize {
+        self.adjoint.memory_bytes() + self.changed.memory_bytes() + self.relaxed.memory_bytes()
+    }
 }
 
 impl Adjoints {
+    /// Bytes they hold on the host: both adjoint runs as they start, the pressure residuals,
+    /// both strains and what the relaxations kept (for the GPU's count).
+    #[cfg(unix)]
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let runs = match &self.runs {
+            Medium::Elastic(e) => e.memory_bytes(),
+            Medium::Lossy(l) => l.memory_bytes(),
+        };
+        runs + self.pressure.memory_bytes() + self.changed_pressure.memory_bytes()
+    }
+
     /// From the misfit, its derivative in every sample and its second derivative applied to
     /// the Born traces, as the closures gave them; `sim` finished, `material` the change's.
     pub(crate) fn new(
@@ -693,46 +839,48 @@ impl Adjoints {
         let changes = sim.recorded_residuals(changes);
         let pressure = PressureResiduals::new(sim, &residuals);
         let changed_pressure = PressureResiduals::new(sim, &changes);
-        if sim.solver.relaxation().is_some() {
-            // Each run starts from its last pressure residuals, taken as a strain through
-            // the relaxations; the changed run's start gains what the adjoint run's kept,
-            // scattered as each step's will be ([`replay::ProductCorrelate`]).
-            let adjoint = Adjoint::keeping(sim, residuals)?;
-            let mut changed = Adjoint::keeping(sim, changes)?;
-            let start = adjoint.relaxed.as_ref().expect("kept");
-            changed.scatter_to_start(|solver, kept| {
-                material.add_relaxed_stress(solver, start, kept, None)
-            });
-            let kept = changed.relaxed.as_mut().expect("kept");
-            material.add_loss_change(&adjoint.solver, start, kept);
-            let none = || std::array::from_fn::<_, 6, _>(|_| Vec::new());
-            return Ok(Self {
-                pressure,
-                changed_pressure,
-                relaxed: adjoint.relaxed.clone(),
-                adjoint,
-                changed,
-                adjoint_strain: none(),
-                changed_adjoint_strain: none(),
-            });
-        }
-        let adjoint = Adjoint::new(sim, residuals)?;
-        let mut changed = Adjoint::new(sim, changes)?;
-        let len = sim.solver.grid().padded_len();
-        let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
-        let (mut adjoint_strain, mut changed_adjoint_strain) = (six(), six());
-        pressure.add(&mut adjoint_strain, sim.steps);
-        changed_pressure.add(&mut changed_adjoint_strain, sim.steps);
-        let forward = &sim.solver;
-        changed.add_to_start(|f| material.add_stress(forward, f, &adjoint_strain));
+        let runs = match (
+            Adjoint::in_medium(sim, residuals)?,
+            Adjoint::in_medium(sim, changes)?,
+        ) {
+            (Medium::Lossy(adjoint), Medium::Lossy(mut changed)) => {
+                // Each run starts from its last pressure residuals, taken as a strain
+                // through the relaxations; the changed run's start gains what the adjoint
+                // run's kept, scattered as each step's will be
+                // ([`replay::ProductCorrelate`]).
+                let start = adjoint.kept();
+                changed.scatter_to_start(|solver, kept| {
+                    material.add_relaxed_stress(solver, start, Some(kept), None)
+                });
+                let relaxation = adjoint.relaxation();
+                material.add_loss_change(&adjoint.solver, relaxation, start, changed.kept_mut());
+                Medium::Lossy(LossyAdjoints {
+                    relaxed: start.clone(),
+                    adjoint,
+                    changed,
+                })
+            }
+            (Medium::Elastic(adjoint), Medium::Elastic(mut changed)) => {
+                let len = sim.solver.grid().padded_len();
+                let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
+                let (mut adjoint_strain, mut changed_adjoint_strain) = (six(), six());
+                pressure.add(&mut adjoint_strain, sim.steps);
+                changed_pressure.add(&mut changed_adjoint_strain, sim.steps);
+                let forward = &sim.solver;
+                changed.add_to_start(|f| material.add_stress(forward, f, &adjoint_strain));
+                Medium::Elastic(ElasticAdjoints {
+                    adjoint,
+                    changed,
+                    adjoint_strain,
+                    changed_adjoint_strain,
+                })
+            }
+            _ => unreachable!("both runs are in the same medium"),
+        };
         Ok(Self {
             pressure,
             changed_pressure,
-            adjoint,
-            changed,
-            adjoint_strain,
-            changed_adjoint_strain,
-            relaxed: None,
+            runs,
         })
     }
 }
@@ -745,17 +893,18 @@ impl Product {
         s: &Solver,
         change: &Change,
         sums: [&Sums; 3],
-        losses: Option<[&Losses; 3]>,
+        losses: Medium<(), [&Losses; 3]>,
         misfit: f64,
         memory_bytes: usize,
     ) -> Self {
         // In a medium that attenuates each comes with its rows for 1/Qp and 1/Qs.
+        let losses = s.medium_with(losses);
         let nodes = |i: usize| match &losses {
-            Some(losses) => Gradient {
-                loss: Some(losses_to_nodes(s, sums[i], losses[i])),
-                ..relaxed_to_nodes(s, sums[i], losses[i])
+            Medium::Lossy((medium, losses)) => Gradient {
+                loss: Some(losses_to_nodes(s, *medium, sums[i], losses[i])),
+                ..relaxed_to_nodes(s, *medium, sums[i], losses[i])
             },
-            None => to_nodes(s, sums[i]),
+            Medium::Elastic(()) => to_nodes(s, sums[i]),
         };
         let gradient = nodes(0);
         let terms = [nodes(1), nodes(2)];
@@ -771,14 +920,14 @@ impl Product {
             },
         };
         match losses {
-            Some([losses, ..]) => {
+            Medium::Lossy((medium, [losses, ..])) => {
                 let for_losses =
-                    add_lossy_factors_changes(s, sums[0], losses, change, &mut product);
+                    add_lossy_factors_changes(s, medium, sums[0], losses, change, &mut product);
                 for (row, d) in product.loss.iter_mut().flatten().zip(&for_losses) {
                     row.iter_mut().zip(d).for_each(|(r, d)| *r += d);
                 }
             }
-            None => add_factors_change(s, sums[0], change, &mut product),
+            Medium::Elastic(()) => add_factors_change(s, sums[0], change, &mut product),
         }
         Self {
             gradient,
@@ -866,6 +1015,7 @@ fn add_factors_change(s: &Solver, sums: &Sums, change: &Change, out: &mut Gradie
 /// density, so a change of density alone changes neither.
 fn add_relaxed_factors_change(
     s: &Solver,
+    attenuating: Attenuating<'_>,
     sums: &Sums,
     losses: &Losses,
     change: &Change,
@@ -875,8 +1025,7 @@ fn add_relaxed_factors_change(
     let [nx, ny, nz] = g.n;
     let dt = s.dt();
     let model = s.model();
-    let mechanisms = &s.relaxation().expect("a medium that attenuates").mechanisms;
-    let lost = model.loss.as_ref().expect("a model that attenuates");
+    let (mechanisms, lost) = (&attenuating.relaxation.mechanisms, attenuating.loss);
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
     // As `relaxed_to_nodes` takes a node's shear modulus: stiffened, its stiffening, its 1/Q.
@@ -973,6 +1122,7 @@ fn add_relaxed_factors_change(
 /// whole chain rule's second derivatives ([`add_lossy_factors_change`]).
 fn add_lossy_factors_changes(
     s: &Solver,
+    medium: Attenuating<'_>,
     sums: &Sums,
     losses: &Losses,
     change: &Change,
@@ -981,16 +1131,24 @@ fn add_lossy_factors_changes(
     let n = s.grid().interior_len();
     let mut for_losses = [vec![0.0; n], vec![0.0; n]];
     if change.loss.is_some() {
-        add_lossy_factors_change(s, sums, losses, change, moduli, &mut for_losses);
+        add_lossy_factors_change(s, medium, sums, losses, change, moduli, &mut for_losses);
     } else {
-        add_relaxed_factors_change(s, sums, losses, change, moduli);
+        add_relaxed_factors_change(s, medium, sums, losses, change, moduli);
         let mut unused = Gradient {
             rho: Vec::new(),
             lambda: vec![0.0; n],
             mu: vec![0.0; n],
             loss: None,
         };
-        add_lossy_factors_change(s, sums, losses, change, &mut unused, &mut for_losses);
+        add_lossy_factors_change(
+            s,
+            medium,
+            sums,
+            losses,
+            change,
+            &mut unused,
+            &mut for_losses,
+        );
     }
     for_losses
 }
@@ -1014,6 +1172,7 @@ fn add_lossy_factors_changes(
 /// 1/Qs reach m_q as σ and μ σ′.
 fn add_lossy_factors_change(
     s: &Solver,
+    attenuating: Attenuating<'_>,
     sums: &Sums,
     losses: &Losses,
     change: &Change,
@@ -1024,8 +1183,7 @@ fn add_lossy_factors_change(
     let [nx, ny, nz] = g.n;
     let dt = s.dt();
     let model = s.model();
-    let mechanisms = &s.relaxation().expect("a medium that attenuates").mechanisms;
-    let lost = model.loss.as_ref().expect("a model that attenuates");
+    let (mechanisms, lost) = (&attenuating.relaxation.mechanisms, attenuating.loss);
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
     let of_losses = |q: usize| match &change.loss {
@@ -1215,7 +1373,9 @@ pub struct Block {
     /// changes with the model, the relaxations they were summed through changing with it.
     pub factors: Vec<f64>,
     /// The most memory held at once, counted from its arrays: the gradient run's, or the
-    /// Born runs under way with every column's traces.
+    /// Born runs under way with every column's traces. Each column under way is counted at
+    /// its own peak, so with several at once it is a bound: with Q a column's peak is its
+    /// assembly's moment, which columns stepping together seldom reach at once.
     pub memory_bytes: usize,
 }
 
@@ -1398,6 +1558,10 @@ pub(crate) struct Column {
     /// attenuates), a parameter's nodes together.
     scattered: Vec<f64>,
     factors: Vec<f64>,
+    /// The most bytes its making held at once, counted from its arrays: its change and what
+    /// that changes, the Born run's (as [`BornAt::held`] says), its sums on the grid and the
+    /// rows they make at the nodes.
+    pub(crate) held: usize,
 }
 
 /// The Hessian's entries between the nodes `nodes` (interior indices, each once), in ρ, λ and
@@ -1437,8 +1601,6 @@ pub fn hessian_block(
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let g = sim.solver.grid();
-    let len = g.padded_len();
-    let interior = g.interior_len();
     let points = positions_of(&g, nodes)?;
     let np = points.len();
 
@@ -1447,24 +1609,23 @@ pub fn hessian_block(
     let crate::gradient::Replayed {
         run,
         sums,
-        losses,
         kept: [forward_kept, adjoint_kept],
-        lossy,
+        medium,
     } = crate::gradient::replay(sim, adjoint_source, every, &points)?;
     let kept = std::mem::size_of_val(forward_kept.as_slice())
         + std::mem::size_of_val(adjoint_kept.as_slice())
-        + lossy.as_ref().map_or(0, |l| {
-            std::mem::size_of_val(l.kept[0].as_slice())
-                + std::mem::size_of_val(l.kept[1].as_slice())
-                + std::mem::size_of_val(l.curved.as_slice())
-        })
-        + std::mem::size_of_val(losses.as_slice());
+        + medium.as_ref().lossy().map_or(0, |l| {
+            std::mem::size_of_val(l.kept.kept[0].as_slice())
+                + std::mem::size_of_val(l.kept.kept[1].as_slice())
+                + std::mem::size_of_val(l.kept.curved.as_slice())
+                + std::mem::size_of_val(l.losses.as_slice())
+        });
     let (gradient, misfit, peak_bytes) = (run.gradient, run.misfit, run.memory_bytes);
 
     // The Born runs: per column the solver's step on δv, δσ with the kept forward values as
     // its sources, correlated with the kept adjoint values where they were kept.
     let n = nodes.len();
-    let side = if lossy.is_some() { 5 * n } else { 3 * n };
+    let side = if medium.is_lossy() { 5 * n } else { 3 * n };
     let sim = &*sim;
     let forward = &sim.solver;
     let plane = g.plane_len();
@@ -1475,28 +1636,25 @@ pub fn hessian_block(
         let ([hx, hy, _], [_, sy, sz]) = (g.halos(), g.strides());
         (p % sy - hx) + nx * ((p % sz) / sy - hy)
     };
-    let surface = lossy.is_some() && forward.free_surface();
-    let run = |column: usize| -> Result<Column> {
-        let (scale, change) = column_change(forward, nodes, column);
-        let whole = MaterialChange::new(forward, &change);
-        let beyond = "a node's change moves the material beyond the positions kept";
-        let Some(material) = whole.at(&points) else {
-            bail!(beyond);
-        };
-        let loss = match &lossy {
-            Some(_) => match whole.loss_at(&points) {
-                Some(loss) => loss,
-                None => bail!(beyond),
+    let surface = medium.is_lossy() && forward.free_surface();
+    let gradient_kept = Kept {
+        sums: &sums,
+        medium: medium.as_ref().map(
+            |_| (),
+            |l| KeptLosses {
+                losses: &l.losses,
+                curved: &l.kept.curved,
             },
-            None => Vec::new(),
-        };
-        drop(whole);
+        ),
+    };
+    let born = |at: &AtPositions| -> Result<BornAt> {
+        let AtPositions { material, loss, .. } = at;
         let mut solver = forward.at_rest();
         let r = &sim.receivers;
         let mut receivers =
             Receivers::new(&solver, r.points.clone(), r.components.clone(), r.samples);
-        let mut born_sums: Sums = vec![[0.0; 8]; len];
-        let mut born_losses: Losses = vec![[0.0; 5]; if lossy.is_some() { len } else { 0 }];
+        let mut born_sums = vec![[0.0f64; 8]; np];
+        let mut born_losses = vec![[0.0f64; 5]; if medium.is_lossy() { np } else { 0 }];
         let mut noted = vec![0.0f32; if surface { nx * ny } else { 0 }];
         let mut before = vec![[0.0f32; 3]; np];
         for step in 0..steps {
@@ -1506,18 +1664,18 @@ pub fn hessian_block(
             for (b, &p) in before.iter_mut().zip(&points) {
                 *b = [v[0][p], v[1][p], v[2][p]];
             }
-            match &lossy {
-                Some(lossy) => {
-                    let lost = &lossy.kept[0][rows.clone()];
-                    solver.step_velocity_with(|f, _| add_velocity_at(f, &points, &material, kept));
+            match &medium {
+                Medium::Lossy(lossy) => {
+                    let lost = &lossy.kept.kept[0][rows.clone()];
+                    solver.step_velocity_with(|f, _| add_velocity_at(f, &points, material, kept));
                     let noted = surface.then_some(noted.as_mut_slice());
                     solver.step_stress_keeping(None, noted, |s, _, noted| {
-                        add_relaxed_stress_at(s, &points, &material, &loss, kept, lost, noted)
+                        add_relaxed_stress_at(s, &points, material, loss, kept, lost, noted)
                     });
                 }
-                None => solver.step_with(
-                    |f, _| add_velocity_at(f, &points, &material, kept),
-                    |f, _| add_stress_at(forward, f, &points, &material, kept),
+                Medium::Elastic(()) => solver.step_with(
+                    |f, _| add_velocity_at(f, &points, material, kept),
+                    |f, _| add_stress_at(forward, f, &points, material, kept),
                 ),
             }
             if step.is_multiple_of(sim.record_every) {
@@ -1529,8 +1687,8 @@ pub fn hessian_block(
                 let k = p / plane - g.halo;
                 let mut strain = forward.strain_rate_at(v, p, k);
                 let change = std::array::from_fn(|c| v[c][p] - b[c]);
-                let Some(lossy) = &lossy else {
-                    correlate_at(forward, k, &mut born_sums[p], a, strain, change);
+                let Medium::Lossy(lossy) = &medium else {
+                    correlate_at(forward, k, &mut born_sums[i], a, strain, change);
                     continue;
                 };
                 if surface && k == 0 {
@@ -1539,8 +1697,8 @@ pub fn hessian_block(
                 correlate_relaxed_at(
                     forward,
                     k,
-                    (&mut born_sums[p], &mut born_losses[p]),
-                    (a, &lossy.kept[1][rows.start + i]),
+                    (&mut born_sums[i], &mut born_losses[i]),
+                    (a, &lossy.kept.kept[1][rows.start + i]),
                     strain,
                     change,
                 );
@@ -1551,24 +1709,21 @@ pub fn hessian_block(
             "a Born wavefield blew up"
         );
         let traces = unwarped(sim, &receivers);
-        Ok(match &lossy {
-            Some(lossy) => Column::relaxed(
-                forward,
-                nodes,
-                [&sums, &born_sums],
-                [&losses, &born_losses],
-                Changed {
-                    change: &change,
-                    points: &points,
-                    loss: &loss,
-                    curved: &lossy.curved,
-                },
-                scale,
-                traces,
-            ),
-            None => Column::new(forward, nodes, &sums, &change, scale, &born_sums, traces),
+        let held = solver.memory_bytes()
+            + solver.model().memory_bytes()
+            + 4 * 2 * traces.iter().map(Vec::len).sum::<usize>()
+            + std::mem::size_of_val(born_sums.as_slice())
+            + std::mem::size_of_val(born_losses.as_slice())
+            + std::mem::size_of_val(noted.as_slice())
+            + std::mem::size_of_val(before.as_slice());
+        Ok(BornAt {
+            sums: born_sums,
+            losses: born_losses,
+            traces,
+            held,
         })
     };
+    let run = |column: usize| block_column(forward, nodes, &points, &gradient_kept, column, born);
     let columns: Vec<usize> = (0..side).collect();
     let at_once = at_once.clamp(1, side.max(1));
     let columns: Vec<Column> = if at_once == 1 {
@@ -1583,22 +1738,18 @@ pub fn hessian_block(
             .collect()
     };
 
+    // The columns under way at once: one for each chunk of them.
+    let under_way = side.div_ceil(side.div_ceil(at_once));
+    let column = columns.iter().map(|c| c.held).max().unwrap_or(0);
+    let gradient_bytes = gradient.memory_bytes();
     let (mut block, traces) = Block::assemble(nodes, gradient, misfit, columns, curvature)?;
-    // A Born run under way: its solver, the material's change and the sums, the change and
-    // two kernels at the nodes; in a medium that attenuates the change of 1/Q, both sums
-    // twice (a column's own, then what the change of 1/Q makes of the gradient's), the
-    // plane noted, and five rows a node for the change, the two kernels and that gain (the
-    // speeds' columns holding two of the change's and two more for the moduli's unused).
-    let born = match &lossy {
-        Some(_) => {
-            forward.memory_bytes() + 4 * len * 13 + 2 * 104 * len + 4 * nx * ny + 8 * interior * 20
-        }
-        None => forward.memory_bytes() + 4 * len * 8 + 64 * len + 8 * interior * 9,
-    };
+    // Beside the run, the gradient, its sums and the values kept: the columns under way and
+    // every column's traces, twice while they are assembled, and the matrices.
     let second = sim.memory_bytes()
+        + gradient_bytes
         + std::mem::size_of_val(sums.as_slice())
         + kept
-        + at_once * born
+        + under_way * column
         + 2 * traces
         + 3 * 8 * side * side;
     block.memory_bytes = peak_bytes.max(second);
@@ -1634,6 +1785,131 @@ pub(crate) fn column_change(forward: &Solver, nodes: &[usize], column: usize) ->
     (scale, change)
 }
 
+/// What [`hessian_block`]'s gradient run left that every column reads: the gradient's sums,
+/// and what a medium that attenuates has besides.
+pub(crate) struct Kept<'a> {
+    pub(crate) sums: &'a Sums,
+    pub(crate) medium: Medium<(), KeptLosses<'a>>,
+}
+
+/// What [`Kept`] has besides in a medium that attenuates: the gradient's sums for 1/Q, and
+/// the forward strain rates summed at the positions against the second derivative of the
+/// adjoint strain's relaxations ([`crate::gradient::Lossy::curved`]).
+#[derive(Clone, Copy)]
+pub(crate) struct KeptLosses<'a> {
+    pub(crate) losses: &'a Losses,
+    pub(crate) curved: &'a [[f64; 5]],
+}
+
+/// A column's change ([`column_change`], without its size, which only the column's assembly
+/// reads) and what it changes at the positions kept, which
+/// its Born run scatters from: the material, eight values a position
+/// ([`MaterialChange::at`]), and in a medium that attenuates 1/Q, five
+/// ([`MaterialChange::loss_at`]), else none.
+pub(crate) struct AtPositions {
+    pub(crate) change: Change,
+    pub(crate) material: Vec<[f32; 8]>,
+    pub(crate) loss: Vec<[f32; 5]>,
+}
+
+/// What a column's Born run leaves, on whichever backend ran it: its sums against the
+/// adjoint run at the positions, a position's in its place in the list, and in a medium that
+/// attenuates its sums for 1/Q there (else none); and its traces.
+pub(crate) struct BornAt {
+    pub(crate) sums: Vec<[f64; 8]>,
+    pub(crate) losses: Vec<[f64; 5]>,
+    pub(crate) traces: Vec<Vec<f32>>,
+    /// The most bytes the run held on the host at once, counted from its arrays.
+    pub(crate) held: usize,
+}
+
+/// One column of [`hessian_block`], on the CPU or a device: its change and what that changes
+/// at `points`, the positions kept ([`AtPositions`]), the backend's Born run of it (`born`),
+/// and the column it leaves, against what the gradient run kept (`kept`). Refused where the
+/// change moves the material beyond the positions.
+pub(crate) fn block_column(
+    forward: &Solver,
+    nodes: &[usize],
+    points: &[usize],
+    kept: &Kept<'_>,
+    column: usize,
+    born: impl FnOnce(&AtPositions) -> Result<BornAt>,
+) -> Result<Column> {
+    let (scale, change) = column_change(forward, nodes, column);
+    let whole = MaterialChange::new(forward, &change);
+    let (changed, changing) = (change.memory_bytes(), whole.memory_bytes());
+    let beyond = "a node's change moves the material beyond the positions kept";
+    let Some(material) = whole.at(points) else {
+        bail!(beyond);
+    };
+    let medium = forward.medium_with(kept.medium);
+    let loss = match medium {
+        Medium::Lossy(_) => match whole.loss_at(points) {
+            Some(loss) => loss,
+            None => bail!(beyond),
+        },
+        Medium::Elastic(()) => Vec::new(),
+    };
+    drop(whole);
+    let at = AtPositions {
+        change,
+        material,
+        loss,
+    };
+    let BornAt {
+        sums,
+        losses,
+        traces,
+        held,
+    } = born(&at)?;
+    // What the column holds at once: its change with the material's whole change; then
+    // with what that changes at the positions and the Born run; then with the run's traces,
+    // its sums on the grid and what the column makes of them.
+    let at_positions = changed
+        + std::mem::size_of_val(at.material.as_slice())
+        + std::mem::size_of_val(at.loss.as_slice());
+    let traced = 4 * traces.iter().map(Vec::len).sum::<usize>();
+    let most = |column: Column, sums: usize| Column {
+        held: (changed + changing)
+            .max(at_positions + held)
+            .max(at_positions + traced + sums + column.held),
+        ..column
+    };
+    let len = forward.grid().padded_len();
+    let mut born_sums: Sums = vec![[0.0; 8]; len];
+    for (&p, sum) in points.iter().zip(sums) {
+        born_sums[p] = sum;
+    }
+    let mut on_grid = std::mem::size_of_val(born_sums.as_slice());
+    let Medium::Lossy((attenuating, lossy)) = medium else {
+        let column = Column::new(
+            forward, nodes, kept.sums, &at.change, scale, &born_sums, traces,
+        );
+        return Ok(most(column, on_grid));
+    };
+    let mut born_losses: Losses = vec![[0.0; 5]; len];
+    for (&p, lost) in points.iter().zip(losses) {
+        born_losses[p] = lost;
+    }
+    on_grid += std::mem::size_of_val(born_losses.as_slice());
+    let column = Column::relaxed(
+        forward,
+        attenuating,
+        nodes,
+        [kept.sums, &born_sums],
+        [lossy.losses, &born_losses],
+        Changed {
+            change: &at.change,
+            points,
+            loss: &at.loss,
+            curved: lossy.curved,
+        },
+        scale,
+        traces,
+    );
+    Ok(most(column, on_grid))
+}
+
 impl Column {
     /// What the Born run of `change` (of size `scale`, [`column_change`]) left: its sums
     /// `born_sums` against the adjoint run and its traces; `sums` the gradient's.
@@ -1666,6 +1942,7 @@ impl Column {
             traces,
             scattered: at_nodes(&scattered),
             factors: at_nodes(&factors),
+            held: scattered.memory_bytes() + factors.memory_bytes(),
         }
     }
 }
@@ -1693,8 +1970,10 @@ impl Column {
     /// nodes as the sums do, into the same term: it is the Hessian's own, not the transpose
     /// of anything a Born run leaves. Twice the shear modulus's sum gains so only where the
     /// node's own 1/Qs changes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn relaxed(
         forward: &Solver,
+        medium: Attenuating<'_>,
         nodes: &[usize],
         sums: [&Sums; 2],
         losses: [&Losses; 2],
@@ -1704,8 +1983,8 @@ impl Column {
     ) -> Self {
         let interior = forward.grid().interior_len();
         let to_nodes = |sums: &Sums, losses: &Losses| Gradient {
-            loss: Some(losses_to_nodes(forward, sums, losses)),
-            ..relaxed_to_nodes(forward, sums, losses)
+            loss: Some(losses_to_nodes(forward, medium, sums, losses)),
+            ..relaxed_to_nodes(forward, medium, sums, losses)
         };
         let scattered = to_nodes(sums[1], losses[1]);
         let mut factors = Gradient {
@@ -1716,7 +1995,7 @@ impl Column {
         };
         let change = changed.change;
         let for_losses =
-            add_lossy_factors_changes(forward, sums[0], losses[0], change, &mut factors);
+            add_lossy_factors_changes(forward, medium, sums[0], losses[0], change, &mut factors);
         factors.loss = Some(for_losses);
         let mut gained: Sums = vec![[0.0; 8]; sums[0].len()];
         let mut gained_losses: Losses = vec![[0.0; 5]; losses[0].len()];
@@ -1737,7 +2016,13 @@ impl Column {
                 gained_losses[p][1] = ds[4] * curved[4];
             }
         }
+        let gained_bytes = std::mem::size_of_val(gained.as_slice())
+            + std::mem::size_of_val(gained_losses.as_slice());
         let gained = to_nodes(&gained, &gained_losses);
+        let held = scattered.memory_bytes()
+            + factors.memory_bytes()
+            + gained_bytes
+            + gained.memory_bytes();
         fn all_rows(g: &Gradient) -> [&Vec<f64>; 5] {
             let [p, s] = g.loss.as_ref().expect("rows for 1/Q");
             [&g.rho, &g.lambda, &g.mu, p, s]
@@ -1762,6 +2047,7 @@ impl Column {
             traces,
             scattered: at_nodes(all_rows(&scattered)),
             factors: at_nodes(all_rows(&factors)),
+            held,
         }
     }
 }

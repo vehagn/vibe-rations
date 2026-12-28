@@ -1,0 +1,293 @@
+# Brossier, Operto & Virieux (2009), Geophysics 74(6), WCC105: 2D elastic inversion of the
+# SEG/EAGE Overthrust with a free surface and offsets to 20 km, replicated (the research log,
+# "A long-offset inversion that worked, replicated"). A dip section 20 km along x and 4.675 km
+# down at 25 m (make_model.py: y = 10 km, vs = vp / 1.71, density uniform); explosions 25 m
+# deep every 400 m (every fourth of their 199, 100 m apart), 198 receivers of vx and vz on the
+# surface every 100 m, a 4 Hz Ricker, 20 s (surface waves at about 1.2 km/s cross the 20 km).
+# make_configs.py writes this file; what it leaves open or does otherwise is said there.
+# The truth, for the observed traces:
+#   vibe-rations run --shots examples/overthrust-elastic/true.toml --out out/overthrust-elastic/observed
+[grid]
+points = [833, 1, 203]  # 801 x 187 at 25 m, 16-node layers at the sides and bottom
+spacing = 25.0
+
+[time]
+duration = 20.0
+dt = 0.00185  # held for truth and start alike: about 0.85 of the limit at 6000 m/s
+
+[boundary]
+free_surface = true
+pml_width = 16
+pml_vp_max = 6000.0
+pml_sponge = 0.0  # vp/vs is 1.71: the plain damping would reflect the surface waves
+
+[scheme]
+order = 8
+optimised_for = 5.0  # held for truth and start: vs from 2178 / 1.71 m/s at 2.5 x 4 Hz on 25 m
+
+[model.files]
+vp = "25m/vp.npy"
+vs = "25m/vs.npy"
+rho = "25m/rho.npy"
+
+[[source]]
+position = [500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [1300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [1700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [2100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [2500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [2900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [3300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [3700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [4100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [4500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [4900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [5300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [5700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [6100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [6500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [6900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [7300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [7700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [8100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [8500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [8900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [9300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [9700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [10100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [10500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [10900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [11300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [11700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [12100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [12500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [12900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [13300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [13700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [14100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [14500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [14900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [15300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [15700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [16100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [16500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [16900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [17300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [17700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [18100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [18500.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [18900.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [19300.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [19700.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[[source]]
+position = [20100.0, 0.0, 25.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 4.0 }
+
+[receivers]
+components = ["vx", "vz"]
+
+[[receivers.line]]  # 198 on the free surface, every 100 m, midway between their shots
+from = [550.0, 0.0, 0.0]
+to = [20250.0, 0.0, 0.0]
+count = 198
+
+[output]
+dir = "out/overthrust-elastic/true"
+record_every = 4  # 7.4 ms, ten samples a period at 13.5 Hz

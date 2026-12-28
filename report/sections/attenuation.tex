@@ -84,8 +84,9 @@ The quality factors can be unknowns as well. The gradient for $1/Q_p$ and $1/Q_s
 with finite differences to \vsci{identities/gradient_for_q}, and the Hessian's products for
 a change of them to \vsci{identities/hessian_for_q}.
 \ifattquality
-In the same full space it differs from Born's sensitivity by \bu{qp_gradient} and
-\bu{qs_gradient}. The data of that survey find $1/Q_s$ and barely see $1/Q_p$
+In the same full space the gradient differs from Born's sensitivity by \bu{qp_gradient}
+for $1/Q_p$ and \bu{qs_gradient} for $1/Q_s$. The data of that survey find $1/Q_s$ and
+barely see $1/Q_p$
 (\cref{sec:attenuation:quality}).
 \fi
 
@@ -99,9 +100,10 @@ factors held and then as the unknowns. Lastly, we list what is not there yet.
 \label{sec:attenuation:medium}
 
 The medium is a generalised standard linear solid, in which each modulus relaxes through a
-few mechanisms. Three mechanisms hold $Q_s$ within \attpct{plane-waves/s_fit_percent} and
-$Q_p$ within \attpct{plane-waves/p_fit_percent} of the wanted values over two decades of
-frequency (\cref{fig:attenuation:medium}).
+few mechanisms. For $Q_p = \atti{plane-waves/qp}$ and $Q_s = \atti{plane-waves/qs}$,
+three mechanisms hold $Q_s$ within \attpct{plane-waves/s_fit_percent} and $Q_p$ within
+\attpct{plane-waves/p_fit_percent} of the wanted values over two decades of frequency
+(\cref{fig:attenuation:medium}).
 
 \paragraph{A complex modulus.} For a field which varies as $e^{\mathrm i\omega t}$, a
 linear medium that attenuates obeys Hooke's law \eqref{eq:theory:hooke} with complex
@@ -302,10 +304,10 @@ so the step adds no error of its own to the medium.
 
 \paragraph{The recursion.} The stress update
 \eqref{eq:numerics:sxx}--\eqref{eq:numerics:sxy} multiplies strain rates by moduli. In a
-medium that attenuates, each strain rate $d$ first passes through
+medium that attenuates, each strain rate $\dot e$ first passes through
 \begin{equation}
-  \psi_l \leftarrow b_l\,\psi_l + a_l\,d , \qquad
-  d \leftarrow k\,d + \sum_{l} \psi_l ,
+  \psi_l \leftarrow b_l\,\psi_l + a_l\,\dot e , \qquad
+  \dot e \leftarrow k\,\dot e + \sum_{l} \psi_l ,
   \label{eq:attenuation:step}
 \end{equation}
 once per step, and the unrelaxed modulus multiplies the result. The coefficients are
@@ -325,11 +327,13 @@ boundary. A medium that attenuates keeps $L$ per strain rate at every node.
 \citet{martin2009} step both kinds of memory side by side in one scheme, as we do.
 
 \paragraph{The stepped medium.} The coefficients differ from the layers' for a reason. The
-layers take $b = e^{-(d/\kappa + \alpha)\dt}$ and the memory at the end of the step, which
+layers take $b = e^{-(d/\kappa + \alpha)\dt}$, with the damping $d$, stretch $\kappa$, and
+shift $\alpha$ of \eqref{eq:numerics:stretch}, and the memory at the end of the step. That
 is first order in $\dt$. In a 1D prototype this form attenuated 2--6\% too little, as the
-research log records. With \eqref{eq:attenuation:coefficients}, a strain rate
-$e^{\mathrm i\omega t}$ meets exactly the modulus \eqref{eq:attenuation:modulus} at the
-frequency
+research log's entry of 2026-12-09 records.
+
+With \eqref{eq:attenuation:coefficients}, a strain rate $e^{\mathrm i\omega t}$ meets
+exactly the modulus \eqref{eq:attenuation:modulus} at the frequency
 \begin{equation}
   \hat\omega = \frac{2}{\dt}\tan\frac{\omega\dt}{2} .
   \label{eq:attenuation:warp}
@@ -342,7 +346,7 @@ frequency $f$ then meets the moduli at $f/\sqrt{1 - (\pi f\dt)^2}$. In the runs 
 \cref{sec:attenuation:closed-forms} this is
 \attpct{full-space/stepped_shift_percent} above $f$ at the highest frequency of the
 source. The shift is small where $Q$ is flat, though a closed form must take it into
-account, as we show below.
+account, as those runs show.
 
 \paragraph{What a node keeps.} The three shear stresses take their strain rates through
 the relaxation of the shear modulus. The normal stresses split theirs in two. The bulk
@@ -405,15 +409,16 @@ the closed form with the stepped medium. It is at the level of the elastic runs,
 have \vpct{full-space/explosion_percent_most} and \vpct{full-space/force_percent_most} at
 most (\cref{tab:verification:full-space}).
 
-The second misfit takes the moduli at each trace frequency itself, without the shift of
+The second misfit takes the moduli at the traces' own frequencies, without the shift of
 \eqref{eq:attenuation:warp}. For the explosion it is
 \att{full-space/explosion_unstepped_percent_least}--\attpct{full-space/explosion_unstepped_percent_most},
 several times the first. The warp of the step is therefore measurable, and the medium
 which the solver steps is the one in closed form.
 
-The third misfit is to the elastic closed form. It shows how far the medium moves these
-traces over \qtyrange{100}{250}{m}, which is by
-\att{full-space/explosion_elastic_percent_least}--\attpct{full-space/force_elastic_percent_most}.
+The third misfit is to the elastic closed form. It shows that the medium moves these
+traces by
+\att{full-space/explosion_elastic_percent_least}--\attpct{full-space/force_elastic_percent_most}
+over \qtyrange{100}{250}{m}.
 
 \begin{figure}[htb]
   \centering
@@ -451,26 +456,31 @@ traces over \qtyrange{100}{250}{m}, which is by
     $Q_p = \atti{full-space/qp}$ and $Q_s = \atti{full-space/qs}$. The grey line is the
     elastic closed form of \cref{fig:verification:full-space}. The solver's trace lies on
     the closed form with $Q$, and the difference is to that form. Across the force the
-    trace holds the near field and the S wave, which loses the most. The explosion's run ends at
-    \qty{0.3}{s}. \source{attenuation/full-space}}
+    trace holds the near field and the S wave, which loses the most. The explosion's run
+    ends at \qty{0.3}{s}. \source{attenuation/full-space}}
   \label{fig:attenuation:full-space}
 \end{figure}
 
 \begin{table}[htb]
-\centering
+\centering\small
 \caption{The misfit \eqref{eq:verification:misfit} at every receiver of the two runs in a
   full space that attenuates: to the closed form with the medium as the solver steps it,
-  to the same form with the moduli at each trace frequency itself, and to the elastic
-  closed form. \source{attenuation/full-space}}
+  to the same form with the moduli at the traces' own frequencies, and to the elastic
+    closed form. The offsets $\Delta x$, $\Delta y$, and $\Delta z$ from the source to the
+  receiver and the distance $r$ are in metres, and the misfits in per cent.
+  \source{attenuation/full-space}}
 \label{tab:attenuation:full-space}
 \pgfplotstabletypeset[
-  columns={source,component,distance,misfit,unstepped,elastic},
+  columns={source,component,dx,dy,dz,distance,misfit,unstepped,elastic},
   columns/source/.style={att text, column name={Source}},
   columns/component/.style={att text, column name={Component}},
-  columns/distance/.style={att fixed=1, column name={$r$ (m)}},
-  columns/misfit/.style={att percent=4, column name={Stepped (\%)}},
-  columns/unstepped/.style={att percent=4, column name={Not shifted (\%)}},
-  columns/elastic/.style={att percent=1, column name={Elastic (\%)}},
+    columns/dx/.style={att fixed=0, column name={$\Delta x$}},
+  columns/dy/.style={att fixed=0, column name={$\Delta y$}},
+  columns/dz/.style={att fixed=0, column name={$\Delta z$}},
+  columns/distance/.style={att fixed=1, column name={$r$}},
+  columns/misfit/.style={att percent=4, column name={Stepped}},
+  columns/unstepped/.style={att percent=4, column name={Not shifted}},
+  columns/elastic/.style={att percent=1, column name={Elastic}},
 ]{\data/attenuation/full-space/misfits.csv}
 \end{table}
 \else
@@ -496,9 +506,9 @@ than two cycles, and above it the wavelet has little energy. The measured $Q$ li
 
 The records themselves differ from their closed forms by at most
 \attpct{plane-waves/p_record_percent_most} for P waves and
-\attpct{plane-waves/s_record_percent_most} for S waves. The research log finds the same
-size without attenuation, where it is the reflection of the absorbing layer above the
-sources.
+\attpct{plane-waves/s_record_percent_most} for S waves. Without attenuation the same records
+differ by as much, as the notes on the test in \file{tests/physics.rs} record. That is the
+reflection of the absorbing layer above the sources.
 \else
 \pending{the plane waves' measured $Q$ and phase speed, which need the data of the
   experiment \code{attenuation/plane-waves}}
@@ -514,21 +524,22 @@ solver matches a reference computed with Axitra with envelope misfits of
 \attd{loh3-axitra/h50_pm_t}\%, and \attd{loh3-axitra/h50_pm_v}\%. The misfit
 \eqref{eq:benchmarks:l2} falls as the spacing to the power
 \attd{loh3-axitra/order_l2_mean}. The organisers' reference lies
-\attd{loh3-axitra/file_l2_r}--\attd{loh3-axitra/file_l2_t}\% from Axitra's, so a smaller
-misfit to either says little about the solver.
+\attd{loh3-axitra/file_l2_r}--\attd{loh3-axitra/file_l2_t}\% from Axitra's, so a misfit
+below that to either reference says little about the solver.
 
 \paragraph{The test.} LOH.3 comes from the same validation exercise as LOH.1, and we take
-it as \citet{petersson2012} state it. The layer, the half-space, the source, and the stations are
-those of \cref{sec:benchmarks:loh1}. The layer has $Q_p = 120$ and $Q_s = 40$, and the
-half-space has $Q_p = 155.9$ and $Q_s = 69.3$, none of which changes with frequency. The
-speeds of \cref{tab:benchmarks:models} are those at \qty{2.5}{Hz}.
+it as \citet{petersson2012} state it. The layer, the half-space, the source, and the
+stations are those of \cref{sec:benchmarks:loh1}. The layer has $Q_p = 120$ and $Q_s = 40$,
+and the half-space has $Q_p = 155.9$ and $Q_s = 69.3$, none of which changes with frequency.
+The speeds of \cref{tab:benchmarks:models} are those at \qty{2.5}{Hz}.
 
 We give each modulus three mechanisms over
 \valqty{attenuation/loh3/band_low}{Hz} to \valqty{attenuation/loh3/band_high}{Hz}, as
-\citet{petersson2012} run the test. They hold the $Q$ of each modulus within
-\attpct{loh3/q_error_percent} over that band. Note that the layer's $Q_p$ is the largest
-which its $Q_s$ allows by \eqref{eq:attenuation:bulk}, so all loss in the layer is in
-shear.
+\citet{petersson2012} run the test. Over that band they hold a $Q$ of 1000 within
+\attpct{loh3/q_error_percent}, as the run reports it. \Cref{fig:attenuation:medium} shows
+the same few per cent for a $Q$ of 30 and of 60 over two decades. Note that the layer's
+$Q_p$ is the largest which its $Q_s$ allows by \eqref{eq:attenuation:bulk}, so all loss in
+the layer is in shear.
 
 The moment rate is the Gaussian \eqref{eq:benchmarks:gaussian} with the spread
 \valqty{attenuation/loh3/spread}{s} of our LOH.1 runs, and the measures are those of
@@ -551,7 +562,8 @@ the test's speeds from \qty{2.5}{Hz} to \qty{1}{Hz} with the same law.
 
 The two references do not agree. They differ by \attd{loh3-axitra/file_l2_r}\%,
 \attd{loh3-axitra/file_l2_t}\%, and \attd{loh3-axitra/file_l2_v}\% in the measure
-\eqref{eq:benchmarks:l2}, and by only
+\eqref{eq:benchmarks:l2}, by \attd{loh3-axitra/file_em_r}--\attd{loh3-axitra/file_em_t}\% in
+their envelopes, and by only
 \attd{loh3-axitra/file_pm_t}--\attd{loh3-axitra/file_pm_r}\% in phase. The organisers'
 traces are \attdd{loh3-axitra/file_scale_v}--\attdd{loh3-axitra/file_scale_r} of Axitra's
 in amplitude.
@@ -562,9 +574,11 @@ with Axitra, as we show next.
 
 \paragraph{Results.} \Cref{fig:attenuation:loh3-traces} shows the traces on the
 \qty{50}{m} grid. Next to LOH.1 on the same grid, the late arrivals are much weaker. These
-are the surface waves trapped in the layer, which travel furthest in its $Q_s$ of 40. The
-run takes \valqty[round-mode=places,round-precision=0]{attenuation/loh3/h50_seconds}{s} and
-\valqty[round-mode=places,round-precision=1]{attenuation/loh3/h50_gib}{GiB}.
+are the surface waves trapped in the layer, which travel furthest through its $Q_s$ of 40.
+The run takes \valqty[round-mode=places,round-precision=0]{attenuation/loh3/h50_seconds}{s}
+and \valqty[round-mode=places,round-precision=1]{attenuation/loh3/h50_gib}{GiB} on the
+four threads of the cloud container which made the experiment's data
+(\cref{sec:reproducibility}).
 
 \pgfplotstableread{\data/attenuation/loh3-axitra/traces.csv}\attlohtraces
 \begin{figure}[htb]
@@ -595,7 +609,8 @@ run takes \valqty[round-mode=places,round-precision=0]{attenuation/loh3/h50_seco
   \caption{The velocity at the station \qty{10}{km} from the epicentre of LOH.3, with the
     solver on the \qty{50}{m} grid, Axitra's reference, and their difference. The grey
     line is the solver's trace for LOH.1 on the same grid, i.e.\ the same model without
-    attenuation. The vertical axis points down. \source{attenuation/loh3-axitra}
+    attenuation. The vertical component is positive downwards, as $z$ is.
+    \source{attenuation/loh3-axitra}
     \source{attenuation/loh3} \source{benchmarks/loh1}}
   \label{fig:attenuation:loh3-traces}
 \end{figure}
@@ -604,8 +619,8 @@ run takes \valqty[round-mode=places,round-precision=0]{attenuation/loh3/h50_seco
 comparison on five grids. The measure \eqref{eq:benchmarks:l2} falls with the spacing at
 the orders \attd{loh3-axitra/order_l2_r}, \attd{loh3-axitra/order_l2_t}, and
 \attd{loh3-axitra/order_l2_v} for the three parts, fitted over
-\atti{loh3-axitra/grids} grids. This is the first order which LOH.1 shows against the same
-code, where the free surface is the likely cause (\cref{sec:benchmarks:loh1-codes}).
+\atti{loh3-axitra/grids} grids. This is the first order which LOH.1 shows against Axitra,
+where the free surface is the likely cause (\cref{sec:benchmarks:loh1-codes}).
 
 On the \qty{50}{m} grid the misfit is
 \attd{loh3-axitra/h50_l2_r}\%, \attd{loh3-axitra/h50_l2_t}\%, and
@@ -695,7 +710,7 @@ twice those against Axitra. The two references are themselves
 \end{figure}
 
 \paragraph{Mechanisms.} Both references have an exactly constant $Q$, and the solver holds
-each modulus's only within \attpct{loh3/q_error_percent}. A part of each misfit is therefore the
+each modulus's only within a few per cent. A part of each misfit is therefore the
 medium's and not the grid's. With five mechanisms for three, the \qty{50}{m} grid's
 envelope misfits fall from \attd{loh3-axitra/h50_em_mean}\% to
 \attd{loh3-axitra/m5_em_mean}\% on average, and the measure \eqref{eq:benchmarks:l2} from
@@ -744,9 +759,9 @@ tutorial's explosion with $Q_p = 80$ and $Q_s = 40$. The machine is the one that
 
 \paragraph{The same bits.} Every file of a GPU run is the CPU run's, byte for byte, but
 for the summary, which names the device and the time taken. That is
-\atti{cards/arrays} arrays of traces over the \atti{cards/runs} models, and the pictures
-beside them, each by both routes. The elastic LOH.1 is among them, as it was before the
-medium was added. The tests of
+\atti{cards/arrays} arrays over the \atti{cards/runs} models, each component of the traces
+and each run's times, and the pictures beside them, by both routes. The elastic LOH.1 still
+agrees, as it did before the medium was added. The tests of
 \cref{sec:inversion-checks:gpu} compare whole states after a step, the memory variables
 included, for three small models.
 
@@ -836,13 +851,14 @@ taken on the residuals with its memory variables at rest. This holds because a r
 acts on a strain rate before its modulus multiplies it, so the two commute
 (\cref{sec:attenuation:step}). A pressure residual must then enter as a strain which the
 relaxations take. Entered as a stress, it passes the unrelaxed modulus alone, and the
-dot-product test fails, as the research log records.
+dot-product test fails, as the research log's entry of 2026-12-14 records.
 
-\paragraph{The gradient.} The filter moves to the adjoint side. A forward strain rate
-through a relaxation, summed against the adjoint strain, equals the plain strain rate
-summed against what the adjoint run's own relaxations have made of its strain. The adjoint
-run keeps that as it steps. The way back therefore needs none of the forward run's memory
-variables, and the forward field is replayed from checkpoints, which hold them.
+\paragraph{The gradient.} A relaxation filters the strain rate, and in the gradient this
+filter moves to the adjoint side. A forward strain rate through a relaxation, summed
+against the adjoint strain, equals the plain strain rate summed against what the adjoint
+run's own relaxations have made of its strain. The adjoint run keeps that as it steps, so the
+correlations need none of the forward run's memory variables. The replayed
+forward steps still need them, and the checkpoints hold them.
 \citet{fichtner2014} give the continuous form of such an adjoint and its kernels.
 
 The chain rule has more in it than the elastic one. The model's speeds are those at the
@@ -985,11 +1001,10 @@ The medium has \atti{born-inversion/mechanisms} mechanisms over
 wavelet's frequency.
 
 $Q_p$ is not $2\,Q_s$ here, as it is in \cref{sec:attenuation:closed-forms}. By
-\eqref{eq:attenuation:bulk}
-the bulk modulus's $1/Q$ reaches zero where $\vs$ has grown by the factor
-$\tfrac32\sqrt{Q_s/Q_p}$, since $\vp/\vs = \sqrt3$. That is $+6\%$ for $Q_p = 2\,Q_s$,
-within reach of an inversion. The solver holds $1/Q_\kappa$ at zero beyond it, a kink
-which no linearisation follows. With the quality factors of this survey $1/Q_\kappa$ is
+\eqref{eq:attenuation:bulk} the bulk modulus's $1/Q$ reaches zero where $\vs$ has grown by
+the factor $\tfrac32\sqrt{Q_s/Q_p}$, since $\vp/\vs = \sqrt3$. That is $+6\%$ for
+$Q_p = 2\,Q_s$, within reach of an inversion. The solver holds $1/Q_\kappa$ at zero beyond
+it, a kink which no linearisation follows. With the quality factors of this survey $1/Q_\kappa$ is
 \att{born-inversion/bulk_loss} and the kink lies at $+19\%$.
 
 The reference is the same survey without loss. Its runs take the time step, the wavelet,
@@ -1047,8 +1062,8 @@ that step within the \atti{born-inversion/iterations} iterations of
 \cref{fig:attenuation:born-iterations}. It ends \bq{hats_error} from the true model with
 \bq{hats_misfit} of the misfit left.
 
-With every node of the grid free, the inversion of \cref{sec:usage:inversion} is
-\bq{free_error} wrong in the target's support after the same iterations. Without loss it
+With every node of the grid free instead of the hats, the same inversion is
+\bq{free_error} wrong in the target's support after as many iterations. Without loss it
 is \be{free_error} wrong. \Cref{fig:attenuation:born-models} shows its model.
 
 \begin{figure}[htb]
@@ -1131,9 +1146,9 @@ without. We added no noise to the data, so we have not measured what that costs 
 \paragraph{The same data and a model without loss.} An elastic model cannot explain data
 which attenuate, and what it makes of them has little to do with the target. The start
 without loss leaves a residual of \bq{mismatch_residual} of its traces. The loss of the
-direct waves accounts for \bq{mismatch_direct} alone. The target's scattered waves are
-\bq{mismatch_scattered}, which is \att{born-inversion/mismatch_direct_over_scattered} times
-less.
+direct waves accounts for \bq{mismatch_direct} alone. The target's scattered waves are only
+\bq{mismatch_scattered}, so the loss outweighs them
+\att{born-inversion/mismatch_direct_over_scattered} times.
 
 The theory says what follows. \Cref{tab:attenuation:born-mismatch} takes one Gauss--Newton
 step with the elastic Jacobian on that residual, as closed forms give it and as the solver
@@ -1146,7 +1161,10 @@ models agree to \bq{mismatch_apart} at every damping.
 \caption{One Gauss--Newton step with the elastic Jacobian on the data of the medium that
   attenuates, by damping $\mu$ as a fraction of the largest eigenvalue. The residual is
   the closed forms' (the direct waves' loss and Born's scattered waves with $Q$) or the
-  solver's. \emph{Error} is the model's distance from the target over the target's size.
+  solver's. \emph{Error} is the model's distance from the target over the target's size,
+  and \emph{Cosine} is that of the closed forms' model with the target. \emph{Apart} is the
+  two models' difference over the size of the solver's, and \emph{Largest change} is the
+  largest change of $\vs$ at a node in the closed forms' model.
   \source{attenuation/born-inversion}}
 \label{tab:attenuation:born-mismatch}
 \pgfplotstabletypeset[
@@ -1237,41 +1255,44 @@ full space of \cref{sec:attenuation:inversion}, its gradient differs from Born's
 sensitivity by \bu{qp_gradient} for $1/Q_p$ and by \bu{qs_gradient} for $1/Q_s$. Against
 finite differences the gradient agrees to \vsci{identities/gradient_for_q}.
 
-The data of that survey do not say as much about both. One Gauss--Newton step on the
-solver's data finds $1/Q_s$ to \bu{qs_step}. It finds $1/Q_p$ to \bu{qp_step_best} at
-best.
+The data of that survey say far more about $1/Q_s$ than about $1/Q_p$. One Gauss--Newton
+step on the solver's data finds $1/Q_s$ to \bu{qs_step}. It finds $1/Q_p$ to
+\bu{qp_step_best} at best.
 
 \paragraph{The gradient.} The gradient run of \cref{sec:attenuation:gradients} already
 makes the sums which a gradient for $1/Q$ needs, so no kernel changes, on the CPU or on a
 GPU. What is new is the chain rule from those sums to a node's $1/Q_p$ and $1/Q_s$. It
 holds the density and the speeds at the reference frequency.
 
-A node's quality factors reach the step in three ways. First, the bulk modulus's $1/Q$ of
-\eqref{eq:attenuation:bulk} takes both of them, and the shear modulus's is $1/Q_s$ itself.
-Next, the unrelaxed moduli stiffen with the loss, since the model's speeds are those at
-the reference frequency. Lastly, the shear modulus between nodes is a harmonic mean of
-four nodes' moduli, and its $1/Q$ is their mean weighted by compliance. Both of those move
-with a node's $1/Q_s$.
+A node's quality factors reach the step through seven terms, in three groups. First, the
+bulk modulus's $1/Q$ of \eqref{eq:attenuation:bulk} takes both of them, and the shear
+modulus's $1/Q$ at the node is $1/Q_s$ itself. Next, the unrelaxed bulk and shear moduli
+stiffen with the loss, since the model's speeds are those at the reference frequency.
+Lastly, the shear modulus between nodes is a harmonic mean of four nodes' unrelaxed
+moduli, and its $1/Q$ is their mean weighted by compliance. The harmonic mean moves with a
+node's $1/Q_s$, and the weighted mean moves with it both directly and through the
+stiffening.
 
-These terms are each about as large as the gradient, and they partly cancel. We left each
-of the seven out once, and the check against finite differences failed every time. Five
-of those faults changed the gradient by more than half, as the research log records.
+These terms are each about as large as the gradient, and they partly cancel. We left out
+six of them one at a time, and the three between nodes together. Each fault failed the
+check against finite differences, and five changed the gradient by more than half, as the
+research log's entry of 2026-12-18 records.
 
 \paragraph{The unknown and its bounds.} The unknown is the change of $1/Q$ itself, whereas
 the unknown of a speed is its relative change. By \eqref{eq:attenuation:q}, $1/Q$ is
 already a ratio, and a node which loses nothing has no relative change to make. The data
 are also nearly linear in it.
 
-The bounds are given as quality factors and kept as $1/Q$. A third bound couples the two.
+Each of $1/Q_p$ and $1/Q_s$ has a range, given as quality factors and kept as $1/Q$. A
+third bound couples the two.
 The bulk modulus's $1/Q$ of \eqref{eq:attenuation:bulk} must stay at or above zero, since
 the solver holds it at zero beyond that (\cref{sec:attenuation:inversion}). The misfit has
-a kink there, and it does not feel $1/Q_p$ on the far side. After each step, the inversion
-therefore raises $1/Q_p$ to that edge where it has fallen below. Where the range of
-$1/Q_p$ ends, it lowers $1/Q_s$ instead.
+a kink there, and it does not feel $1/Q_p$ on the far side.
 
-A start which lies beyond the edge is put on it, which is the medium the solver stepped
-anyway. A layer without a $Q_p$ starts there, and so do the nodes of an interface between
-water and rock.
+After each step, the inversion therefore raises $1/Q_p$ to that edge where it has fallen
+below. Where the range of $1/Q_p$ ends, it lowers $1/Q_s$ instead. A start beyond the edge
+is put on it, the medium which the solver stepped anyway. A layer without a $Q_p$ starts
+there, and so do the nodes of an interface between water and rock.
 
 The inversion's gradient for the two agrees with finite differences to
 \vsci{identities/inversion_gradient_for_q}. A test inverts for them on the CPU, through a
@@ -1288,17 +1309,18 @@ Against finite differences the Born run agrees to \vsci{identities/born_for_q}, 
 gradient is its transpose to \vsci{identities/born_transpose_for_q}. Wherever the quality
 factors take part, the products agree to \vsci{identities/hessian_for_q}. The data owe so
 little to $1/Q_p$ that round-off sets these numbers. Halving the step doubles the error,
-so the checks take the better of the plain and the extrapolated differences. The Hessian
-between nodes needs no differences. Where the quality factors take part, it agrees with
-the products to \vsci{identities/hessian_block_for_q}. Each entry is then taken in the
-inversion's own unknowns at its two ends, a relative change of the speeds and density and
-an absolute change of $1/Q$. Weighed by the Gauss--Newton diagonal instead, a node on the
-surface of water spoils the measure. Its $1/Q_p$ changes nothing there, so its entries are
-round-off.
+so the checks take the better of the plain and the extrapolated differences.
+
+The Hessian between nodes needs no differences. Where the quality factors take part, it
+agrees with the products to \vsci{identities/hessian_block_for_q}. Each entry is measured
+per unit of the inversion's own unknowns at its two ends, i.e.\ a relative change of the
+speeds and density and an absolute change of $1/Q$. Weighted by the Gauss--Newton diagonal
+instead, a node on the surface of water spoils the measure. Its $1/Q_p$ changes nothing
+there, so its entries are round-off.
 
 Each of the new terms, left out once, fails its check by more than four times its bound.
-The probes of the Gauss--Newton diagonal and Newton's steps then take the quality factors,
-on the CPU and on a GPU's kernels.
+With them, the probes of the Gauss--Newton diagonal and Newton's steps take the quality
+factors too, on the CPU and on a GPU's kernels.
 
 \paragraph{Against Born's solution.} The survey is that of
 \cref{sec:attenuation:inversion} with the speeds held. The unknowns are the changes of
@@ -1317,7 +1339,8 @@ so the two derivations again share only the medium's definition. The code is in
 
 \paragraph{What the data see.} The data feel a unit of $1/Q_s$ half as much as a unit
 relative change of $\vs$. Hat by hat, the norms of the two columns of $\tens J$ are in the
-ratio \att[3]{born-quality/qs_over_vs_size_smallest}--\att[3]{born-quality/qs_over_vs_size_largest}.
+ratio
+\att[3]{born-quality/qs_over_vs_size_smallest}--\att[3]{born-quality/qs_over_vs_size_largest}.
 The change of $1/Q$ itself is therefore scaled about as the relative change of a speed is.
 
 The two are not alike, though. The cosine between their columns is
@@ -1326,7 +1349,7 @@ We expect both from \eqref{eq:attenuation:q}. At the reference frequency, a unit
 $1/Q_s$ adds $i\mu$ to the shear modulus, where a unit relative change of $\vs$ adds
 $2\mu$. The scattered waves are then half as large and a quarter of a period apart.
 
-$1/Q_p$ is another matter. Its columns have
+The columns of $1/Q_p$ are another matter, with
 \att{born-quality/qp_over_vs_size_smallest}--\att{born-quality/qp_over_vs_size_largest} of
 the norm of those of $\vs$. With $1/Q_s$ held, a change of $1/Q_p$ moves $\lambda$ alone.
 By \eqref{eq:attenuation:moment} such a scatterer is isotropic, so only P waves excite it,
@@ -1430,7 +1453,7 @@ a quarter of a period.
 \end{figure}
 
 An inversion on this survey therefore finds $Q_s$ and leaves $Q_p$ near its start. A
-$Q_p$ which has not moved is then no sign of a $Q_p$ which is right. We have not tried a
+$Q_p$ which has not moved is then no sign that it is right. We have not tried a
 survey which sends more P waves through the target, nor the speeds and the quality factors
 free together.
 \else
@@ -1443,7 +1466,8 @@ free together.
 
 We have not timed a product or a column of the Hessian for the quality factors, on the CPU
 or on a GPU. The library's card tests show that a GPU makes both with the CPU's bits,
-through CUDA and through OpenCL.
+through CUDA and through OpenCL. That is from the research log's entry of 2026-12-23, after
+the data of \cref{tab:inversion-checks:gpu-tests} were made.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
@@ -1453,8 +1477,7 @@ rebuilt gradients therefore refuse a model with a quality factor.
 
 Three more things are missing. The inversions of \cref{sec:attenuation:inversion} and
 \cref{sec:attenuation:quality} have a weak target in a full space, and their data have no
-noise. No inversion of a layered model uses the medium yet, and we have not timed a product
-of the Hessian in it. The web page's form does not offer the
-quality factors. Lastly, no forward run of this section has water, a sphere, or a model file with
-a quality factor, though the checks of \cref{tab:attenuation:derivatives} have the first
-two.
+noise. No inversion of a layered model uses the medium yet. Lastly, no forward run of this
+section has water or a model file with a quality factor. The checks of
+\cref{tab:attenuation:derivatives} have water, and they and the gradients on a card
+(\cref{sec:attenuation:gradients}) have a sphere with quality factors of its own.

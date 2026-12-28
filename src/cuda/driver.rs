@@ -412,11 +412,16 @@ impl Device for Cuda {
         args: &Args,
     ) -> Result<()> {
         let functions = self.functions.context("the kernels are not compiled yet")?;
-        let mut args = *args;
-        // The kernels take one parameter, the structure by value: the driver copies it from
-        // here before the call returns.
-        let mut parameters = [(&raw mut args).cast::<c_void>()];
-        // SAFETY: a function of the module, with the one parameter it declares.
+        // A kernel takes the numbers by value, then each of its arrays' addresses: the driver
+        // copies them from here before the call returns.
+        let arrays = args.arrays(kernel);
+        let mut parameters = [null_mut(); 1 + super::MOST_ARRAYS];
+        parameters[0] = args.numbers().as_ptr().cast_mut().cast::<c_void>();
+        for (p, at) in parameters[1..].iter_mut().zip(arrays.as_slice()) {
+            *p = (&raw const *at).cast_mut().cast::<c_void>();
+        }
+        // SAFETY: a function of the module, with the parameters it declares, as many as
+        // `arrays` holds after the numbers (the rest of `parameters` it never reads).
         let code = unsafe {
             (self.api.launch)(
                 functions[kernel as usize],

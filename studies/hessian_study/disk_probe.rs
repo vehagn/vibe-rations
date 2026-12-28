@@ -35,12 +35,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::shared::out_dir;
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::inversion::{Compute, Curvature, Inversion, Observed, shared_operator};
 use vibe_rations::maths;
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
+
+/// Where it writes, as `<this>/<case>` (`shared::out_dir`).
+const OUT: &str = "out/hessian-probe";
 
 const H: f64 = 10.0;
 const LAYERS: usize = 20;
@@ -267,12 +271,6 @@ fn scores(s: &Setup, model: &Model, within: f64) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-fn out_dir(case: &str) -> PathBuf {
-    let dir = PathBuf::from("out/hessian-probe").join(case);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn mkdir(dir: &Path) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     dir.to_path_buf()
@@ -430,7 +428,7 @@ fn blocks(s: &Setup) -> serde_json::Value {
 }
 
 fn probe(case: &str, survey: Survey, contrast: f64, method: Option<Curvature>) {
-    let dir = out_dir(case);
+    let dir = out_dir(OUT, case);
     let mut s = setup(survey, contrast);
     let shots = s.inversion.shots().len();
     let mut log = Log {

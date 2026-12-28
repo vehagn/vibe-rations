@@ -18,6 +18,7 @@ pub mod cpml;
 pub mod cuda;
 pub mod fd;
 pub mod fft;
+pub mod gathers;
 pub mod gradient;
 pub mod grid;
 pub mod hessian;
@@ -25,15 +26,19 @@ pub mod image;
 pub mod inversion;
 pub mod machine;
 pub mod maths;
+pub mod medium;
 pub mod memory;
 pub mod misfit;
 pub mod model;
+pub mod noise;
 pub mod npy;
+pub mod parametrisation;
 pub mod receiver;
 #[cfg(feature = "cli")]
 pub mod remote;
 pub(crate) mod replay;
 pub mod section;
+pub mod segy;
 #[cfg(feature = "cli")]
 pub mod server;
 pub mod shots;

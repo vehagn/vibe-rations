@@ -1,0 +1,15 @@
+# The Born run and the Hessian against Lamb's problem (studies/accuracy.rs): a vertical force
+# on the free surface of a Poisson solid, recorded on the surface, with its speeds (vp and vs
+# together) and its density changed uniformly. Pekeris's closed form (tests/common/lamb.rs)
+# gives the traces' derivatives and the L2 misfit's 2 x 2 Hessian against data from a solid
+# 2% faster and 1% denser; beside them, the solver's own derivatives, its Born run and its
+# Hessian products, at 10 m and 5 m, and at 5 m with the fields continued with their slope,
+# and the Hessian again with the solver's own data, whose residual leaves its error out.
+
+title = "The Born run and the Hessian against Lamb's problem"
+tier = "study"
+needs = "about 20 minutes on four cores"
+depends = ["studies/accuracy.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test accuracy hessian_against_lambs_problem -- --ignored --exact --nocapture --test-threads 1"

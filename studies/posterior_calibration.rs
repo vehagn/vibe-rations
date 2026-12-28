@@ -69,11 +69,12 @@ use vibe_rations::config::{Config, Parameter};
 use vibe_rations::fft::Fft;
 use vibe_rations::inversion::{Inversion, Observed, shared_operator};
 use vibe_rations::model::Model;
-use vibe_rations::npy;
 use vibe_rations::simulation::Simulation;
 
 mod posterior;
+mod shared;
 use posterior::*;
+use shared::write_map;
 
 // The disk's survey, as `studies/hessian_posterior.rs` sets it up.
 const H: f64 = 10.0;
@@ -1029,7 +1030,13 @@ fn run_case(case: &str) {
                     ("mean", part(&x_map)),
                     ("std", std),
                 ] {
-                    write_map(&dir, &format!("{name}-{k}-{}.npy", q.name()), &s.prior, &v);
+                    write_map(
+                        &dir,
+                        &format!("{name}-{k}-{}.npy", q.name()),
+                        (s.prior.nx, s.prior.nz),
+                        &s.prior.nodes,
+                        &v,
+                    );
                 }
             }
         }
@@ -1196,16 +1203,6 @@ fn summarise(dir: &Path) {
         serde_json::to_string_pretty(&summary).unwrap(),
     )
     .unwrap();
-}
-
-/// Writes one parameter's part of the unknowns `v` as a map on the interior grid, NaN off
-/// the free nodes.
-fn write_map(dir: &Path, name: &str, prior: &Prior, v: &[f64]) {
-    let mut field = vec![f32::NAN; prior.nx * prior.nz];
-    for (&n, &v) in prior.nodes.iter().zip(v) {
-        field[n] = v as f32;
-    }
-    npy::write(&dir.join(name), &[prior.nz, prior.nx], &field).unwrap();
 }
 
 #[test]

@@ -1,5 +1,5 @@
 // The configuration's text, read and edited on the page's own thread by the single-threaded
-// WebAssembly build (web/src/settings.rs), whichever solver runs it: the form, the commands
+// WebAssembly build (web/src/settings/), whichever solver runs it: the form, the commands
 // and the inversion's pair of configurations all go through here.
 
 import init, * as first from "./pkg/vibe_rations_web.js";
@@ -68,7 +68,7 @@ const samePairs = (a, b) => a.length === b.length && a.every(([n, bytes], i) => 
 /// plane's normal a run takes for `at` (null for a volume or a plane off the grid).
 export const readSettings = (text) => JSON.parse(wasm.readSettings(text));
 
-/// Why a configuration can't be read, and where (settings.rs's config_error): {message, line,
+/// Why a configuration can't be read, and where (settings/form.rs's config_error): {message, line,
 /// column, from, to}, the place as a line and column in characters from 1 and, for a
 /// textarea's selection, as offsets in UTF-16 code units; {message} alone for an error at no
 /// one place; null when it reads, or when there is no text, which has its own words where it
