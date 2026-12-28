@@ -11456,6 +11456,114 @@ stages, for $v_p$ at depth.
 same watcher copying each iteration's `vp.npy` and `vs.npy`), and `python3
 examples/overthrust-elastic/scores.py out/overthrust-elastic/start-undamped`.
 
+## 2026-12-28 — What long offsets add to the Hessian
+
+**Question.** From the 1 km start, L-BFGS was led astray by the far offsets of the long-offset
+Marmousi2 survey (2026-12-11 and 2026-12-13): their first arrivals lie more than half a period
+off. At the true model nothing is a cycle off, so the Gauss–Newton Hessian there says what the
+data hold. Do offsets to 16 km narrow the linearised posterior's error bars beyond what 4.5 km
+gives? And do they loosen the coupling between the parameters, which on the disk the survey
+set (vs–ρ 0.84 from the top, 0.09 crosswell)?
+
+**Method.** `studies/long_offset_posterior.rs`. The survey is
+`examples/marmousi2/long-offset-true.toml` cut to 2D as `marmousi2_study` cuts it: 681 × 141
+nodes at 25 m, nine explosions 2 km apart in the water, 641 receivers of $v_x$ and $v_z$ on
+the seafloor's first solid nodes, a 1.2 Hz Ricker, 14 s (a diving S wave needs about 12 s to
+cross 16 km). `all` keeps every offset; `near` mutes whole traces beyond 4.5 km, tapered over
+350 m. The unknowns are $v_p$, $v_s$ and $\rho$, relative, at the 68,145 nodes below 500 m
+outside the layers: 204,435 of them. The misfit is the plain L2 one with one absolute noise
+for both surveys, η times the whole survey's clean rms, so the far traces only add data;
+$\sigma^2 c$ is 2.59 at η = 100% and 28.8 at 30%. The prior is `section_posterior`'s, σ = 0.1
+smoothed over 250 m. Three steps:
+
+- the Gauss–Newton blocks between the three parameters' bumps at nine points ($x$ = 4.5, 8.5
+  and 12.5 km; $z$ = 750, 1500 and 2500 m), three products a point;
+- a randomised Nyström approximation of each survey's prior-whitened Hessian, 768 products
+  drawn from one seed for both, 752 eigenpairs kept;
+- the posterior at the nine points exactly, at 100% and 30%: conjugate gradients on
+  $(I + \sigma^2 c A)x = L^T e$, preconditioned by $(I + \sigma^2 c \hat A)^{-1}$. At every
+  step the variance is bounded below by Gauss's quadrature [@hestenes1952; @strakos2002;
+  @strakos2005] and above by Gauss–Radau's [@meurant2013; @meurant2019], with
+  $\mu = 1 - 2\sigma^2 c \nu$ from the approximation's shift $\nu$. A solve stops when the gap
+  is 1% of the lower bound.
+
+The products ran in units claimed across gauss's CPU and both GTX 1080s from 25 to 28
+December. A product took 66–79 s on a card and 210–270 s on six of gauss's threads. Before
+two fixes on the host's side it took more than 9 minutes on a card (the note "A card waits on
+its host where a survey has many receivers").
+
+**Results.**
+
+(1) **The blocks: 1.5–2.1 times the curvature, the coupling barely moved.** Every offset's
+diagonal over the near offsets' has medians of 2.1 for $v_p$ and 1.5 for $v_s$ and $\rho$
+(1.1–3.1). It is least at the deep western point (1.1–1.2). The normalised couplings move by
+0.06 at most, and $|v_p$–$\rho|$ falls at eight points of nine.
+
+(2) **The spectra: 1.6–1.9 times, and both surveys rank-limited at 752 directions.** Every
+offset's eigenvalues over the near ones' are 1.57 at rank 1, 1.8–1.9 from rank 30 to 200 and
+1.65 from 400 to 752. $\lambda_{752}$ is 3.90 and 2.35. Times $\sigma^2 c$ that is 112 and 68
+at 30%, and 10.1 and 6.1 at 100%, so every kept direction is resolved at every noise level and
+the approximation's bars are its rank's. The pilot's 176 directions gave bars that were the
+same at 10, 30 and 100%; 752 made them three to four times narrower again. Extrapolated, the
+spectra put the resolved directions at 1,200–2,400 at 100% and 2,200–8,000 at 30%.
+
+(3) **The exact bars are 2–10 times narrower than the approximation's.** Every solve
+converged (variance gaps 6.3e-3 to 1.0e-2), in 12–13 steps with every offset and 10 near at
+100%, and 38–44 and 30–34 at 30%. At 30%, as the posterior's standard deviation over the
+prior's, the range over the three $x$:
+
+| depth | all $v_p$ / $v_s$ / $\rho$ | near $v_p$ / $v_s$ / $\rho$ | approximation over exact, all | near |
+|---|---|---|---|---|
+| 750 m | 0.013–0.017 / 0.008–0.015 / 0.029–0.051 | 0.016–0.024 / 0.010–0.018 / 0.036–0.069 | 6.2–7.6 / 6.4–7.7 / 8.8–9.2 | 5.1–6.2 / 5.2–6.2 / 6.9–7.2 |
+| 1500 m | 0.018–0.023 / 0.014–0.017 / 0.057–0.085 | 0.023–0.029 / 0.019–0.021 / 0.075–0.118 | 6.1–6.6 / 6.3–7.3 / 8.7–10.2 | 5.3–5.5 / 5.1–5.8 / 6.4–7.9 |
+| 2500 m | 0.042–0.060 / 0.026–0.041 / 0.046–0.058 | 0.050–0.069 / 0.031–0.050 / 0.061–0.072 | 5.2–5.4 / 5.6–6.2 / 7.5–8.7 | 4.3–4.7 / 5.0–5.2 / 5.8–7.1 |
+
+At 100% the approximation's bars are 2.3–3.3 times the exact ones with every offset and
+2.0–2.6 times near. From 100% to 30% the exact bars shrink 2.2–3.1 times, against the 3.3 of
+bars the data alone set, so the prior still has a say at these points. The survey with every
+offset is overstated more, as more of its curvature lies past rank 752.
+
+(4) **Long offsets narrow the exact bars by about a fifth.** Every offset's bars over the
+near ones' are 0.71–0.91, with means of 0.80, 0.79 and 0.76 for $v_p$, $v_s$ and $\rho$ at
+30% (0.80, 0.79, 0.78 at 100%). By depth at 30%, $v_p$ 0.71–0.78, 0.74–0.83 and 0.84–0.90;
+$v_s$ 0.79–0.83, 0.74–0.78 and 0.74–0.84; $\rho$ 0.74–0.82, 0.72–0.77 and 0.75–0.80. Bars set
+by 1.6–1.9 times the curvature alone would be 0.73–0.79, and they are, except for $v_p$ at
+2.5 km. The approximation put the ratio at 0.82–1.09 (means 0.93–0.98), with some bars wider
+with the long offsets: the rank, not the data.
+
+(5) **The correlations hardly move.** No exact correlation moves by more than 0.053 with the
+long offsets, and most move by 0.01–0.03. $v_p$–$\rho$ is −0.15 to −0.52: −0.39 to −0.52 at
+750 m and −0.15 to −0.29 at 1.5 km. $v_s$–$\rho$ is +0.07 to +0.15 in the top 1.5 km and
+negative at 2.5 km: −0.22, −0.20 and −0.38 at 30% with every offset (−0.04 to −0.19 at 100%),
+where the approximation has +0.05, −0.01 and −0.14. $v_p$–$v_s$ is −0.13 to +0.39, positive
+at 2.5 km. The approximation's $v_p$–$\rho$ is off by up to 0.15. The deep correlations
+strengthen as the noise falls; the shallow ones hardly change.
+
+The exact solves took 2,648 products in 18 units, 60.8 unit-hours: a unit at 100% took 4.1 h
+on gauss's CPU or 1.25–1.3 h on a card, one at 30% 4.1–4.3 h on a card.
+
+**Decision.** On this survey, at the true model, long offsets narrow the linearised
+posterior's bars by about a fifth and leave the trade-offs between $v_p$, $v_s$ and $\rho$ as
+they are. What they add is curvature, not decoupling. Whether an inversion can reach that
+curvature from a start is the cycle skipping's question (2026-12-13), not the Hessian's.
+
+Don't compare surveys by low-rank posteriors short of their data. At 752 directions both
+surveys were rank-limited, and the approximation put the long offsets' gain at 2–7%, and
+widened some bars, where it is 20%. It also missed the deep $v_s$–$\rho$ correlation. Quote
+$\sigma^2 c \lambda_k$ at the last kept direction beside such bars. Where it is large, take
+the bars at points by deflated CG: 70 products a point at 100% and 220 at 30%, both surveys'
+three parameters at once.
+
+Still open: the posterior at the start or at L-BFGS's model, where the far offsets are a cycle
+off; other priors; 3D.
+
+**Reproduce.** With `just marmousi2`'s files, run `just long-offset-posterior products` in as
+many processes as there are lanes, on any machines. Set `POSTERIOR_DEVICE=cuda` and
+`LOP_STREAMS=6` on a card, and `LOP_CLAIM`, `LOP_DONE` and `LOP_GATE` to share the units, as
+the study's doc says. Then run `points` (the blocks), `assemble` (the approximation's
+posterior), `lowrank` (minutes and about 10 GiB a survey) and `cg` (hours a unit, units shared
+as the products'). The units ran with c0397d5 to 706e1bc, all of which give the same bits.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

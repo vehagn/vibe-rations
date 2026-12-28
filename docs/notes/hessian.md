@@ -4,6 +4,40 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
 2026-12-27 as they stood. A note is cited by its title, in this file or another
 (`grep -rn '\*\*<title>' docs/notes` finds it). Add a note where its area's are, newest first.
 
+- **What long offsets add to the posterior, and its bars at points exactly**
+  (`studies/long_offset_posterior.rs`, `just long-offset-posterior <name>`; the log's "What
+  long offsets add to the Hessian", 2026-12-28). Marmousi2's long-offset survey cut to 2D, at
+  the true model, every offset against those within 4.5 km, one absolute noise for both. What
+  the code doesn't show: (1) **a low-rank posterior short of the data's directions compares
+  ranks, not surveys.** At 752 directions both surveys were rank-limited at every noise
+  level ($\sigma^2 c$ times the smallest kept eigenvalue 112 and 68 at 30%, 10.1 and 6.1 at
+  100%). The exact bars at nine points are 2.0–3.3 times narrower at 100% and 4.3–10.2 times
+  at 30%, ρ's the most, and the survey with more curvature past the rank is overstated more:
+  every offset's bars over the near ones' came out 0.82–1.09 by the approximation and
+  0.71–0.91 exactly, and the deep vs–ρ correlation near 0 where it is −0.20 to −0.38. Where
+  $\sigma^2 c \lambda_k$ at the last kept direction isn't small against 1, the bars and the
+  correlations are the rank's. (2) **Deflated CG gives a point's bars exactly for a few
+  hundred products** (`cg`, after `lowrank`): $(I + \sigma^2 c A)x = L^T e$ preconditioned by
+  $(I + \sigma^2 c \hat A)^{-1}$, the variance bounded below by Gauss's quadrature and above by
+  Gauss–Radau's from the steps' own coefficients, with $\mu = 1 - 2\sigma^2 c \nu$ from the
+  approximation's shift $\nu$ (too large a $\mu$ and the Radau sum is no bound: the dense test,
+  `conjugate_gradients_bound_the_posterior_from_both_sides`, fails). Stopped at a gap of 1% of
+  the lower bound (0.5% in the bar), a point's six solves (three parameters, two surveys) took
+  68–69 products together at 100% and 219–230 at 30%; the survey with every offset needs the
+  more steps (12–13 against 10, 38–44 against 30–34), its curvature reaching further past the
+  approximation. The correlations come from the solves' cross terms, within
+  $\sqrt{\text{gap}_a\,\text{gap}_c}$. (3) **On a card a study's host work runs on its
+  streams** (`posterior::on_products`: a pool of `POSTERIOR_STREAMS` threads, this study's
+  `LOP_STREAMS`), not on the process's pool: `--threads` and `RAYON_NUM_THREADS` don't reach
+  it, and with two streams gauss's card sat idle while two host threads transformed traces
+  (the note "A card waits on its host where a survey has many receivers"). Six streams kept
+  both GTX 1080s busy. (4) A unit is claimed by `mkdir` (through ssh from the other machine),
+  gated before each step, and a CG unit saves its solves after every step, so a unit the CPU
+  gave up was taken over by a card between steps and ended with the bits it would have had.
+  (5) **What long offsets add** there: bars about a fifth narrower for vp, vs and ρ at every
+  depth tried (vp at 2.5 km 10–18%), as 1.6–1.9 times the curvature gives, and no correlation
+  moved by more than 0.053.
+
 - **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
   "Calibrating the Hessian's error bars", 2026-12-23, and "The error bars on the survey lit
   from every side", 2026-12-24). Truths drawn from the prior, seeded noise, the posterior's

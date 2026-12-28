@@ -189,10 +189,11 @@ section-posterior name:
     cargo test --release --test section_posterior -- --ignored --nocapture --exact {{ name }}
 
 # What long offsets add to the Hessian: Marmousi2's long-offset survey in 2D at the true model,
-# offsets within 4.5 km against all, its Gauss–Newton blocks at nine points and its posterior
-# over the section; `products` takes units of work (any number of processes, on any machines),
-# `assemble` reads them, into out/long-offset-posterior (needs `just marmousi2`; the study's
-# doc has the environment).
+# offsets within 4.5 km against all, its Gauss–Newton blocks at nine points, its posterior
+# over the section and the exact one at the points; `products` takes units of work (any number
+# of processes, on any machines), `points` and `assemble` read them, `lowrank` writes the
+# approximation once and `cg` solves at the points in units of its own (hours each), into
+# out/long-offset-posterior (needs `just marmousi2`; the study's doc has the environment).
 [group("check")]
 long-offset-posterior name:
     cargo test --release --test long_offset_posterior -- --ignored --nocapture --exact {{ name }}
