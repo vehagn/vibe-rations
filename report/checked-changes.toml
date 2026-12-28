@@ -574,3 +574,44 @@ checked = """On 27 Dec 2026 in the cloud container, the release binary built at 
 parent had the same bytes once their symbol tables and build ids were stripped: only the \
 hashes in the symbols' names differed. The test passed with NVRTC 12.4, as did the other 29 \
 tests of src/cuda.rs."""
+
+[[change]]
+path = "src"
+before = "c43119addb553b5968b4805b79af5098db1ccafa"
+after = "aa9db139d5cb7fb288746288f8e917f32a446011"
+commit = "2e33395b79d73fa8f1dcf36910dbb8508a860552"
+what = """Two speed-ups that keep every bit, from the long-offset Hessian's branch, and main \
+merged into it. The GPU's inject kernel takes a thread a target, the field and index a \
+source's terms add to, where one thread added every term (src/cuda/kernels.cu, src/cuda.rs, \
+`Terms::by_target`, src/cuda/replay.rs): each target's terms are added in their order by one \
+thread, so each value ends with the bits it had, and no two threads add to one value. The \
+time-dispersion transform turns four frequencies a pass over the samples (src/tdt.rs), each \
+frequency's operations and each value's order over the frequencies as they were. The merge \
+kept PR 70's list of the arrays each kernel reads and gave inject its list. Nothing that a \
+run on the CPU computes changed, and the kernels' sums are in the CPU's order."""
+checked = """On 28 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) and \
+usage/inversion, the tutorial's gradient and inversion, were run at d526993 (src as after): \
+every file was the committed one byte for byte apart from provenance.json and the line of \
+usage/explosion/memory.txt that gives the machine's free memory. The physics suite printed \
+main's 399 lines, line for line; the 148 command-line cases of the solver-cleanup kit wrote \
+main's 1,494 files byte for byte; the lib tests (394), the GPU tests through PoCL's OpenCL \
+(32, whose threads run at once), tests/memory.rs and the web crate's tests (102) passed. A \
+test holds the transform's pass to the old sums one frequency at a time, bit for bit. On \
+gauss and noether's GTX 1080s, builds of older mains with this inject passed the card tests \
+(6 of 6 on each) and ran the long-offset Hessian's products and two other inversions from 25 \
+Dec."""
+
+[[change]]
+path = "Cargo.toml"
+before = "30a9b5773ab1e469820bcc53ba899d213140dcb2"
+after = "1c3c550400183fbd9a005c14263c7d20b5916d1f"
+commit = "b37878c3b5bfc8667ca0cfb0390141768e8e6c1e"
+what = """A test target, `long_offset_posterior` (studies/long_offset_posterior.rs), which \
+`cargo test` builds for its check on a dense matrix. No dependency, feature or profile changed, \
+and the library and every other target are built as they were."""
+checked = """With the src entry of the same day: the same experiments and checks, the same result. \
+The new target's check, conjugate_gradients_bound_the_posterior_from_both_sides, passed."""
