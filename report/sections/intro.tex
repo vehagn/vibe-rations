@@ -60,9 +60,11 @@ information to an inversion, and what. On a disk, and on two disks which scatter
 between them, steps on the exact Hessian give no better model than L-BFGS for the same work
 (\cref{sec:hessian}). Its columns show instead how $\vs$ and $\rho$ trade off, a coupling
 which belongs to the survey more than to the target. Between the nodes under a source, the
-Hessian is its Gauss--Newton part unless the residual is large. With a prior and a noise level
-it gives error bars (\cref{sec:error-bars}), which we test against truths drawn from the
-prior.
+Hessian is its Gauss--Newton part unless the residual is large.
+
+With a prior and a noise level the Hessian gives error bars (\cref{sec:error-bars}), which we
+test against truths drawn from the prior. At the true Marmousi2 they show what long offsets
+add, which is curvature rather than decoupling.
 
 Lastly, we teach the solver's use. The first of the two appendices, \cref{sec:usage}, is a
 tutorial which starts from a fresh clone of the repository. Before the appendices,
@@ -86,11 +88,10 @@ at it.
 \begin{table}[htb]
   \centering
   \footnotesize
-  \caption{The report's main results. Each value is read from the data of the experiment
-    behind the section named beside it, except those marked $\dagger$, which the section
-    quotes from the research log. A misfit is relative to the reference. Those to
-    LOH.1 and LOH.3 are of the envelope and of the phase, averaged over the three
-    components.}
+  \caption{The report's main results. Each value comes from the data of the experiment behind
+    its section, except those marked $\dagger$, which the section quotes from the research log.
+    A misfit is relative to the reference. Those to LOH.1 and LOH.3 are of the envelope and the
+    phase, averaged over the components.}
   \label{tab:intro:results}
   \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xll@{}}
     \toprule
@@ -205,10 +206,13 @@ at it.
       and
       \valnum[round-mode=places,round-precision=2]{hessian/posterior-gullfaks/d750_100_alone_over_halo_rho}
       & \ref{sec:error-bars:sections}\\
+    Exact error bars at nine points of Marmousi2 at 30\% noise, with offsets to \qty{16}{km}
+      over \qty{4.5}{km}, mean for $\vp$, $\vs$, and $\rho$ &
+      0.80, 0.79, and 0.76$^\dagger$ & \ref{sec:error-bars:long-offsets}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
-    Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same
-      phase accuracy & \val{numerics/stencils/nodes_4_over_8} times &
+    Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D for equal phase
+      accuracy & \val{numerics/stencils/nodes_4_over_8} times &
       \ref{sec:numerics:dispersion}\\
     Cost in time of attenuation, on the CPU and on a GPU &
       \valnum[round-mode=places,round-precision=2]{attenuation/cards/cpu_times} and
