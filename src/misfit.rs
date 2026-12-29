@@ -41,6 +41,9 @@ pub struct Measure {
     pub dominant_frequency: Option<f64>,
     /// Mutes, applied before the filter: the inversion's and the stage's.
     pub mutes: Vec<MuteConfig>,
+    /// The power of (|offset| / 1 km) each trace is multiplied by with the mutes, if any
+    /// (`[[inversion.stage]] offset_gain`).
+    pub offset_gain: Option<f64>,
 }
 
 impl Measure {
@@ -56,7 +59,14 @@ impl Measure {
             balance: settings.balance,
             dominant_frequency: Some(stage.max_frequency.unwrap_or(source_frequency)),
             mutes: settings.mutes.iter().chain(&stage.mutes).cloned().collect(),
+            offset_gain: stage.offset_gain,
         }
+    }
+
+    /// Whether it weighs traces by their offsets, with mutes or a gain: then each shot's
+    /// misfit needs the receivers' offsets from its source ([`offsets`]).
+    pub fn weighs_offsets(&self) -> bool {
+        !self.mutes.is_empty() || self.offset_gain.is_some()
     }
 
     /// The highest dominant frequency of `cfg`'s sources' wavelets: the phase misfit's scale
@@ -81,8 +91,14 @@ impl Measure {
             balance,
             dominant_frequency: None,
             mutes: Vec::new(),
+            offset_gain: None,
         }
     }
+}
+
+/// The gain (|offset| / 1 km)^`power` of a trace `offset` metres from its source.
+pub fn offset_gain(power: f64, offset: f64) -> f64 {
+    maths::powf(offset.abs() / 1000.0, power)
 }
 
 /// The weight `mute` gives a sample at `t` seconds of a trace `offset` metres from its
@@ -287,13 +303,15 @@ impl Lowpass {
     }
 }
 
-/// What a [`Measure`] does to every trace before it is compared, F M: its mutes, then its
-/// low-pass filter.
+/// What a [`Measure`] does to every trace before it is compared, F M: its mutes and its gain
+/// with offset, then its low-pass filter.
 #[derive(Clone, Debug)]
 struct Transform {
     filter: Option<Lowpass>,
     mutes: Vec<MuteConfig>,
-    /// With mutes, each receiver's offset from the source.
+    /// The power of the gain with offset, if any.
+    gain: Option<f64>,
+    /// With mutes or a gain, each receiver's offset from the source.
     offsets: Vec<f64>,
     /// Samples per trace, and the seconds between them.
     samples: usize,
@@ -301,8 +319,9 @@ struct Transform {
 }
 
 impl Transform {
-    /// `measure`'s filter and mutes for traces of `samples` samples `interval` seconds apart
-    /// at `receivers` receivers, `offsets` metres from the source (only mutes need them).
+    /// `measure`'s filter, mutes and gain for traces of `samples` samples `interval` seconds
+    /// apart at `receivers` receivers, `offsets` metres from the source (only mutes and the
+    /// gain need them).
     fn new(
         measure: &Measure,
         receivers: usize,
@@ -314,7 +333,13 @@ impl Transform {
             .max_frequency
             .map(|f| Lowpass::butterworth(f, interval, measure.filter_order))
             .transpose()?;
-        let offsets = if measure.mutes.is_empty() {
+        if let Some(p) = measure.offset_gain {
+            ensure!(
+                p.is_finite() && p > 0.0,
+                "a stage's offset_gain must be positive, not {p}"
+            );
+        }
+        let offsets = if !measure.weighs_offsets() {
             Vec::new()
         } else {
             measure.mutes.iter().try_for_each(check_mute)?;
@@ -328,6 +353,7 @@ impl Transform {
         Ok(Self {
             filter,
             mutes: measure.mutes.clone(),
+            gain: measure.offset_gain,
             offsets,
             samples,
             interval,
@@ -336,24 +362,27 @@ impl Transform {
 
     /// Whether it changes a trace at all.
     fn changes(&self) -> bool {
-        self.filter.is_some() || !self.mutes.is_empty()
+        self.filter.is_some() || !self.mutes.is_empty() || self.gain.is_some()
     }
 
-    /// Each sample's mute weight on the trace of `receiver`, if there are mutes: the product
-    /// of every mute's.
+    /// Each sample's weight on the trace of `receiver`, if there are mutes or a gain: the
+    /// product of every mute's, times the gain.
     fn mute(&self, receiver: usize) -> Option<Vec<f64>> {
-        if self.mutes.is_empty() {
+        if self.mutes.is_empty() && self.gain.is_none() {
             return None;
         }
         let x = self.offsets[receiver];
+        let gain = self.gain.map_or(1.0, |p| offset_gain(p, x));
         Some(
             (0..self.samples)
                 .map(|m| {
                     let t = m as f64 * self.interval;
-                    self.mutes
+                    let muted: f64 = self
+                        .mutes
                         .iter()
                         .map(|mute| mute_weight(mute, t, x))
-                        .product()
+                        .product();
+                    muted * gain
                 })
                 .collect(),
         )
@@ -775,7 +804,7 @@ impl Misfit {
         interval: f64,
     ) -> Result<usize> {
         let traces = receivers * components;
-        let muted = !measure.mutes.is_empty();
+        let muted = measure.weighs_offsets();
         let filtered = if measure.max_frequency.is_some() || muted {
             4 * traces * samples + if muted { 8 * receivers } else { 0 }
         } else {
@@ -1834,6 +1863,7 @@ mod tests {
                     balance: true,
                     dominant_frequency: Some(max_frequency.unwrap_or(12.0)),
                     mutes,
+                    offset_gain: None,
                 };
                 let m = Misfit::new(measure.clone(), &obs, &components, n, dt, &[100.0, 200.0])
                     .unwrap();
@@ -2347,6 +2377,7 @@ mod tests {
                 balance: true,
                 dominant_frequency: Some(12.0),
                 mutes: Vec::new(),
+                offset_gain: None,
             };
             let w = Misfit::new(measure, &obs, &components, n, dt, &[])
                 .unwrap()
@@ -2501,6 +2532,7 @@ mod tests {
                 balance: true,
                 dominant_frequency: Some(10.0),
                 mutes: Vec::new(),
+                offset_gain: None,
             };
             let m = Misfit::new(measure, &obs, &[Component::Vz], 1, 1e-3, &[]);
             assert_eq!(m.is_ok(), kind == MisfitKind::L2, "{kind:?}");
@@ -2674,6 +2706,83 @@ mod tests {
                 ..Measure::l2(false)
             };
             assert!(Misfit::new(measure, &obs, &[Component::Vz], n, dt, &offsets).is_err());
+        }
+    }
+
+    /// A gain with offset multiplies each trace by (|x| / 1 km)^p, observed and synthetic
+    /// alike, so that the L2 misfit (without balancing) is each trace's own times the gain
+    /// squared, its adjoint source the same, with a filter too, which the gain, constant along
+    /// a trace, commutes with. Such a stage needs the offsets, and a positive power.
+    #[test]
+    fn a_gain_with_offset_weighs_each_trace_by_its_square() {
+        let dt = 2e-3;
+        let n = 300;
+        let offsets = [-500.0, 2000.0, 8000.0];
+        let obs: Vec<f64> = [0.2, 0.25, 0.3]
+            .iter()
+            .flat_map(|&t| ricker(12.0, t, dt, n))
+            .collect();
+        let syn: Vec<f64> = [0.21, 0.24, 0.32]
+            .iter()
+            .flat_map(|&t| ricker(11.0, t, dt, n))
+            .collect();
+        let obs = Arc::new(vec![to_f32(&obs)]);
+        let syn = vec![to_f32(&syn)];
+        for max_frequency in [None, Some(15.0)] {
+            let plain = Measure {
+                max_frequency,
+                ..Measure::l2(false)
+            };
+            let gained = |p: f64| Measure {
+                offset_gain: Some(p),
+                ..plain.clone()
+            };
+            let one = |r: usize| -> Vec<Vec<f32>> {
+                syn.iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        for (i, v) in c.iter_mut().enumerate() {
+                            if i / n != r {
+                                // The other traces as observed: no misfit there.
+                                *v = obs[0][i];
+                            }
+                        }
+                        c
+                    })
+                    .collect()
+            };
+            for p in [1.0, 2.0] {
+                let m = Misfit::new(gained(p), &obs, &[Component::Vz], n, dt, &offsets).unwrap();
+                let base =
+                    Misfit::new(plain.clone(), &obs, &[Component::Vz], n, dt, &offsets).unwrap();
+                let (value, g) = m.evaluate(&syn).unwrap();
+                let mut sum = 0.0;
+                for (r, &x) in offsets.iter().enumerate() {
+                    let w = (x.abs() / 1000.0).powf(p).powi(2);
+                    let (v, d) = base.evaluate(&one(r)).unwrap();
+                    sum += w * v;
+                    let peak = d[0][r * n..(r + 1) * n]
+                        .iter()
+                        .fold(0.0f32, |a, v| a.max(v.abs()));
+                    for i in r * n..(r + 1) * n {
+                        let expected = w as f32 * d[0][i];
+                        assert!(
+                            (g[0][i] - expected).abs() <= 1e-5 * w as f32 * peak,
+                            "p {p}, trace {r}, sample {i}: {} against {expected}",
+                            g[0][i]
+                        );
+                    }
+                }
+                assert!((value - sum).abs() <= 1e-6 * sum, "{value} against {sum}");
+            }
+            // The gain needs the offsets, and a positive, finite power.
+            assert!(Misfit::new(gained(2.0), &obs, &[Component::Vz], n, dt, &[]).is_err());
+            for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                assert!(
+                    Misfit::new(gained(bad), &obs, &[Component::Vz], n, dt, &offsets).is_err(),
+                    "{bad}"
+                );
+            }
         }
     }
 
@@ -2858,11 +2967,13 @@ mod tests {
         let obs = Arc::new(vec![vec![0.5f32; 4 * samples], vec![1.0f32; 4 * samples]]);
         let components = [Component::Vx, Component::P];
         for kind in ALL_KINDS {
-            for (max_frequency, mutes) in [
-                (None, Vec::new()),
-                (Some(20.0), Vec::new()),
-                (None, window()),
-                (Some(20.0), window()),
+            for (max_frequency, mutes, offset_gain) in [
+                (None, Vec::new(), None),
+                (Some(20.0), Vec::new(), None),
+                (None, window(), None),
+                (Some(20.0), window(), None),
+                (None, Vec::new(), Some(2.0)),
+                (Some(20.0), window(), Some(1.0)),
             ] {
                 let measure = Measure {
                     kind,
@@ -2872,6 +2983,7 @@ mod tests {
                     balance: true,
                     dominant_frequency: Some(12.0),
                     mutes,
+                    offset_gain,
                 };
                 let offsets = [10.0, 20.0, 30.0, 40.0];
                 let m = Misfit::new(measure.clone(), &obs, &components, samples, 1e-3, &offsets)

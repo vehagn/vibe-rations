@@ -970,7 +970,7 @@ fn shot_misfit(
     samples: usize,
     interval: f64,
 ) -> Result<Misfit> {
-    let offsets = if measure.mutes.is_empty() {
+    let offsets = if !measure.weighs_offsets() {
         Vec::new()
     } else {
         measure.mutes = crate::misfit::for_shot(&measure.mutes, shot);

@@ -862,6 +862,13 @@ pub struct StageConfig {
     /// The stage's mutes (`[[inversion.stage.mute]]`), besides the inversion's.
     #[serde(default, rename = "mute", skip_serializing_if = "Vec::is_empty")]
     pub mutes: Vec<MuteConfig>,
+    /// A gain with offset, as Brossier, Operto & Virieux (2009) used: each
+    /// trace, observed and synthetic alike, multiplied by (|x| / 1 km) to this power before
+    /// the filter, x its horizontal offset from the shot's source, so that the L2 misfit
+    /// weighs it by twice the power and long offsets, whose diving waves reach deepest, count
+    /// for more. Positive; none by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_gain: Option<f64>,
 }
 
 /// An L-BFGS inversion of the observed traces for the model (`invert`).
@@ -1090,6 +1097,7 @@ impl InversionConfig {
                 iterations: self.iterations.unwrap_or(10),
                 misfit: Some(self.misfit),
                 mutes: Vec::new(),
+                offset_gain: None,
             }]);
         }
         ensure!(

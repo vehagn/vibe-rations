@@ -2030,6 +2030,7 @@ fn ladder_stages(variant: &Ladder, lines: &[(f64, f64)]) -> Vec<StageConfig> {
                 iterations: (LADDER.len() + 1) * LADDER_ITERATIONS,
                 misfit: None,
                 mutes: vec![offset_cut(LADDER[last].0)],
+                offset_gain: None,
             })
             .collect();
     }
@@ -2046,6 +2047,7 @@ fn ladder_stages(variant: &Ladder, lines: &[(f64, f64)]) -> Vec<StageConfig> {
                 } else {
                     vec![offset_cut(offset)]
                 },
+                offset_gain: None,
             })
         })
         .collect()
@@ -2563,6 +2565,7 @@ fn long_offset_2d_admitted() {
                 iterations: count,
                 misfit: Some(MisfitKind::L2),
                 mutes: admission_mutes(&admitted),
+                offset_gain: None,
             }
         };
         let mut stage_settings = settings.clone();
