@@ -73,7 +73,15 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
   closer to the truth, but the deep $v_p$ went the wrong way (0.6% further over the rock),
   and from the third step one node 50 m under the seabed, 2.45 km from an OBS, set every
   step's size while it fell through the truth to $\lambda = 0$. A taper at the sources moves
-  the cap to the next weak spot rather than removing it.
+  the cap to the next weak spot rather than removing it. **The third, time shifts before L2**
+  (the log's "GO_3D_OBS: the third inversion, time shifts before L2", 2026-12-29;
+  `elastic-shift.toml`, whose windows `windows.py` makes round each OBS's first arrivals): ten
+  iterations of `traveltime` brought $v_p$ 1–2 km under the seabed 30% closer to the truth, the
+  first run to move it the right way there, but turned $v_s$ away at most depths and made the
+  $v_p$ below 2 km 35–85% worse, and ten of L2 after them found the second run's node again. On
+  this pressure data the first arrivals are P waves, so most likely **a traveltime stage that
+  frees $v_s$ gives it only cross-talk**: hold it there next (not yet tried). A misfit with
+  mutes holds a muted copy of the observed traces, 2.13 GiB more here (7.26 GiB planned).
 
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
