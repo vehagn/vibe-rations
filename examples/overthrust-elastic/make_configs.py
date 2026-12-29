@@ -8,7 +8,10 @@ alone, a variant of start.toml for screening what the paper did and start.toml d
 --groups K keeps the first K bands, --iterations I sets each stage's, --gain P multiplies every
 trace by (|offset| / 1 km)^P in every stage (`offset_gain`), and --probes R --smoothing S
 divides by the Gauss-Newton Hessian's diagonal from R probes, smoothed over S m, instead of the
-illumination (`hessian_probes`, `hessian_smoothing`).
+illumination (`hessian_probes`, `hessian_smoothing`). --twice runs each damping twice, the
+second time with the gain, as the paper did; --smooth W smooths every step by a Gaussian of W m
+(`update_smoothing`); --shots-every K keeps every K-th of their shots (4 by default) and then
+also writes true-everyK.toml, whose traces the variant inverts.
 
 What the paper leaves open, or what we do otherwise, is chosen here and said so in the files'
 headers (and in the research log's entry):
@@ -70,9 +73,9 @@ optimised_for = 5.0  # held for truth and start: vs from 2178 / 1.71 m/s at 2.5 
 """
 
 
-def survey():
+def survey(every=SHOT_EVERY):
     left = PML * H
-    xs = [left + 100.0 + 100.0 * SHOT_EVERY * i for i in range(199 // SHOT_EVERY + 1)]
+    xs = [left + 100.0 + 100.0 * every * i for i in range(199 // every + 1)]
     sources = "\n".join(
         f'[[source]]\nposition = [{x:.1f}, 0.0, 25.0]\nexplosion = 1e9\n'
         f'wavelet = {{ kind = "ricker", frequency = {F0} }}\n'
@@ -88,11 +91,12 @@ count = 198
 """
 
 
-def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None):
+def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None, twice=False):
     v, d = line
     out = []
     for corner in groups:
-        for gamma in DAMPING if damped else [None]:
+        for gamma, gained in [(g, w) for g in (DAMPING if damped else [None])
+                              for w in ([False, True] if twice else [gain is not None])]:
             text = f"\n[[inversion.stage]]  # below {corner} Hz"
             if gamma is None:
                 text += ", undamped"
@@ -100,8 +104,10 @@ def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None):
             else:
                 text += f", damped by {gamma} per second after the line"
                 iterations = iterations_each
+            if twice and gained:
+                text += ", with the gain"
             text += f"\nmax_frequency = {corner}\niterations = {iterations}\n"
-            if gain is not None:
+            if gained:
                 text += f"offset_gain = {gain:g}\n"
             if gamma is not None:
                 text += (f"\n[[inversion.stage.mute]]\nkeep = \"before\"\nvelocity = {v:.1f}\n"
@@ -110,10 +116,10 @@ def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None):
     return "".join(out)
 
 
-def inversion(line, damped, extra="", **kw):
-    return """
+def inversion(line, damped, extra="", observed="observed", **kw):
+    return f"""
 [inversion]
-observed = "../../out/overthrust-elastic/observed"  # relative to this file
+observed = "../../out/overthrust-elastic/{observed}"  # relative to this file
 parameters = ["vp", "vs"]
 memory = 5
 # Replayed from checkpoints, as on a GPU, so the CPU, the cards and workers on other machines
@@ -178,19 +184,38 @@ if screen:
     gain = option("--gain", float)
     probes = option("--probes", int)
     smoothing = option("--smoothing", float, 0.0)
+    smooth = option("--smooth", float)
+    every = option("--shots-every", int, SHOT_EVERY)
+    twice = "--twice" in sys.argv
+    if twice and gain is None:
+        sys.exit("--twice runs each damping again with the gain: give --gain too")
     said = [f"bands below {', '.join(f'{g:g}' for g in groups)} Hz, {iterations} iterations a stage"]
     extra = ""
+    observed = "observed"
+    if every != SHOT_EVERY:
+        observed = f"observed-every{every}"
+        shots = (f"all their shots, 100 m apart" if every == 1
+                 else f"one in {every} of their shots, {100 * every} m apart")
+        said.append(f"{shots}, the traces from true-every{every}.toml")
+        write(f"true-every{every}.toml", HEADER + f"""# The truth with {shots} (make_configs.py --shots-every {every}):
+#   vibe-rations run --shots examples/overthrust-elastic/true-every{every}.toml --out out/overthrust-elastic/{observed}
+""" + grid() + files("25m") + "\n" + survey(every) + output(f"true-every{every}"))
+        common = grid() + files("25m-start") + "\n" + survey(every)
     if gain is not None:
-        said.append(f"each trace times (|offset| / 1 km)^{gain:g} in every stage")
+        said.append(f"each trace times (|offset| / 1 km)^{gain:g} "
+                    + ("in each damping's second run" if twice else "in every stage"))
     if probes:
         said.append(f"the Gauss-Newton diagonal from {probes} probes smoothed over {smoothing:g} m "
                     "for the illumination")
         extra = (f"# The paper's preconditioner: the Gauss-Newton Hessian's diagonal for vp and vs at "
                  f"each node,\n# estimated at each stage's start, instead of the illumination.\n"
                  f"hessian_probes = {probes}\nhessian_smoothing = {smoothing:g}\n")
+    if smooth is not None:
+        said.append(f"every step smoothed by a Gaussian of {smooth:g} m")
+        extra += f"# The paper's smoothing of the update.\nupdate_smoothing = {smooth:g}\n"
     write(f"{name}.toml", HEADER + "# A screen of start.toml's set-up: " + ";\n# ".join(said) + f"""
 # (make_configs.py --name {name}):
 #   vibe-rations invert examples/overthrust-elastic/{name}.toml
 #   python3 examples/overthrust-elastic/scores.py out/overthrust-elastic/{name}
-""" + common + output(name) + inversion(line, True, extra, groups=groups,
-                                         iterations_each=iterations, gain=gain))
+""" + common + output(name) + inversion(line, True, extra, observed, groups=groups,
+                                         iterations_each=iterations, gain=gain, twice=twice))
