@@ -5,8 +5,9 @@
 //! node, so that vp, vs and ρ share a scale; the gradient with respect to x is m₀ ∂χ/∂m. Free
 //! nodes are those outside the absorbing layers, where the gradient is exact, below
 //! `fixed_above` and above `fixed_below`; vs stays zero where it starts at zero, so fluids stay
-//! fluid, and with `fixed_fluids` they stay as they start. `source_taper` tapers the update
-//! to nothing at the sources.
+//! fluid, and with `fixed_fluids` they stay as they start; `fixed_under_fluids` holds the
+//! rock within a distance under them. `source_taper` tapers the update to nothing at the
+//! sources.
 //!
 //! In a model that attenuates the quality factors can be unknowns too (`qp`, `qs`), as the
 //! change of 1/Q itself, x = 1/Q - 1/Q₀: 1/Q is the imaginary part of a modulus over its real
@@ -222,6 +223,12 @@ pub(crate) fn check_settings(
         ensure!(
             r.is_finite() && r > 0.0,
             "source_taper must be a positive distance in metres, not {r}"
+        );
+    }
+    if let Some(d) = settings.fixed_under_fluids {
+        ensure!(
+            d.is_finite() && d > 0.0,
+            "fixed_under_fluids must be a positive distance in metres, not {d}"
         );
     }
     for &p in &settings.parameters {

@@ -93,7 +93,8 @@ pub(super) fn per_unknown(p: Parameter, m0: f64) -> f64 {
 
 /// The nodes each of `settings`'s parameters may change at, outside the layers of `solver`
 /// (set up on `start`) and between the fixed depths; vs and Qs not where `start` is fluid,
-/// and nothing there with `fixed_fluids`.
+/// nothing there with `fixed_fluids`, and nothing at a solid node with a fluid one of its
+/// column within `fixed_under_fluids` above it.
 pub(super) fn free_nodes(
     settings: &InversionConfig,
     start: &Model,
@@ -104,6 +105,14 @@ pub(super) fn free_nodes(
     let [nx, ny, nz] = g.n;
     let fixed_depth = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
     let fixed_bottom = settings.fixed_below.unwrap_or(f64::INFINITY);
+    // How many nodes above a solid one may be fluid for it to be held: the rows within
+    // `fixed_under_fluids`, a node exactly that far up included.
+    let rows_under = settings
+        .fixed_under_fluids
+        .map_or(0, |d| (d / g.h[2] * (1.0 + 1e-9)).floor() as usize);
+    let under_fluid = |i: usize, j: usize, k: usize| {
+        (k.saturating_sub(rows_under)..k).any(|above| start.vs[g.interior_idx(i, j, above)] == 0.0)
+    };
     let mut free = Vec::new();
     for &p in &settings.parameters {
         let mut nodes = Vec::new();
@@ -117,7 +126,11 @@ pub(super) fn free_nodes(
                     let n = g.interior_idx(i, j, k);
                     // Shear, and what it loses, only where there is some.
                     let shear = p.slot() == Some(1) || p == Parameter::Qs;
-                    let held = start.vs[n] == 0.0 && (shear || settings.fixed_fluids);
+                    let held = if start.vs[n] == 0.0 {
+                        shear || settings.fixed_fluids
+                    } else {
+                        under_fluid(i, j, k)
+                    };
                     if !solver.in_layers([i, j, k]) && !held {
                         nodes.push(n);
                     }
