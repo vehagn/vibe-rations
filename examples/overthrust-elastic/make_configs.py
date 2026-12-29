@@ -8,8 +8,8 @@ alone, a variant of start.toml for screening what the paper did and start.toml d
 --groups K keeps the first K bands, --iterations I sets each stage's, --gain P multiplies every
 trace by (|offset| / 1 km)^P in every stage (`offset_gain`), and --probes R --smoothing S
 divides by the Gauss-Newton Hessian's diagonal from R probes, smoothed over S m, instead of the
-illumination (`hessian_probes`, `hessian_smoothing`). --twice runs each damping twice, the
-second time with the gain, as the paper did; --smooth W smooths every step by a Gaussian of W m
+illumination (`hessian_probes`, `hessian_smoothing`). --twice runs each band's dampings
+twice, the second time with the gain, as the paper's two steps; --smooth W smooths every step by a Gaussian of W m
 (`update_smoothing`); --shots-every K keeps every K-th of their shots (4 by default) and then
 also writes true-everyK.toml, whose traces the variant inverts; --onsets damps from each trace's
 own first break, which first_breaks.py --onsets writes beside its traces, as the paper did,
@@ -26,8 +26,8 @@ the files' headers (and in the research log's entries); the variants above close
 - Their damping exp(-gamma (t - t0)) from each trace's first-arrival time t0, with gamma
   1.5, 1, 0.5, 0.1 and 0.033 per second, becomes an exponential mute after one straight line
   for every trace (--onsets: after each trace's first break), with time constants 1/gamma.
-  They also ran each damping once more with a gain growing as the offset squared (--twice
-  --gain).
+  Each band ran in two steps, its dampings first plain, then again with the residuals times
+  the offset squared, their equation 10's S_d = exp(gamma t0) |offset|^2 (--twice --gain 2).
 - L-BFGS with 5 pairs on vp and vs, as theirs, but preconditioned by the illumination, not
   their pseudo-Hessian's diagonal (--probes), and with no smoothing of the update (--smooth);
   10 iterations a stage, where theirs ran up to 45 or until the misfit fell by less than
@@ -100,8 +100,10 @@ def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None, t
     v, d = line
     out = []
     for corner in groups:
-        for gamma, gained in [(g, w) for g in (DAMPING if damped else [None])
-                              for w in ([False, True] if twice else [gain is not None])]:
+        # Their two steps (Brossier et al. 2009, WCC110): each band's dampings without the
+        # gain, then all of them again with it.
+        steps = [False, True] if twice else [gain is not None]
+        for gamma, gained in [(g, w) for w in steps for g in (DAMPING if damped else [None])]:
             text = f"\n[[inversion.stage]]  # below {corner} Hz"
             if gamma is None:
                 text += ", undamped"
