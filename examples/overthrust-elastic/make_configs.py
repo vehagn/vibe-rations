@@ -11,23 +11,27 @@ divides by the Gauss-Newton Hessian's diagonal from R probes, smoothed over S m,
 illumination (`hessian_probes`, `hessian_smoothing`). --twice runs each damping twice, the
 second time with the gain, as the paper did; --smooth W smooths every step by a Gaussian of W m
 (`update_smoothing`); --shots-every K keeps every K-th of their shots (4 by default) and then
-also writes true-everyK.toml, whose traces the variant inverts.
+also writes true-everyK.toml, whose traces the variant inverts; --onsets damps from each trace's
+own first break, which first_breaks.py --onsets writes beside its traces, as the paper did,
+instead of from the line.
 
-What the paper leaves open, or what we do otherwise, is chosen here and said so in the files'
-headers (and in the research log's entry):
+What the paper leaves open, or what start.toml does otherwise, is chosen here and said so in
+the files' headers (and in the research log's entries); the variants above close some of it:
 
-- Every fourth of their 199 shots (400 m apart), to make it affordable; the receivers are
-  all theirs.
+- Every fourth of their 199 shots (400 m apart), to make it affordable (--shots-every 1 for
+  all); the receivers are all theirs.
 - Their frequencies (1.7, 2.5, 3.5 Hz together, then 3.5, 4.7, 7.2 Hz) become two low-pass
   bands with corners at 3.5 and 7.2 Hz, which also hold everything below: our filter has no
   high-pass, and a Ricker holds a third of its 1.7 Hz amplitude at 1 Hz.
 - Their damping exp(-gamma (t - t0)) from each trace's first-arrival time t0, with gamma
   1.5, 1, 0.5, 0.1 and 0.033 per second, becomes an exponential mute after one straight line
-  for every trace, with time constants 1/gamma. They also ran each damping once more with a
-  gain growing as the offset squared; we don't.
+  for every trace (--onsets: after each trace's first break), with time constants 1/gamma.
+  They also ran each damping once more with a gain growing as the offset squared (--twice
+  --gain).
 - L-BFGS with 5 pairs on vp and vs, as theirs, but preconditioned by the illumination, not
-  their pseudo-Hessian's diagonal, and with no smoothing of the update; 10 iterations a
-  stage, where theirs ran up to 45 or until the misfit fell by less than 5e-5.
+  their pseudo-Hessian's diagonal (--probes), and with no smoothing of the update (--smooth);
+  10 iterations a stage, where theirs ran up to 45 or until the misfit fell by less than
+  5e-5.
 """
 import os
 import sys
@@ -91,7 +95,8 @@ count = 198
 """
 
 
-def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None, twice=False):
+def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None, twice=False,
+           onsets=False):
     v, d = line
     out = []
     for corner in groups:
@@ -102,14 +107,18 @@ def stages(line, damped, groups=GROUPS, iterations_each=ITERATIONS, gain=None, t
                 text += ", undamped"
                 iterations = 2 * ITERATIONS if corner == GROUPS[0] else ITERATIONS
             else:
-                text += f", damped by {gamma} per second after the line"
+                after = "each trace's first break" if onsets else "the line"
+                text += f", damped by {gamma} per second after {after}"
                 iterations = iterations_each
             if twice and gained:
                 text += ", with the gain"
             text += f"\nmax_frequency = {corner}\niterations = {iterations}\n"
             if gained:
                 text += f"offset_gain = {gain:g}\n"
-            if gamma is not None:
+            if gamma is not None and onsets:
+                text += ("\n[[inversion.stage.mute]]\nkeep = \"before\"\nonsets = true\n"
+                         f"taper = {1.0 / gamma:.3f}\nshape = \"exponential\"\n")
+            elif gamma is not None:
                 text += (f"\n[[inversion.stage.mute]]\nkeep = \"before\"\nvelocity = {v:.1f}\n"
                          f"delay = {d:.3f}\ntaper = {1.0 / gamma:.3f}\nshape = \"exponential\"\n")
             out.append(text)
@@ -187,6 +196,7 @@ if screen:
     smooth = option("--smooth", float)
     every = option("--shots-every", int, SHOT_EVERY)
     twice = "--twice" in sys.argv
+    onsets = "--onsets" in sys.argv
     if twice and gain is None:
         sys.exit("--twice runs each damping again with the gain: give --gain too")
     said = [f"bands below {', '.join(f'{g:g}' for g in groups)} Hz, {iterations} iterations a stage"]
@@ -210,6 +220,9 @@ if screen:
         extra = (f"# The paper's preconditioner: the Gauss-Newton Hessian's diagonal for vp and vs at "
                  f"each node,\n# estimated at each stage's start, instead of the illumination.\n"
                  f"hessian_probes = {probes}\nhessian_smoothing = {smoothing:g}\n")
+    if onsets:
+        said.append("each damping from each trace's own first break (onset.npy in the observed "
+                    "shots, first_breaks.py --onsets), not from the line")
     if smooth is not None:
         said.append(f"every step smoothed by a Gaussian of {smooth:g} m")
         extra += f"# The paper's smoothing of the update.\nupdate_smoothing = {smooth:g}\n"
@@ -218,4 +231,5 @@ if screen:
 #   vibe-rations invert examples/overthrust-elastic/{name}.toml
 #   python3 examples/overthrust-elastic/scores.py out/overthrust-elastic/{name}
 """ + common + output(name) + inversion(line, True, extra, observed, groups=groups,
-                                         iterations_each=iterations, gain=gain, twice=twice))
+                                         iterations_each=iterations, gain=gain, twice=twice,
+                                         onsets=onsets))

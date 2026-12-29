@@ -1,7 +1,10 @@
 """Where each stage's time damping should begin: the first breaks of the observed traces
 (`run --shots` of true.toml), and the straight line t = |offset| / V + D that best stands for
 them, for make_configs.py --line V D. Usage: python3 first_breaks.py
-out/overthrust-elastic/observed [true.toml] (numpy; tomllib, Python 3.11 or later).
+out/overthrust-elastic/observed [true.toml] [--onsets] (numpy; tomllib, Python 3.11 or later).
+With --onsets it also writes each shot's picks into its directory as onset.npy (float32 s, one
+a receiver, a pick left out filled in linearly from its shot's neighbours), where a mute with
+`onsets = true` begins: make_configs.py --onsets damps from them, as the paper did.
 
 A receiver's first break is where the envelope of vx and vz together first reaches FRACTION of
 its largest, or MARGIN times its level in the first QUIET seconds, whichever is higher (the
@@ -64,12 +67,14 @@ def picks(directory, times):
     return kept
 
 
-observed = sys.argv[1]
-cfg = tomllib.load(open(sys.argv[2] if len(sys.argv) > 2 else os.path.join(here, "true.toml"), "rb"))
+write_onsets = "--onsets" in sys.argv
+args = [a for a in sys.argv[1:] if a != "--onsets"]
+observed = args[0]
+cfg = tomllib.load(open(args[1] if len(args) > 1 else os.path.join(here, "true.toml"), "rb"))
 xs = [s["position"][0] for s in cfg["source"]]
 line = cfg["receivers"]["line"][0]
 receivers = np.linspace(line["from"][0], line["to"][0], line["count"])
-offsets, times_all = [], []
+offsets, times_all, shot_picks = [], [], []
 shots = sorted(glob.glob(os.path.join(observed, "shot-*")))
 if len(shots) != len(xs):
     sys.exit(f"{len(shots)} shots in {observed}, {len(xs)} sources in the configuration")
@@ -79,6 +84,7 @@ for s, d in enumerate(shots):
     ok = np.isfinite(t)
     offsets.append(np.abs(receivers - xs[s])[ok])
     times_all.append(t[ok])
+    shot_picks.append(t)
 x = np.concatenate(offsets)
 t = np.concatenate(times_all)
 total = len(xs) * len(receivers)
@@ -102,3 +108,15 @@ for lo in range(0, 20, 2):
         print(f"{lo:>5}-{lo + 2:<6} {m.sum():>6} {np.median(gap[m]):>11.3f} {gap[m].max():>8.3f} "
               f"{gap[m].min():>9.3f} {np.median(t[m]):>9.3f}")
 print(f"python3 make_configs.py --line {v:.0f} {d:.3f}")
+if write_onsets:
+    # A pick left out takes the line plus its neighbours' gap from it, interpolated along the
+    # receivers (beyond the last pick, that pick's gap).
+    for s, directory in enumerate(shots):
+        t_s = shot_picks[s]
+        ok = np.isfinite(t_s)
+        line_s = np.abs(receivers - xs[s]) / v + d
+        gap_s = np.interp(receivers, receivers[ok], (t_s - line_s)[ok])
+        onsets = np.where(ok, t_s, line_s + gap_s).astype(np.float32)
+        np.save(os.path.join(directory, "onset.npy"), onsets)
+    print(f"wrote onset.npy in each of the {len(shots)} shots, the {total - len(t)} picks left out "
+          "filled in from their neighbours' gaps from the line")
