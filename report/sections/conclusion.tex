@@ -175,11 +175,15 @@ only at \qty{100}{\percent} noise, and on larger models only local estimates are
 Ocean-bottom gathers become an inversion's shots by reciprocity to a few parts in a million
 of the peak, where each hydrophone sits on a node in the water. They have not met field
 data yet, and the misfit does not yet skip the shots a gather lacks
-(\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:limits}). On the solver's own
-data from a line through GO\_3D\_OBS, a first inversion lowered the misfit by a quarter and
-left the model where it began. A few nodes at the stations set the size of its steps. A
-second, with the water held and the update tapered at the stations, improved the model near
-the seabed and made the deep $\vp$ worse (\cref{sec:benchmarks:obs}).
+(\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:limits}).
+
+On the solver's own data from a line through GO\_3D\_OBS, a first inversion lowered the misfit
+by a quarter and left the model where it began. A few nodes at the stations set the size of
+its steps. A second, with the water held and the update tapered at the stations, improved the
+model near the seabed and made the deep $\vp$ worse. A first stage on traveltimes, as on
+Marmousi2, then moved $\vp$ the right way down to \qty{2}{km} under the seabed. It also
+turned $\vs$ away, and the L2 after it failed where the second run's did
+(\cref{sec:benchmarks:obs}).
 
 Lastly, the checks leave gaps, which \cref{sec:inversion-checks:limits} lists. No closed form
 covers a heterogeneous 3D model. An interface which dips is measured only against a finer
