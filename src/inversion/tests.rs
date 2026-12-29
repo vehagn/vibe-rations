@@ -2161,6 +2161,158 @@ fn smooths_within_a_region() {
     assert!(spike.iter().all(|v| v.is_finite() && *v >= 0.0));
 }
 
+/// The steps' smoothing (`update_smoothing`), G a Gaussian of σ/√2: symmetric on each
+/// parameter's free nodes, in 3D and on a 2D grid (one node across y), with the parameters
+/// kept apart, and G P G positive semi-definite for a positive diagonal P; a constant away
+/// from the grid's edges stays as it was; and G G spreads a spike as a Gaussian of σ.
+#[test]
+fn the_steps_smoothing_is_symmetric_and_positive() {
+    for (n, h) in [
+        ([7, 5, 6], [10.0, 20.0, 10.0]),
+        ([9, 1, 7], [10.0, 1.0, 10.0]),
+    ] {
+        let g = Grid::new(n, h);
+        let len = g.interior_len();
+        // vs everywhere but a gap of nodes; ρ below the top two layers of nodes.
+        let parts = vec![
+            (0..len).filter(|i| i % 5 != 2).collect::<Vec<_>>(),
+            (2 * n[0] * n[1]..len).collect(),
+        ];
+        let m = parts[0].len() + parts[1].len();
+        let smoothing = Smoothing::new(&g, parts.clone(), 25.0);
+        assert_eq!(smoothing.memory_bytes(), std::mem::size_of::<usize>() * m);
+        let columns: Vec<Vec<f64>> = (0..m)
+            .map(|j| {
+                let mut e = vec![0.0; m];
+                e[j] = 1.0;
+                smoothing.apply(&mut e);
+                e
+            })
+            .collect();
+        let first = parts[0].len();
+        for (j, column) in columns.iter().enumerate() {
+            for (i, &entry) in column.iter().enumerate() {
+                assert!((entry - columns[i][j]).abs() < 1e-15, "{n:?}: ({i}, {j})");
+                if (i < first) != (j < first) {
+                    assert_eq!(entry, 0.0, "{n:?}: the parameters mix");
+                }
+            }
+        }
+        let mut rng = 7;
+        let mut draw = || (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64;
+        let p: Vec<f64> = (0..m).map(|_| 0.1 + draw()).collect();
+        let lbfgs = Lbfgs::new(1).smoothing(smoothing.clone());
+        for _ in 0..20 {
+            let x: Vec<f64> = (0..m).map(|_| draw() - 0.5).collect();
+            // -direction = G P G x without pairs.
+            let y = lbfgs.direction(&x, Some(&p));
+            assert!(-dot(&x, &y) >= 0.0, "{n:?}: xᵀGPGx = {}", -dot(&x, &y));
+        }
+    }
+    // A constant far from the edges, and a spike, on a grid all of whose nodes are free.
+    let g = Grid::new([41, 1, 41], [10.0, 1.0, 10.0]);
+    let all: Vec<usize> = (0..g.interior_len()).collect();
+    let smoothing = Smoothing::new(&g, vec![all], 20.0);
+    let mut constant = vec![2.0; g.interior_len()];
+    smoothing.apply(&mut constant);
+    assert!((constant[20 + 41 * 20] - 2.0).abs() < 1e-12);
+    let mut spike = vec![0.0; g.interior_len()];
+    spike[20 + 41 * 20] = 1.0;
+    smoothing.apply(&mut spike);
+    smoothing.apply(&mut spike);
+    // Two nodes along x are σ away: two truncated Gaussians of σ/√2 make one of σ to a few
+    // parts in a thousand.
+    let ratio = spike[22 + 41 * 20] / spike[20 + 41 * 20];
+    assert!((ratio - (-0.5f64).exp()).abs() < 5e-3, "{ratio}");
+}
+
+/// With a smoothing G and no pairs, the direction is -G P G g; with pairs, a descent
+/// direction still; without a smoothing, nothing of the two-loop recursion changes.
+#[test]
+fn the_direction_takes_the_smoothing() {
+    let g = Grid::new([6, 1, 5], [10.0, 1.0, 10.0]);
+    let len = g.interior_len();
+    let smoothing = Smoothing::new(&g, vec![(0..len).collect()], 15.0);
+    let gradient: Vec<f64> = (0..len).map(|i| ((i * 7) % 11) as f64 - 5.0).collect();
+    let p: Vec<f64> = (0..len).map(|i| 0.5 + (i % 3) as f64).collect();
+    let mut want = gradient.clone();
+    smoothing.apply(&mut want);
+    want.iter_mut().zip(&p).for_each(|(w, p)| *w *= p);
+    smoothing.apply(&mut want);
+    want.iter_mut().for_each(|w| *w = -*w);
+    let lbfgs = Lbfgs::new(3).smoothing(smoothing.clone());
+    assert_eq!(lbfgs.direction(&gradient, Some(&p)), want);
+    let mut plain = gradient.clone();
+    smoothing.apply(&mut plain);
+    smoothing.apply(&mut plain);
+    plain.iter_mut().for_each(|v| *v = -*v);
+    assert_eq!(lbfgs.direction(&gradient, None), plain);
+    // The pairs' curvature is that of the smoothed initial matrix: the direction is a
+    // descent direction still.
+    let mut paired = lbfgs.clone();
+    let s: Vec<f64> = gradient.iter().map(|g| -0.01 * g).collect();
+    let y: Vec<f64> = s.iter().zip(&p).map(|(s, p)| 3.0 * s / p).collect();
+    assert!(paired.update(s, y));
+    assert!(dot(&gradient, &paired.direction(&gradient, Some(&p))) < 0.0);
+    paired.clear();
+    assert_eq!(paired.direction(&gradient, Some(&p)), want);
+}
+
+/// An inversion with its steps smoothed takes them, its plan counting what the smoothing
+/// holds; a width that isn't positive is refused.
+#[test]
+fn an_inversion_smooths_its_steps() {
+    let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
+    let make = |extra: &str| {
+        let cfg = survey(SOLID, &format!("parameters = [\"vs\"]\n{extra}"));
+        let settings = cfg.inversion.clone().unwrap();
+        Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&truth)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap()
+    };
+    let (mut a, mut b) = (make("update_smoothing = 20.0"), make(""));
+    assert_eq!(
+        a.memory_held(),
+        b.memory_held() + std::mem::size_of::<usize>() * b.unknowns()
+    );
+    for _ in 0..2 {
+        let (sa, sb) = (
+            a.iterate().unwrap().expect("a step"),
+            b.iterate().unwrap().expect("a step"),
+        );
+        assert!(sa.misfit < a.stage_misfits[0] && sb.misfit < b.stage_misfits[0]);
+    }
+    assert_ne!(a.model.vs, b.model.vs);
+    // Smoothed, the change from the start varies less from one free node to the next.
+    let (_, nodes, _) = a.unknowns.parts().next().unwrap();
+    let free: std::collections::HashSet<usize> = nodes.iter().copied().collect();
+    let n = a.model.grid.n;
+    let from = start(&survey(SOLID, ""));
+    let roughness = |m: &Model| {
+        let d = |i: usize| f64::from(m.vs[i] - from.vs[i]);
+        let mut steps = 0.0;
+        for &i in nodes {
+            for stride in [1, n[0], n[0] * n[1]] {
+                if free.contains(&(i + stride)) {
+                    steps += (d(i + stride) - d(i)).abs();
+                }
+            }
+        }
+        steps / nodes.iter().map(|&i| d(i).abs()).sum::<f64>()
+    };
+    let (ra, rb) = (roughness(&a.model), roughness(&b.model));
+    assert!(ra < 0.5 * rb, "{ra} {rb}");
+    for bad in ["0.0", "-5.0", "nan"] {
+        let cfg = survey(SOLID, &format!("update_smoothing = {bad}"));
+        assert!(setup(&cfg).is_err(), "{bad}");
+    }
+}
+
 /// Sending from every receiver component at once with the signs of a Hadamard matrix's
 /// rows, as many runs as components, gives on average exactly the energy of each
 /// component sent alone, summed: the cross terms cancel. Random signs only cancel them on

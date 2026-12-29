@@ -4,6 +4,18 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
 2026-12-27 as they stood. A note is cited by its title, in this file or another
 (`grep -rn '\*\*<title>' docs/notes` finds it). Add a note where its area's are, newest first.
 
+- **A step smoothed inside L-BFGS** (`update_smoothing`, `inversion::Smoothing`; the log's
+  2026-12-29 entry). Brossier, Operto & Virieux (2009) smooth their updates; SEISCOPE's
+  preconditioned L-BFGS asks the caller for the preconditioner's product inside the
+  two-loop recursion, so the smoothing is part of the initial inverse Hessian, not a
+  filter on the gradient. Smoothing the preconditioned gradient, $S P g$, is not symmetric,
+  and L-BFGS's pairs would then not describe one matrix. The first symmetric form tried,
+  $\sqrt P\, G G \sqrt P$, left steps rougher than none on the test's survey: the outer
+  $\sqrt P$ is largest where the illumination is weakest, and multiplied the smoothed
+  field's tails there node by node. $G P G$ ends every step with $G$, so the step is
+  smooth whatever $P$ is, and stays positive semi-definite exactly because $G$ is
+  symmetric; with $G$ of $\sigma/\sqrt 2$ it smooths by $\sigma$ where $P$ is even.
+  Off by default, every existing run's bits unchanged.
 - **Ocean-bottom receiver gathers by reciprocity** (`vibe-rations gathers`,
   `src/gathers.rs`, `src/segy.rs`; the log's "Ocean-bottom receiver gathers by
   reciprocity", 2026-12-22; README, "Ocean-bottom data"). Paper 3's first step: each OBS a

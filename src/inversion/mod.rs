@@ -58,7 +58,7 @@ mod unknowns;
 use precondition::Preconditioner;
 pub use runner::{Compute, Placement};
 use runner::{Runner, Work};
-pub use search::{Curvature, Inner, Lbfgs, Step, StepLimits, line_search, truncated_cg};
+pub use search::{Curvature, Inner, Lbfgs, Smoothing, Step, StepLimits, line_search, truncated_cg};
 use search::{Tries, armijo, dot, pinned_unknowns, search_bytes};
 use unknowns::{AtNodes, Unknowns, bounds, free_nodes, loss_range, onto_the_edge};
 
@@ -297,6 +297,12 @@ pub(crate) fn check_settings(
         settings.hessian_smoothing.is_finite() && settings.hessian_smoothing >= 0.0,
         "hessian_smoothing must be a width in metres, 0 or more"
     );
+    ensure!(
+        settings
+            .update_smoothing
+            .is_none_or(|s| s.is_finite() && s > 0.0),
+        "update_smoothing must be a width in metres, more than 0"
+    );
     Ok(stages)
 }
 
@@ -423,6 +429,17 @@ impl Inversion {
         };
         let n = unknowns.len();
         let strategy = Runner::strategy(settings, &unknowns.start, device.as_deref(), &others);
+        let lbfgs = match settings.update_smoothing {
+            None => Lbfgs::new(settings.memory),
+            Some(sigma) => Lbfgs::new(settings.memory).smoothing(Smoothing::new(
+                &unknowns.start.grid,
+                unknowns
+                    .parts()
+                    .map(|(_, nodes, _)| nodes.to_vec())
+                    .collect(),
+                sigma,
+            )),
+        };
         let mut inversion = Self {
             shots,
             model: unknowns.start.clone(),
@@ -437,7 +454,7 @@ impl Inversion {
             stage_misfits: Vec::new(),
             settings: settings.clone(),
             preconditioner: Preconditioner::new(settings),
-            lbfgs: Lbfgs::new(settings.memory),
+            lbfgs,
             full_steps: true,
             x: vec![0.0; n],
             misfit: 0.0,

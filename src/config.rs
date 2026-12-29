@@ -967,6 +967,14 @@ pub struct InversionConfig {
     /// parameters' shares of it (the relative unknowns and `scale` set those).
     #[serde(default)]
     pub hessian_balance: bool,
+    /// Smooth every step with a Gaussian of this width (σ, in metres) along every axis, each
+    /// parameter's apart, as Brossier, Operto & Virieux (2009) smoothed their updates: the
+    /// initial inverse Hessian of L-BFGS becomes G P G, P the diagonal preconditioner and G a
+    /// Gaussian of width σ/√2 over the whole grid, so that it stays symmetric and positive
+    /// semi-definite and the pairs keep their meaning ([`crate::inversion::Smoothing`]). Not
+    /// on truncated Newton's steps, which take the diagonal alone. None by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_smoothing: Option<f64>,
     /// Factors on the preconditioner for the inverted parameters: a change of variables that
     /// sets each one's share of the steps, e.g. `rho = 0.3` where density takes up what the
     /// velocities should explain. Positive, 1 by default. Only their ratios matter: one

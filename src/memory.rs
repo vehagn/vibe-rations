@@ -67,6 +67,9 @@ pub struct InversionSize {
     pub receiver_side: bool,
     /// Whether it estimates the Gauss–Newton Hessian's diagonal, held between stages.
     pub hessian_diagonal: bool,
+    /// Whether L-BFGS smooths its steps (`update_smoothing`), holding the free nodes' indices
+    /// again ([`crate::inversion::Smoothing`]).
+    pub smoothing: bool,
     /// Whether its gradient runs rebuild the forward wavefield backwards (`[inversion]
     /// reconstruct`) instead of replaying it from checkpoints.
     pub reconstruct: bool,
@@ -234,6 +237,14 @@ impl Plan {
             part(
                 "the Gauss–Newton Hessian's diagonal",
                 if inversion.hessian_diagonal { 8 * n } else { 0 },
+            ),
+            part(
+                "the smoothing's copy of the free nodes' indices",
+                if inversion.smoothing {
+                    std::mem::size_of::<usize>() as u64 * n
+                } else {
+                    0
+                },
             ),
             // Last, as a test expects.
             part(
@@ -754,6 +765,7 @@ fn inversion_memory(
         misfit_bytes,
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
+        smoothing: settings.update_smoothing.is_some(),
         reconstruct,
         losses: settings.parameters.iter().any(|p| p.loss().is_some()),
     };
@@ -2242,6 +2254,8 @@ mod tests {
         let replayed = "reconstruct = false";
         let shallow = "fixed_below = 120.0";
         let hessian = "hessian_probes = 1\nhessian_smoothing = 15.0";
+        // The steps smoothed, the free nodes' indices held again.
+        let smoothed = "update_smoothing = 25.0";
         // A preconditioner of the sources' taper alone.
         let tapered = "precondition = false\nsource_taper = 40.0";
         // And with the quality factors among the unknowns, whose gradient is summed too.
@@ -2255,6 +2269,7 @@ mod tests {
             (replayed, false),
             (shallow, false),
             (hessian, false),
+            (smoothed, false),
             (tapered, false),
             ("", true),
             (receivers, true),
