@@ -4,6 +4,30 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
 2026-12-27 as they stood. A note is cited by its title, in this file or another
 (`grep -rn '\*\*<title>' docs/notes` finds it). Add a note where its area's are, newest first.
 
+- **A card waits on its host where a survey has many receivers** (c6d6cfa `Terms::by_target`,
+  f725935 in `src/tdt.rs`; the log's "What long offsets add to the Hessian", 2026-12-28). The
+  long-offset Marmousi2 survey in 2D has 641 two-component receivers a node apart and a step
+  of 123,000 nodes. (1) **`inject` added every term in one thread**, since terms may share a
+  value: an adjoint run's residuals are 10,256 terms a step at order 8, each a chain of
+  dependent reads, about 0.8 µs a term on a GTX 1080, so a Gauss–Newton product took more
+  than 9 minutes on gauss's card against 290 s on eight of its CPU threads. Now each
+  injected range's terms come grouped by target, the field and index they add to, each
+  target's in the order it came (a stable sort), and a thread takes a target: its first
+  term's thread adds all of them in turn. So no two threads add to one value and each value
+  gets the bits it had. The pressure residuals' terms (`pressure_terms`) go the same way;
+  receivers' terms (gathered, read in order) and `impulse` (a medium that attenuates, one
+  thread) stay as they were. With each target's terms reversed, the gradient's card test
+  fails. (2) **Then the traces' time-dispersion transform held the card up**: four
+  transforms of 1,282 traces a shot a product, on the host. Four frequencies turned side by
+  side in one pass over the samples take 1.7–1.9 ms for a 7,000-sample trace with 169
+  frequencies, against 5.3 ms one at a time (eight spill registers: 2.2 ms), each output
+  value's frequencies still added in the order they were, so the bits are the same (a test
+  holds the pass against the one-at-a-time sums). (3) With both, and six streams (the note
+  "What long offsets add to the posterior, and its bars at points exactly"), a product took
+  66 s on noether's card and 74–79 s on gauss's, which shares its CPU with other work.
+  **Look at the host's share before tuning a kernel**: a step of a tenth of a millisecond on
+  the card was hidden behind milliseconds a trace on two host threads.
+
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
   `GpuSolver::step_back`, `rebuild` in `cuda/replay.rs`; the log's "Gradients on a GPU rebuilt

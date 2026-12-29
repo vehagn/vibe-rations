@@ -35,6 +35,7 @@ opens a shell there instead.
 | `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
 | `just surveys <name>` | The same disk under every survey, a free surface and water (`seabed`) among them: L-BFGS (in vp, vs and ρ, the impedances or the Lamé parameters), blocks in all three, posteriors, noisy data, into `out/surveys` | minutes to hours a case |
 | `just loh1-seabed <name>` | LOH.1's 2D section under 1 km or 225 m of water, sources in it and receivers on the seabed: the posterior at the true model, into `out/loh1-seabed` | hours a case |
+| `just long-offset-posterior <name>` | What long offsets add to the Hessian: Marmousi2's long-offset survey in 2D at the true model, offsets within 4.5 km against all, the blocks at nine points, the low-rank posterior over the section and the exact one at the points by deflated CG, in units any number of processes and machines take (`products`, `assemble`, `lowrank`, `cg`), into `out/long-offset-posterior` (needs `just marmousi2`) | a product a minute on a GTX 1080: days for the whole |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -300,8 +301,8 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  root (`cargo test --release --test <study> <case> -- --ignored`, or a `just`
                  recipe), each a test target in Cargo.toml; `cargo test` builds only those
                  with checks of their own (`test = true`: analytic_inversion,
-                 gradient_accuracy, hessian_posterior, marmousi2_study,
-                 posterior_calibration, staircase)
+                 gradient_accuracy, hessian_posterior, long_offset_posterior,
+                 marmousi2_study, posterior_calibration, staircase)
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids, the free surface's
                  excess by frequency and depth, and the Born run and the Hessian against
                  Lamb's problem (ignored; `just accuracy`; the last is the report's
@@ -373,6 +374,13 @@ studies/         the studies: ignored tests that run experiments when asked by n
   section_posterior.rs  the window's posterior where the whole is out of reach: 2D sections
                  of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
                  section-posterior <case>`)
+  long_offset_posterior.rs  what long offsets add to the Hessian: the long-offset Marmousi2
+                 survey cut to 2D at the true model, its offsets within 4.5 km against all of
+                 them: the Gauss–Newton blocks at nine points, the posterior over the section
+                 from a Nyström approximation, and the posterior at the points exactly by
+                 conjugate gradients it preconditions, bounded from below (Gauss) and above
+                 (Gauss–Radau) at every step; its work in units claimed across processes and
+                 machines (ignored; `just long-offset-posterior <name>`)
   posterior/     what those share: the prior, the Nyström approximation, the solves
   shared/        helpers a new study takes (where it writes, a noise level's name, a map on a
                  section's nodes), kept out of `posterior/` and `tests/common`, which
