@@ -574,3 +574,32 @@ checked = """On 27 Dec 2026 in the cloud container, the release binary built at 
 parent had the same bytes once their symbol tables and build ids were stripped: only the \
 hashes in the symbols' names differed. The test passed with NVRTC 12.4, as did the other 29 \
 tests of src/cuda.rs."""
+
+[[change]]
+path = "src"
+before = "c43119addb553b5968b4805b79af5098db1ccafa"
+after = "5cc3a67b1ea36b61ed83331b7e83d0026806a686"
+commit = "6e01d9f71a17e5eba06e5e8dc669d434ef1bdb48"
+what = """Three options of an inversion, each off unless a configuration sets it: a stage's gain \
+with offset (src/config.rs `StageConfig::offset_gain`, src/misfit.rs: each trace and its \
+residual times (|offset| / 1 km)^p with the mute weights); L-BFGS's steps smoothed \
+(src/config.rs `InversionConfig::update_smoothing`, src/inversion/search.rs `Smoothing`: the \
+initial inverse Hessian G P G, G a Gaussian over each parameter's free nodes); and a mute \
+that begins at each trace's onset (src/config.rs `MuteConfig::onsets`, src/misfit.rs \
+`mute_weight_from`, src/inversion/mod.rs: `onset.npy` read beside the observed traces and held \
+by the shots). The memory plan counts the smoothing's indices and the onsets (src/memory.rs, \
+parts of 0 bytes when off). Without them every misfit, gradient, step and plan is computed as \
+before."""
+checked = """On 29 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) and \
+usage/inversion, the tutorial's gradient and inversion, were run at f22d5f3 (src as after), \
+and the gain and smoothing alone at 1ca1d42 before it: every one of the 101 files was the \
+committed one byte for byte apart from provenance.json and the line of \
+usage/explosion/memory.txt that gives the machine's free memory. The physics suite's 396 \
+printed lines at f22d5f3 were those of main (650908a) run beside it; the lib tests (398), \
+src/cuda.rs's 31 tests with the inject fix's kernels (the kernels run on the CPU; no OpenCL \
+device here), tests/memory.rs, the other test binaries and the web crate's tests (102) \
+passed."""
