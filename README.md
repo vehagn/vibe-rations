@@ -1288,7 +1288,9 @@ airgun shots every 200 m, 10 m down, as receivers of pressure; `line.toml` inver
 for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held, and `elastic-true.toml` and
 `elastic.toml` are the same without $Q$, the stand-in to try first, on the GPUs;
 `elastic-shift.toml` fits the first arrivals' time shifts before L2, in windows that
-`windows.py` makes from the observed traces and the start's. What a 60 s record costs,
+`windows.py` makes from the observed traces and the start's, and `elastic-shift-vp.toml` and
+`elastic-l2-held.toml` split it in two: the time shifts in $v_p$ alone, then L2 from the model
+they leave with the first 250 m of rock under the seabed held. What a 60 s record costs,
 from `vibe-rations plan` and `memory --invert` (29 shots, 856 receivers):
 
 | Grid | Highest frequency | With $Q$ | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
