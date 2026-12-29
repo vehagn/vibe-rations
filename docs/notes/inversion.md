@@ -15,10 +15,10 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
   shared by every stage's misfit and counted once in its plan (4 bytes a receiver).
 
 - **A step smoothed inside L-BFGS** (`update_smoothing`, `inversion::Smoothing`; the log's
-  2026-12-29 entry). Brossier, Operto & Virieux (2009) smooth their updates; SEISCOPE's
-  preconditioned L-BFGS asks the caller for the preconditioner's product inside the
-  two-loop recursion, so the smoothing is part of the initial inverse Hessian, not a
-  filter on the gradient. Smoothing the preconditioned gradient, $S P g$, is not symmetric,
+  2026-12-29 entry). Brossier, Operto & Virieux (2009) smooth their updates. In L-BFGS's
+  two-loop recursion the preconditioner is the initial inverse Hessian, applied between the
+  two loops (Nocedal & Wright 2006), so the smoothing is made part of it, not a filter on
+  the gradient. Smoothing the preconditioned gradient, $S P g$, is not symmetric,
   and L-BFGS's pairs would then not describe one matrix. The first symmetric form tried,
   $\sqrt P\, G G \sqrt P$, left steps rougher than none on the test's survey: the outer
   $\sqrt P$ is largest where the illumination is weakest, and multiplied the smoothed
