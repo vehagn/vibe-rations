@@ -476,6 +476,7 @@ fn recorded(cfg: &Config) -> Observed {
         shapes: Some(vec![vec![r.points.len(), r.samples]; r.components.len()]),
         times: Some(sim.sample_times().iter().map(|&t| t as f32).collect()),
         traces: sim.receivers.traces,
+        onsets: None,
     }
 }
 
@@ -2548,5 +2549,70 @@ fn reads_and_checks_the_observed_traces() {
     std::fs::remove_dir_all(dir.join("observed")).unwrap();
     write(&dir.join("observed").join(shot_dir(0)));
     Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
+
+    // A mute that begins at the onsets needs onset.npy, one onset a receiver; the shot then
+    // holds them. Without such a mute they are read and dropped.
+    let damped = survey(
+        SOLID,
+        "iterations = 1\n[[inversion.mute]]\nkeep = \"before\"\nonsets = true\n\
+         taper = 0.005\nshape = \"exponential\"",
+    );
+    let shot = dir.join("observed").join(shot_dir(0));
+    let refused = |cfg: &Config| {
+        format!(
+            "{:#}",
+            Inversion::from_config(&toml_dir(cfg), &dir, Compute::Cpu)
+                .err()
+                .expect("refused")
+        )
+    };
+    assert!(refused(&damped).contains("onset.npy"));
+    npy::write(&shot.join("onset.npy"), &[3], &[0.01f32, 0.02, 0.03]).unwrap();
+    assert!(refused(&damped).contains("3 onsets for 2 receivers"));
+    npy::write(&shot.join("onset.npy"), &[2], &[0.01f32, 0.02]).unwrap();
+    let observed = Observed::load(&damped, &shot).unwrap();
+    assert_eq!(observed.onsets.as_deref(), Some(&[0.01f32, 0.02][..]));
+    let held = Inversion::from_config(&toml_dir(&damped), &dir, Compute::Cpu).unwrap();
+    let plain = Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
+    assert!(plain.shots[0].onsets.is_none());
+    assert_eq!(
+        held.shots[0].onsets.as_deref().map(Vec::as_slice),
+        Some(&[0.01f32, 0.02][..])
+    );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A mute that begins at each trace's onset damps as one along a line does where the onsets
+/// lie on that line (to the onsets' single precision), and differs from it where they don't;
+/// the inversion counts the onsets it holds, 4 bytes a receiver, and steps.
+#[test]
+fn an_inversion_damps_from_each_traces_onset() {
+    let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
+    let mute = |line: &str| {
+        format!(
+            "parameters = [\"vs\"]\n[[inversion.mute]]\nkeep = \"before\"\n{line}\n\
+             delay = 0.01\ntaper = 0.005\nshape = \"exponential\""
+        )
+    };
+    let make = |extra: &str, onsets: Option<Vec<f32>>| {
+        let cfg = survey(SOLID, extra);
+        let settings = cfg.inversion.clone().unwrap();
+        let observed = Observed {
+            onsets,
+            ..recorded(&truth)
+        };
+        Inversion::new(&cfg, start(&cfg), vec![observed], &settings, Compute::Cpu).unwrap()
+    };
+    // Both receivers are 20 m from the source along x: the line at 4000 m/s passes 5 ms later.
+    let sloped = make(&mute("velocity = 4000.0"), None);
+    let mut onset = make(&mute("onsets = true"), Some(vec![0.005, 0.005]));
+    let late = make(&mute("onsets = true"), Some(vec![0.005, 0.012]));
+    let unmuted = make("parameters = [\"vs\"]", None);
+    let (a, b) = (sloped.stage_misfits[0], onset.stage_misfits[0]);
+    assert!((a - b).abs() <= 1e-6 * a, "{a} against {b}");
+    assert!((late.stage_misfits[0] - b).abs() > 1e-3 * b);
+    assert!((unmuted.stage_misfits[0] - b).abs() > 1e-3 * b);
+    assert_eq!(onset.memory_held(), sloped.memory_held() + 4 * 2);
+    let step = onset.iterate().unwrap().expect("a step");
+    assert!(step.misfit < onset.stage_misfits[0]);
 }

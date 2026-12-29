@@ -115,6 +115,8 @@ pub struct Shot {
     pub index: usize,
     pub config: Config,
     pub observed: Arc<Vec<Vec<f32>>>,
+    /// Each receiver's onset, where a mute of some stage begins at the onsets.
+    onsets: Option<Arc<Vec<f32>>>,
     pub misfit: Misfit,
     /// The receivers' components, samples per trace and sample interval.
     components: Vec<crate::receiver::Component>,
@@ -130,6 +132,7 @@ impl Shot {
             self.index,
             &self.config,
             &self.observed,
+            self.onsets.as_ref(),
             &self.components,
             self.samples,
             self.interval,
@@ -378,7 +381,7 @@ impl Inversion {
         let dt = first.solver.dt();
         let source_frequency = Measure::source_frequency(cfg)?;
         let measure = Measure::of(&stages[0], settings, source_frequency);
-        let shots = set_up_shots(&fixed, &start, observed, &measure)?;
+        let shots = set_up_shots(&fixed, &start, observed, &measure, settings.uses_onsets())?;
         // Every stage's filter must suit the traces before the first one starts.
         for stage in &stages[1..] {
             shots[0].measured(Measure::of(stage, settings, source_frequency))?;
@@ -600,15 +603,19 @@ impl Inversion {
         self.unknowns.model_at(&self.model, x)
     }
 
-    /// Bytes the inversion's own arrays hold: the observed traces, the model as it stands and
-    /// the start, the free nodes, the unknowns, their gradient, the preconditioner and L-BFGS's
-    /// pairs.
+    /// Bytes the inversion's own arrays hold: the observed traces and their onsets, the model
+    /// as it stands and the start, the free nodes, the unknowns, their gradient, the
+    /// preconditioner and L-BFGS's pairs.
     fn memory_held(&self) -> usize {
         let observed: usize = self
             .shots
             .iter()
-            .flat_map(|s| s.observed.iter())
-            .map(Vec::len)
+            .flat_map(|s| {
+                s.observed
+                    .iter()
+                    .map(Vec::len)
+                    .chain(s.onsets.as_ref().map(|o| o.len()))
+            })
             .sum();
         let misfits: usize = self.shots.iter().map(|s| s.misfit.memory_bytes()).sum();
         4 * observed
@@ -937,12 +944,14 @@ fn fixed_operator(cfg: &Config, start: &Model) -> Result<(Config, Simulation)> {
 }
 
 /// Each shot of the run `fixed` on the starting model `start`, against its `observed` traces
-/// as `measure` measures the misfit.
+/// as `measure` measures the misfit, holding their onsets if a mute begins at them
+/// (`onsets`).
 fn set_up_shots(
     fixed: &Config,
     start: &Model,
     observed: Vec<Observed>,
     measure: &Measure,
+    onsets: bool,
 ) -> Result<Vec<Shot>> {
     let mut shots = Vec::with_capacity(observed.len());
     for (s, observed) in observed.into_iter().enumerate() {
@@ -950,6 +959,17 @@ fn set_up_shots(
         let sim = Simulation::with_model(&config, start.clone())?;
         let r = &sim.receivers;
         observed.check(&sim).with_context(|| format!("shot {s}"))?;
+        let held = if onsets {
+            let held = observed.onsets.with_context(|| {
+                format!(
+                    "shot {s}: a mute begins at the traces' onsets, but the observed traces \
+                     bring none (onset.npy)"
+                )
+            })?;
+            Some(Arc::new(held))
+        } else {
+            None
+        };
         let observed = Arc::new(observed.traces);
         let (components, samples) = (r.components.clone(), r.samples);
         let interval = sim.info.sample_interval;
@@ -958,6 +978,7 @@ fn set_up_shots(
             s,
             &config,
             &observed,
+            held.as_ref(),
             &components,
             samples,
             interval,
@@ -967,6 +988,7 @@ fn set_up_shots(
             index: s,
             config,
             observed,
+            onsets: held,
             misfit,
             components,
             samples,
@@ -977,12 +999,15 @@ fn set_up_shots(
 }
 
 /// The misfit `measure` sets up for shot `shot`, run as `config` says, with the receivers'
-/// offsets from its source and the mutes as that shot applies them, if it mutes.
+/// offsets from its source and the mutes as that shot applies them, if it mutes, and their
+/// `onsets` if it holds them.
+#[allow(clippy::too_many_arguments)]
 fn shot_misfit(
     mut measure: Measure,
     shot: usize,
     config: &Config,
     observed: &Arc<Vec<Vec<f32>>>,
+    onsets: Option<&Arc<Vec<f32>>>,
     components: &[crate::receiver::Component],
     samples: usize,
     interval: f64,
@@ -993,7 +1018,9 @@ fn shot_misfit(
         measure.mutes = crate::misfit::for_shot(&measure.mutes, shot);
         crate::misfit::offsets(config)?
     };
-    Misfit::new(measure, observed, components, samples, interval, &offsets)
+    Misfit::with_onsets(
+        measure, observed, components, samples, interval, &offsets, onsets,
+    )
 }
 
 /// One shot's observed traces, in the layout of [`crate::receiver::Receivers::traces`], with
@@ -1005,6 +1032,9 @@ pub struct Observed {
     pub shapes: Option<Vec<Vec<usize>>>,
     /// The sample times, if known (`time.npy`).
     pub times: Option<Vec<f32>>,
+    /// Each receiver's onset, s from the run's start, if picked (`onset.npy`): where a mute
+    /// that begins at the onsets draws its line.
+    pub onsets: Option<Vec<f32>>,
 }
 
 impl From<Vec<Vec<f32>>> for Observed {
@@ -1018,7 +1048,7 @@ impl From<Vec<Vec<f32>>> for Observed {
 
 impl Observed {
     /// The traces `run` wrote into `dir`: `<component>.npy` for every component the
-    /// configuration records, and `time.npy` if it is there.
+    /// configuration records, and `time.npy` and `onset.npy` if they are there.
     pub fn load(cfg: &Config, dir: &Path) -> Result<Self> {
         let mut traces = Vec::new();
         let mut shapes = Vec::new();
@@ -1035,10 +1065,24 @@ impl Observed {
         } else {
             None
         };
+        let onset = dir.join("onset.npy");
+        let onsets = if onset.is_file() {
+            let (shape, onsets) =
+                npy::read(&onset).with_context(|| format!("reading {}", onset.display()))?;
+            ensure!(
+                shape.len() == 1,
+                "{} has shape {shape:?}, not (receivers,)",
+                onset.display()
+            );
+            Some(onsets)
+        } else {
+            None
+        };
         Ok(Self {
             traces,
             shapes: Some(shapes),
             times,
+            onsets,
         })
     }
 
@@ -1083,6 +1127,14 @@ impl Observed {
             ensure!(
                 !off,
                 "the observed traces are sampled at other times; {hint}"
+            );
+        }
+        if let Some(onsets) = &self.onsets {
+            ensure!(
+                onsets.len() == want[0],
+                "onset.npy holds {} onsets for {} receivers",
+                onsets.len(),
+                want[0]
             );
         }
         Ok(())

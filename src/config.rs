@@ -846,6 +846,13 @@ pub struct MuteConfig {
     /// 0 (the default) brings it in at once.
     #[serde(default)]
     pub spare_taper: f64,
+    /// Begin the line at each trace's own onset instead of at |offset| / velocity: the
+    /// observed shot's `onset.npy` (s from the run's start, one a receiver, as
+    /// `examples/overthrust-elastic/first_breaks.py` writes them), plus `delay`. The time
+    /// damping of frequency-domain FWI from each trace's first-arrival time; it takes no
+    /// `velocity`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onsets: bool,
 }
 
 /// One stage of an inversion: its iterations, on traces low-pass filtered up to
@@ -1120,6 +1127,15 @@ impl InversionConfig {
                 ..s.clone()
             })
             .collect())
+    }
+
+    /// Whether any mute, the inversion's or a stage's, begins at the traces' onsets, which
+    /// the observed traces must then bring and the inversion holds for every shot.
+    pub fn uses_onsets(&self) -> bool {
+        self.mutes
+            .iter()
+            .chain(self.stages.iter().flat_map(|s| &s.mutes))
+            .any(|m| m.onsets)
     }
 }
 
