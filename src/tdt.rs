@@ -46,6 +46,9 @@ pub struct Warp {
 /// How often the rotating phasors are recomputed from scratch, so round-off can't accumulate.
 const RESEED: usize = 1024;
 
+/// How many frequencies a pass over the samples takes at once ([`Warp::pass`]).
+const BLOCK: usize = 4;
+
 impl Warp {
     /// For a source stepped with time step `dt`: samples whose spectrum at ω is the input's at
     /// ω′ = (2/dt) sin(ω dt/2), up to `f_max` Hz.
@@ -121,10 +124,10 @@ impl Warp {
     pub fn apply(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(x.len(), self.len, "the signal's length");
         let mut y = vec![0.0; self.len];
-        for &(out, input, weight) in &self.bins {
-            let (re, im) = self.transform(x, -input);
-            self.add_wave(&mut y, out, weight * re, weight * im);
-        }
+        let waves: Vec<_> = (self.bins.iter())
+            .map(|&(out, input, weight)| (-input, out, weight))
+            .collect();
+        self.pass(x, &mut y, &waves);
         y
     }
 
@@ -132,36 +135,65 @@ impl Warp {
     pub fn apply_transpose(&self, y: &[f64]) -> Vec<f64> {
         assert_eq!(y.len(), self.len, "the signal's length");
         let mut x = vec![0.0; self.len];
-        for &(out, input, weight) in &self.bins {
-            let (re, im) = self.transform(y, out);
-            self.add_wave(&mut x, -input, weight * re, weight * im);
-        }
+        let waves: Vec<_> = (self.bins.iter())
+            .map(|&(out, input, weight)| (out, -input, weight))
+            .collect();
+        self.pass(y, &mut x, &waves);
         x
     }
 
-    /// Σₙ x[n] e^{iωtₙ}.
-    fn transform(&self, x: &[f64], w: f64) -> (f64, f64) {
-        let (mut re, mut im) = (0.0, 0.0);
-        for (k, chunk) in x.chunks(RESEED).enumerate() {
-            let mut p = self.phasor(w, k * RESEED);
-            let r = Phasor::of(w * self.interval);
-            for &v in chunk {
-                re += v * p.0;
-                im += v * p.1;
-                p = r.turn(p);
-            }
+    /// For each `(from, to, weight)` of `waves`, in turn: x's transform at `from`, times
+    /// `weight`, added to `out` as a wave of frequency `to`. [`BLOCK`] frequencies go in one
+    /// pass over the samples, so that their phasors turn side by side, where one frequency
+    /// at a time each turn waited for the one before it (three times as fast with four).
+    /// Each frequency's operations are what they were, and each value of `out` takes the
+    /// frequencies in the same order, so the bits are the same.
+    fn pass(&self, x: &[f64], out: &mut [f64], waves: &[(f64, f64, f64)]) {
+        let (blocks, rest) = waves.as_chunks::<BLOCK>();
+        for block in blocks {
+            let from = block.map(|(from, _, _)| from);
+            let sums = self.transforms(x, &from);
+            let waves: [_; BLOCK] = std::array::from_fn(|b| {
+                let (_, to, weight) = block[b];
+                let (re, im) = sums[b];
+                (to, weight * re, weight * im)
+            });
+            self.add_waves(out, &waves);
         }
-        (re, im)
+        for &(from, to, weight) in rest {
+            let [(re, im)] = self.transforms(x, &[from]);
+            self.add_waves(out, &[(to, weight * re, weight * im)]);
+        }
     }
 
-    /// out[m] += Re((re + i·im) e^{iωtₘ}).
-    fn add_wave(&self, out: &mut [f64], w: f64, re: f64, im: f64) {
+    /// Σₙ x[n] e^{iωtₙ} for each ω of `w`.
+    fn transforms<const N: usize>(&self, x: &[f64], w: &[f64; N]) -> [(f64, f64); N] {
+        let (mut re, mut im) = ([0.0; N], [0.0; N]);
+        for (k, chunk) in x.chunks(RESEED).enumerate() {
+            let mut p = w.map(|w| self.phasor(w, k * RESEED));
+            let r = w.map(|w| Phasor::of(w * self.interval));
+            for &v in chunk {
+                for b in 0..N {
+                    re[b] += v * p[b].0;
+                    im[b] += v * p[b].1;
+                    p[b] = r[b].turn(p[b]);
+                }
+            }
+        }
+        std::array::from_fn(|b| (re[b], im[b]))
+    }
+
+    /// out[m] += Re((re + i·im) e^{iωtₘ}) for each (ω, re, im) of `waves`, in turn.
+    fn add_waves<const N: usize>(&self, out: &mut [f64], waves: &[(f64, f64, f64); N]) {
         for (k, chunk) in out.chunks_mut(RESEED).enumerate() {
-            let mut p = self.phasor(w, k * RESEED);
-            let r = Phasor::of(w * self.interval);
+            let mut p = waves.map(|(w, _, _)| self.phasor(w, k * RESEED));
+            let r = waves.map(|(w, _, _)| Phasor::of(w * self.interval));
             for o in chunk {
-                *o += re * p.0 - im * p.1;
-                p = r.turn(p);
+                for b in 0..N {
+                    let (_, re, im) = waves[b];
+                    *o += re * p[b].0 - im * p[b].1;
+                    p[b] = r[b].turn(p[b]);
+                }
             }
         }
     }
@@ -197,6 +229,86 @@ mod tests {
     fn ricker(f0: f64, t0: f64, times: impl Iterator<Item = f64>) -> Vec<f64> {
         let w = Wavelet::Ricker { f0, t0 };
         times.map(|t| w.value(t)).collect()
+    }
+
+    /// y = W x as it was computed before [`Warp::pass`], a frequency at a time, each one a
+    /// pass over the samples.
+    fn apply_one_at_a_time(w: &Warp, x: &[f64], transpose: bool) -> Vec<f64> {
+        let mut y = vec![0.0; w.len];
+        for &(out, input, weight) in &w.bins {
+            let (from, to) = if transpose {
+                (out, -input)
+            } else {
+                (-input, out)
+            };
+            let (mut re, mut im) = (0.0, 0.0);
+            for (k, chunk) in x.chunks(RESEED).enumerate() {
+                let mut p = w.phasor(from, k * RESEED);
+                let r = Phasor::of(from * w.interval);
+                for &v in chunk {
+                    re += v * p.0;
+                    im += v * p.1;
+                    p = r.turn(p);
+                }
+            }
+            let (re, im) = (weight * re, weight * im);
+            for (k, chunk) in y.chunks_mut(RESEED).enumerate() {
+                let mut p = w.phasor(to, k * RESEED);
+                let r = Phasor::of(to * w.interval);
+                for o in chunk {
+                    *o += re * p.0 - im * p.1;
+                    p = r.turn(p);
+                }
+            }
+        }
+        y
+    }
+
+    /// Frequencies taken a block at a time leave the bits they left one at a time: lengths
+    /// shorter and longer than a reseed, numbers of frequencies that fill no block, one block
+    /// and some over, both ways and both directions.
+    #[test]
+    fn a_block_of_frequencies_leaves_the_bits_one_at_a_time_left() {
+        let dt = 1e-3;
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rough = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        let mut tried = std::collections::BTreeSet::new();
+        for (len, f_max) in [
+            (7, 200.0),
+            (300, 20.0),
+            (1024, 40.0),
+            (2500, 60.0),
+            (3001, 13.0),
+        ] {
+            for warp in [
+                Warp::from_leapfrog(dt, 0.5 * dt, 2.0 * dt, len, f_max),
+                Warp::to_leapfrog(dt, 0.0, dt, len, f_max),
+                Warp::band_limit(0.3, dt, len, f_max),
+            ] {
+                tried.insert(warp.bins.len() % BLOCK);
+                let x: Vec<f64> = (0..len).map(|_| rough()).collect();
+                for transpose in [false, true] {
+                    let a = if transpose {
+                        warp.apply_transpose(&x)
+                    } else {
+                        warp.apply(&x)
+                    };
+                    let b = apply_one_at_a_time(&warp, &x, transpose);
+                    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                    assert!(
+                        bits(&a) == bits(&b),
+                        "{len} samples, {} bins",
+                        warp.bins.len()
+                    );
+                }
+            }
+        }
+        assert_eq!(tried.len(), BLOCK, "every remainder of a block: {tried:?}");
     }
 
     fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
