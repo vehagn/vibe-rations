@@ -615,3 +615,34 @@ what = """A test target, `long_offset_posterior` (studies/long_offset_posterior.
 and the library and every other target are built as they were."""
 checked = """With the src entry of the same day: the same experiments and checks, the same result. \
 The new target's check, conjugate_gradients_bound_the_posterior_from_both_sides, passed."""
+
+[[change]]
+path = "src"
+before = "aa9db139d5cb7fb288746288f8e917f32a446011"
+after = "e52da59a60ce327aaf7dc4e0a3bc1c9d0acfdf83"
+commit = "6a275ee5c5a6156a47c2c9202e7eddddc8f94730"
+what = """Three options of an inversion, each off unless a configuration sets it: a stage's gain \
+with offset (src/config.rs `StageConfig::offset_gain`, src/misfit.rs: each trace and its \
+residual times (|offset| / 1 km)^p with the mute weights); L-BFGS's steps smoothed \
+(src/config.rs `InversionConfig::update_smoothing`, src/inversion/search.rs `Smoothing`: the \
+initial inverse Hessian G P G, G a Gaussian over each parameter's free nodes); and a mute \
+that begins at each trace's onset (src/config.rs `MuteConfig::onsets`, src/misfit.rs \
+`mute_weight_from`, src/inversion/mod.rs: `onset.npy` read beside the observed traces and held \
+by the shots). The memory plan counts the smoothing's indices and the onsets (src/memory.rs, \
+parts of 0 bytes when off). Without them every misfit, gradient, step and plan is computed as \
+before. Made on a branch from 650908a and merged with main at e2fae41 (PRs 74 and 75), whose \
+src the merge keeps whole: against main's src only these options differ."""
+checked = """On 1 Jan 2027 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) and \
+usage/inversion, the tutorial's gradient and inversion, were run at 6a275ee (src as after): \
+every one of their 116 files was the committed one byte for byte apart from provenance.json \
+and the line of usage/explosion/memory.txt that gives the machine's free memory. The test \
+suite passed (550 tests in 15 binaries: the lib's 400, physics' 57, tests/memory.rs, the CLI's \
+20, the server's 39 and the studies' checks), and so did the web crate's tests. The physics \
+suite's 336 printed lines at 6a275ee were those of main (e2fae41) run beside it, line for \
+line. The options themselves ran on gauss and noether's GTX 1080s from 29 Dec to 1 Jan (two screens \
+and a 200-iteration inversion of the Overthrust, the research log's entry of 2026-12-29), \
+after the card tests passed on both."""
