@@ -106,7 +106,8 @@ src/
                  multiplied by (illumination, the receivers' side, the Gauss–Newton diagonal,
                  factors, the taper); runner.rs where the shots' runs step and what they
                  cost (Compute, Placement, the misfit, gradient and Hessian's products summed
-                 over shots); search.rs L-BFGS, the line search and truncated CG
+                 over shots); search.rs L-BFGS (its steps smoothed, `Smoothing`), the line
+                 search and truncated CG
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every

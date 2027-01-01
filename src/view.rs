@@ -827,6 +827,7 @@ impl InversionView {
                     shapes: Some(vec![shape; r.components.len()]),
                     times: Some(sim.sample_times().iter().map(|&t| t as f32).collect()),
                     traces: std::mem::take(&mut sim.receivers.traces),
+                    onsets: None,
                 });
                 if s + 1 < shots {
                     Stage::Observing(s + 1)

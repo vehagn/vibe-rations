@@ -63,10 +63,16 @@ pub struct InversionSize {
     /// ([`crate::misfit::Misfit::held_bytes`]): muted or filtered traces, weights, offsets,
     /// phase kernels.
     pub misfit_bytes: u64,
+    /// Bytes of every shot's onsets, which a mute that begins at them needs (`onset.npy`, 4
+    /// a receiver), or 0.
+    pub onset_bytes: u64,
     /// Whether it estimates the receivers' side of the illumination, held between stages.
     pub receiver_side: bool,
     /// Whether it estimates the Gauss–Newton Hessian's diagonal, held between stages.
     pub hessian_diagonal: bool,
+    /// Whether L-BFGS smooths its steps (`update_smoothing`), holding the free nodes' indices
+    /// again ([`crate::inversion::Smoothing`]).
+    pub smoothing: bool,
     /// Whether its gradient runs rebuild the forward wavefield backwards (`[inversion]
     /// reconstruct`) instead of replaying it from checkpoints.
     pub reconstruct: bool,
@@ -234,6 +240,15 @@ impl Plan {
             part(
                 "the Gauss–Newton Hessian's diagonal",
                 if inversion.hessian_diagonal { 8 * n } else { 0 },
+            ),
+            part("the observed traces' onsets", inversion.onset_bytes),
+            part(
+                "the smoothing's copy of the free nodes' indices",
+                if inversion.smoothing {
+                    std::mem::size_of::<usize>() as u64 * n
+                } else {
+                    0
+                },
             ),
             // Last, as a test expects.
             part(
@@ -752,8 +767,14 @@ fn inversion_memory(
                 .iter()
                 .any(|&p| settings.scale.of(p) != 1.0),
         misfit_bytes,
+        onset_bytes: if settings.uses_onsets() {
+            4 * (cfg.sources.len() * receivers) as u64
+        } else {
+            0
+        },
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
+        smoothing: settings.update_smoothing.is_some(),
         reconstruct,
         losses: settings.parameters.iter().any(|p| p.loss().is_some()),
     };
@@ -2242,6 +2263,11 @@ mod tests {
         let replayed = "reconstruct = false";
         let shallow = "fixed_below = 120.0";
         let hessian = "hessian_probes = 1\nhessian_smoothing = 15.0";
+        // The steps smoothed, the free nodes' indices held again.
+        let smoothed = "update_smoothing = 25.0";
+        // A mute from each trace's onset, which the shots then hold.
+        let onsets = "[[inversion.mute]]\nkeep = \"before\"\nonsets = true\ndelay = 0.05\n\
+                      taper = 0.02";
         // A preconditioner of the sources' taper alone.
         let tapered = "precondition = false\nsource_taper = 40.0";
         // And with the quality factors among the unknowns, whose gradient is summed too.
@@ -2255,6 +2281,8 @@ mod tests {
             (replayed, false),
             (shallow, false),
             (hessian, false),
+            (smoothed, false),
+            (onsets, false),
             (tapered, false),
             ("", true),
             (receivers, true),
@@ -2262,7 +2290,12 @@ mod tests {
         ] {
             let text = model(1200.0, stages);
             let text = if q { lossy(text) } else { text };
-            let observed = &observed[usize::from(q)];
+            let mut observed = observed[usize::from(q)].clone();
+            if stages == onsets {
+                for o in &mut observed {
+                    o.onsets = Some(vec![0.03; 8]);
+                }
+            }
             let cfg = Config::from_toml(&text).unwrap();
             let m = estimate_inversion(&cfg, Path::new(".")).unwrap();
             let settings = cfg.inversion.clone().unwrap();
@@ -2270,7 +2303,7 @@ mod tests {
                 Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, Path::new("."))
                     .unwrap();
             let mut inversion =
-                Inversion::new(&cfg, start, observed.clone(), &settings, Compute::Cpu).unwrap();
+                Inversion::new(&cfg, start, observed, &settings, Compute::Cpu).unwrap();
             assert_eq!(
                 m.parts.last().unwrap().bytes as usize,
                 8 * inversion.unknowns(),

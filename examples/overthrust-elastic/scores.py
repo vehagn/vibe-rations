@@ -3,9 +3,10 @@ and as our studies do: python3 scores.py <inversion's output dir> (numpy). For t
 directory holds (vp.npy, vs.npy) and every copy in its iterations/ (vp_NNN.npy, vs_NNN.npy, as
 the queue keeps them), and for the start, inside the absorbing layers at the sides and
 bottom: the mean of |m - m_true| / m_true, the RMS of (m - m_true) / m_true, and
-||m - m_true|| / ||m_true||. The paper's eq. 12 is one of the first two (the copy we read was
-garbled there); its best run ended at 0.0503 for vp and 0.0539 for vs. Then the same in three
-depth bands, so that a run that fits the shallow part alone shows as such.
+||m - m_true|| / ||m_true||. The paper's eq. 12 is printed as (1/N) ||(m - m_true) / m_true||_2,
+which taken literally would be near 1e-4 at errors of a few per cent on their 265,675 cells, so
+it must be one of the first two; its best run ended at 0.0503 for vp and 0.0539 for vs. Then
+the RMS in three depth bands, so that a run that fits the shallow part alone shows as such.
 """
 import glob
 import os

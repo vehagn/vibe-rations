@@ -41,6 +41,9 @@ pub struct Measure {
     pub dominant_frequency: Option<f64>,
     /// Mutes, applied before the filter: the inversion's and the stage's.
     pub mutes: Vec<MuteConfig>,
+    /// The power of (|offset| / 1 km) each trace is multiplied by with the mutes, if any
+    /// (`[[inversion.stage]] offset_gain`).
+    pub offset_gain: Option<f64>,
 }
 
 impl Measure {
@@ -56,7 +59,14 @@ impl Measure {
             balance: settings.balance,
             dominant_frequency: Some(stage.max_frequency.unwrap_or(source_frequency)),
             mutes: settings.mutes.iter().chain(&stage.mutes).cloned().collect(),
+            offset_gain: stage.offset_gain,
         }
+    }
+
+    /// Whether it weighs traces by their offsets, with mutes or a gain: then each shot's
+    /// misfit needs the receivers' offsets from its source ([`offsets`]).
+    pub fn weighs_offsets(&self) -> bool {
+        !self.mutes.is_empty() || self.offset_gain.is_some()
     }
 
     /// The highest dominant frequency of `cfg`'s sources' wavelets: the phase misfit's scale
@@ -81,8 +91,14 @@ impl Measure {
             balance,
             dominant_frequency: None,
             mutes: Vec::new(),
+            offset_gain: None,
         }
     }
+}
+
+/// The gain (|offset| / 1 km)^`power` of a trace `offset` metres from its source.
+pub fn offset_gain(power: f64, offset: f64) -> f64 {
+    maths::powf(offset.abs() / 1000.0, power)
 }
 
 /// The weight `mute` gives a sample at `t` seconds of a trace `offset` metres from its
@@ -91,8 +107,15 @@ impl Measure {
 /// of that time constant), beginning at the line t = |offset| / velocity + delay. Within the
 /// offsets it spares it is 1; beyond them it comes in over `spare_taper` metres, as
 /// 1 - s (1 - w), s rising from 0 to 1 with a half cosine. It doesn't look at `shot`:
-/// [`for_shot`] does.
+/// [`for_shot`] does. A mute that begins at the onsets takes [`mute_weight_from`].
 pub fn mute_weight(mute: &MuteConfig, t: f64, offset: f64) -> f64 {
+    mute_weight_from(mute, t, offset, None)
+}
+
+/// [`mute_weight`] for a trace whose onset, if `onset` gives it, is that many seconds from the
+/// run's start: a mute that begins at the onsets (`onsets`) draws its line there, plus its
+/// `delay`, instead of at |offset| / velocity + delay.
+pub fn mute_weight_from(mute: &MuteConfig, t: f64, offset: f64, onset: Option<f64>) -> f64 {
     let strength = match mute.spare {
         None => 1.0,
         Some([from, to]) => {
@@ -106,7 +129,10 @@ pub fn mute_weight(mute: &MuteConfig, t: f64, offset: f64) -> f64 {
             }
         }
     };
-    let line = mute.velocity.map_or(0.0, |v| offset.abs() / v) + mute.delay;
+    let line = match onset {
+        Some(onset) if mute.onsets => onset + mute.delay,
+        _ => mute.velocity.map_or(0.0, |v| offset.abs() / v) + mute.delay,
+    };
     // How far past the line towards the muted side.
     let past = match mute.keep {
         MuteSide::Before => t - line,
@@ -287,34 +313,47 @@ impl Lowpass {
     }
 }
 
-/// What a [`Measure`] does to every trace before it is compared, F M: its mutes, then its
-/// low-pass filter.
+/// What a [`Measure`] does to every trace before it is compared, F M: its mutes and its gain
+/// with offset, then its low-pass filter.
 #[derive(Clone, Debug)]
 struct Transform {
     filter: Option<Lowpass>,
     mutes: Vec<MuteConfig>,
-    /// With mutes, each receiver's offset from the source.
+    /// The power of the gain with offset, if any.
+    gain: Option<f64>,
+    /// With mutes or a gain, each receiver's offset from the source.
     offsets: Vec<f64>,
+    /// Where a mute begins at the onsets, each receiver's (s), shared with the shot that
+    /// holds them.
+    onsets: Option<Arc<Vec<f32>>>,
     /// Samples per trace, and the seconds between them.
     samples: usize,
     interval: f64,
 }
 
 impl Transform {
-    /// `measure`'s filter and mutes for traces of `samples` samples `interval` seconds apart
-    /// at `receivers` receivers, `offsets` metres from the source (only mutes need them).
+    /// `measure`'s filter, mutes and gain for traces of `samples` samples `interval` seconds
+    /// apart at `receivers` receivers, `offsets` metres from the source (only mutes and the
+    /// gain need them), with their `onsets` (only a mute that begins at them needs them).
     fn new(
         measure: &Measure,
         receivers: usize,
         samples: usize,
         interval: f64,
         offsets: &[f64],
+        onsets: Option<&Arc<Vec<f32>>>,
     ) -> Result<Self> {
         let filter = measure
             .max_frequency
             .map(|f| Lowpass::butterworth(f, interval, measure.filter_order))
             .transpose()?;
-        let offsets = if measure.mutes.is_empty() {
+        if let Some(p) = measure.offset_gain {
+            ensure!(
+                p.is_finite() && p > 0.0,
+                "a stage's offset_gain must be positive, not {p}"
+            );
+        }
+        let offsets = if !measure.weighs_offsets() {
             Vec::new()
         } else {
             measure.mutes.iter().try_for_each(check_mute)?;
@@ -325,10 +364,30 @@ impl Transform {
             );
             offsets.to_vec()
         };
+        let onsets = if measure.mutes.iter().any(|m| m.onsets) {
+            let onsets = onsets.context(
+                "a mute begins at the traces' onsets, but the observed traces bring none \
+                 (onset.npy)",
+            )?;
+            ensure!(
+                onsets.len() == receivers,
+                "{} onsets for {receivers} receivers",
+                onsets.len()
+            );
+            ensure!(
+                onsets.iter().all(|t| t.is_finite()),
+                "every trace's onset must be finite"
+            );
+            Some(Arc::clone(onsets))
+        } else {
+            None
+        };
         Ok(Self {
             filter,
             mutes: measure.mutes.clone(),
+            gain: measure.offset_gain,
             offsets,
+            onsets,
             samples,
             interval,
         })
@@ -336,24 +395,28 @@ impl Transform {
 
     /// Whether it changes a trace at all.
     fn changes(&self) -> bool {
-        self.filter.is_some() || !self.mutes.is_empty()
+        self.filter.is_some() || !self.mutes.is_empty() || self.gain.is_some()
     }
 
-    /// Each sample's mute weight on the trace of `receiver`, if there are mutes: the product
-    /// of every mute's.
+    /// Each sample's weight on the trace of `receiver`, if there are mutes or a gain: the
+    /// product of every mute's, times the gain.
     fn mute(&self, receiver: usize) -> Option<Vec<f64>> {
-        if self.mutes.is_empty() {
+        if self.mutes.is_empty() && self.gain.is_none() {
             return None;
         }
         let x = self.offsets[receiver];
+        let onset = self.onsets.as_ref().map(|o| o[receiver] as f64);
+        let gain = self.gain.map_or(1.0, |p| offset_gain(p, x));
         Some(
             (0..self.samples)
                 .map(|m| {
                     let t = m as f64 * self.interval;
-                    self.mutes
+                    let muted: f64 = self
+                        .mutes
                         .iter()
-                        .map(|mute| mute_weight(mute, t, x))
-                        .product()
+                        .map(|mute| mute_weight_from(mute, t, x, onset))
+                        .product();
+                    muted * gain
                 })
                 .collect(),
         )
@@ -392,6 +455,10 @@ fn check_mute(m: &MuteConfig) -> Result<()> {
     ensure!(
         m.spare_taper.is_finite() && m.spare_taper >= 0.0,
         "a mute's spare_taper must not be negative"
+    );
+    ensure!(
+        !(m.onsets && m.velocity.is_some()),
+        "a mute that begins at the onsets takes no velocity"
     );
     Ok(())
 }
@@ -546,6 +613,22 @@ impl Misfit {
         interval: f64,
         offsets: &[f64],
     ) -> Result<Self> {
+        Self::with_onsets(
+            measure, observed, components, samples, interval, offsets, None,
+        )
+    }
+
+    /// [`Misfit::new`] with each receiver's `onset` (s from the run's start), which a mute
+    /// that begins at the onsets needs and shares rather than copies.
+    pub fn with_onsets(
+        measure: Measure,
+        observed: &Arc<Vec<Vec<f32>>>,
+        components: &[Component],
+        samples: usize,
+        interval: f64,
+        offsets: &[f64],
+        onsets: Option<&Arc<Vec<f32>>>,
+    ) -> Result<Self> {
         ensure!(
             observed.len() == components.len(),
             "{} observed components for {} recorded",
@@ -562,7 +645,7 @@ impl Misfit {
             );
         }
         let receivers = observed.first().map_or(0, |o| o.len() / samples);
-        let transform = Transform::new(&measure, receivers, samples, interval, offsets)?;
+        let transform = Transform::new(&measure, receivers, samples, interval, offsets, onsets)?;
         let method = Method::new(&measure, samples, interval)?;
         // The observed traces as the synthetic ones will be compared: muted, then filtered.
         let observed = if transform.changes() {
@@ -750,9 +833,9 @@ impl Misfit {
             .collect())
     }
 
-    /// Bytes it holds besides the observed traces it shares with the caller: its muted and
-    /// filtered copy of them if it mutes or filters, the weights, the receivers' offsets if
-    /// it mutes, and the phase misfit's kernels.
+    /// Bytes it holds besides the observed traces and onsets it shares with the caller: its
+    /// muted and filtered copy of the traces if it mutes or filters, the weights, the
+    /// receivers' offsets if it mutes, and the phase misfit's kernels.
     pub fn memory_bytes(&self) -> usize {
         let transformed = if self.transform.changes() {
             4 * self.observed.iter().map(Vec::len).sum::<usize>()
@@ -775,7 +858,7 @@ impl Misfit {
         interval: f64,
     ) -> Result<usize> {
         let traces = receivers * components;
-        let muted = !measure.mutes.is_empty();
+        let muted = measure.weighs_offsets();
         let filtered = if measure.max_frequency.is_some() || muted {
             4 * traces * samples + if muted { 8 * receivers } else { 0 }
         } else {
@@ -1782,6 +1865,7 @@ mod tests {
                 shot: None,
                 spare: None,
                 spare_taper: 0.0,
+                onsets: false,
             },
             MuteConfig {
                 keep: MuteSide::Before,
@@ -1793,6 +1877,7 @@ mod tests {
                 shot: None,
                 spare: None,
                 spare_taper: 0.0,
+                onsets: false,
             },
         ]
     }
@@ -1834,6 +1919,7 @@ mod tests {
                     balance: true,
                     dominant_frequency: Some(max_frequency.unwrap_or(12.0)),
                     mutes,
+                    offset_gain: None,
                 };
                 let m = Misfit::new(measure.clone(), &obs, &components, n, dt, &[100.0, 200.0])
                     .unwrap();
@@ -2163,6 +2249,7 @@ mod tests {
             shot: None,
             spare: None,
             spare_taper: 0.0,
+            onsets: false,
         };
         let f = Lowpass::butterworth(0.6, dt, 4).unwrap();
         let shift = |first| {
@@ -2196,6 +2283,7 @@ mod tests {
             shot: None,
             spare: None,
             spare_taper: 0.0,
+            onsets: false,
         };
         // The order, with a strong arrival behind the line, and a kept arrival's distortion.
         let (s, d) = kept_and_strong_late(dt);
@@ -2347,6 +2435,7 @@ mod tests {
                 balance: true,
                 dominant_frequency: Some(12.0),
                 mutes: Vec::new(),
+                offset_gain: None,
             };
             let w = Misfit::new(measure, &obs, &components, n, dt, &[])
                 .unwrap()
@@ -2388,6 +2477,7 @@ mod tests {
                 shot: None,
                 spare: None,
                 spare_taper: 0.0,
+                onsets: false,
             }],
             ..Measure::l2(true)
         };
@@ -2428,6 +2518,7 @@ mod tests {
                 shot: None,
                 spare: None,
                 spare_taper: 0.0,
+                onsets: false,
             }],
             ..Measure::l2(true)
         };
@@ -2501,6 +2592,7 @@ mod tests {
                 balance: true,
                 dominant_frequency: Some(10.0),
                 mutes: Vec::new(),
+                offset_gain: None,
             };
             let m = Misfit::new(measure, &obs, &[Component::Vz], 1, 1e-3, &[]);
             assert_eq!(m.is_ok(), kind == MisfitKind::L2, "{kind:?}");
@@ -2520,6 +2612,7 @@ mod tests {
             shot: None,
             spare: None,
             spare_taper: 0.0,
+            onsets: false,
         };
         // At 1000 m the line is at 2.1 s.
         assert_eq!(mute_weight(&before, 2.0, 1000.0), 1.0);
@@ -2572,6 +2665,7 @@ mod tests {
             shot: None,
             spare: None,
             spare_taper: 0.0,
+            onsets: false,
         };
         let spared = MuteConfig {
             spare: Some([-300.0, 500.0]),
@@ -2677,6 +2771,185 @@ mod tests {
         }
     }
 
+    /// A gain with offset multiplies each trace by (|x| / 1 km)^p, observed and synthetic
+    /// alike, so that the L2 misfit (without balancing) is each trace's own times the gain
+    /// squared, its adjoint source the same, with a filter too, which the gain, constant along
+    /// a trace, commutes with. Such a stage needs the offsets, and a positive power.
+    #[test]
+    fn a_gain_with_offset_weighs_each_trace_by_its_square() {
+        let dt = 2e-3;
+        let n = 300;
+        let offsets = [-500.0, 2000.0, 8000.0];
+        let obs: Vec<f64> = [0.2, 0.25, 0.3]
+            .iter()
+            .flat_map(|&t| ricker(12.0, t, dt, n))
+            .collect();
+        let syn: Vec<f64> = [0.21, 0.24, 0.32]
+            .iter()
+            .flat_map(|&t| ricker(11.0, t, dt, n))
+            .collect();
+        let obs = Arc::new(vec![to_f32(&obs)]);
+        let syn = vec![to_f32(&syn)];
+        for max_frequency in [None, Some(15.0)] {
+            let plain = Measure {
+                max_frequency,
+                ..Measure::l2(false)
+            };
+            let gained = |p: f64| Measure {
+                offset_gain: Some(p),
+                ..plain.clone()
+            };
+            let one = |r: usize| -> Vec<Vec<f32>> {
+                syn.iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        for (i, v) in c.iter_mut().enumerate() {
+                            if i / n != r {
+                                // The other traces as observed: no misfit there.
+                                *v = obs[0][i];
+                            }
+                        }
+                        c
+                    })
+                    .collect()
+            };
+            for p in [1.0, 2.0] {
+                let m = Misfit::new(gained(p), &obs, &[Component::Vz], n, dt, &offsets).unwrap();
+                let base =
+                    Misfit::new(plain.clone(), &obs, &[Component::Vz], n, dt, &offsets).unwrap();
+                let (value, g) = m.evaluate(&syn).unwrap();
+                let mut sum = 0.0;
+                for (r, &x) in offsets.iter().enumerate() {
+                    let w = (x.abs() / 1000.0).powf(p).powi(2);
+                    let (v, d) = base.evaluate(&one(r)).unwrap();
+                    sum += w * v;
+                    let peak = d[0][r * n..(r + 1) * n]
+                        .iter()
+                        .fold(0.0f32, |a, v| a.max(v.abs()));
+                    for i in r * n..(r + 1) * n {
+                        let expected = w as f32 * d[0][i];
+                        assert!(
+                            (g[0][i] - expected).abs() <= 1e-5 * w as f32 * peak,
+                            "p {p}, trace {r}, sample {i}: {} against {expected}",
+                            g[0][i]
+                        );
+                    }
+                }
+                assert!((value - sum).abs() <= 1e-6 * sum, "{value} against {sum}");
+            }
+            // The gain needs the offsets, and a positive, finite power.
+            assert!(Misfit::new(gained(2.0), &obs, &[Component::Vz], n, dt, &[]).is_err());
+            for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                assert!(
+                    Misfit::new(gained(bad), &obs, &[Component::Vz], n, dt, &offsets).is_err(),
+                    "{bad}"
+                );
+            }
+        }
+    }
+
+    /// A mute that begins at the onsets draws each trace's line at that trace's onset plus its
+    /// delay: its weights are, bit for bit, those of a flat mute with the line there, whatever
+    /// the offset; the gain and `spare` still see the offset. It needs an onset for every
+    /// receiver, each finite, and takes no velocity; a misfit with no such mute holds none.
+    #[test]
+    fn a_mute_from_the_onsets_draws_each_traces_line_there() {
+        let dt = 2e-3;
+        let n = 400;
+        let offsets = [-500.0, 2000.0, 8000.0];
+        let onsets = Arc::new(vec![0.15f32, 0.35, 0.5]);
+        let obs: Vec<f64> = [0.2, 0.4, 0.55]
+            .iter()
+            .flat_map(|&t| ricker(12.0, t, dt, n))
+            .collect();
+        let obs = Arc::new(vec![to_f32(&obs)]);
+        let damping = MuteConfig {
+            keep: MuteSide::Before,
+            velocity: None,
+            delay: 0.05,
+            taper: 0.1,
+            weight: 0.0,
+            shape: MuteShape::Exponential,
+            shot: None,
+            spare: None,
+            spare_taper: 0.0,
+            onsets: true,
+        };
+        let spared = MuteConfig {
+            spare: Some([-1000.0, 1000.0]),
+            ..damping.clone()
+        };
+        for (mute, gain) in [(&damping, None), (&spared, Some(1.0))] {
+            let measure = Measure {
+                mutes: vec![mute.clone()],
+                offset_gain: gain,
+                ..Measure::l2(false)
+            };
+            let m = Misfit::with_onsets(
+                measure,
+                &obs,
+                &[Component::Vz],
+                n,
+                dt,
+                &offsets,
+                Some(&onsets),
+            )
+            .unwrap();
+            for (r, &x) in offsets.iter().enumerate() {
+                let flat = MuteConfig {
+                    delay: onsets[r] as f64 + mute.delay,
+                    onsets: false,
+                    ..mute.clone()
+                };
+                let g = gain.map_or(1.0, |p| offset_gain(p, x));
+                let weights = m.transform.mute(r).unwrap();
+                for (i, &w) in weights.iter().enumerate() {
+                    let t = i as f64 * dt;
+                    assert_eq!(w, mute_weight(&flat, t, x) * g, "trace {r}, sample {i}");
+                }
+                // Within the spared offsets nothing is muted; beyond them the line is the
+                // trace's own.
+                let spared_here = mute.spare.is_some() && x.abs() <= 1000.0;
+                assert_eq!(weights.iter().all(|&w| w == g), spared_here, "trace {r}");
+            }
+        }
+        let with = |mute: MuteConfig, onsets: Option<&Arc<Vec<f32>>>| {
+            let measure = Measure {
+                mutes: vec![mute],
+                ..Measure::l2(false)
+            };
+            Misfit::with_onsets(measure, &obs, &[Component::Vz], n, dt, &offsets, onsets)
+        };
+        let error = |r: Result<Misfit>| match r {
+            Ok(_) => panic!("accepted"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(error(with(damping.clone(), None)).contains("onset.npy"));
+        let short = Arc::new(vec![0.1f32, 0.2]);
+        assert!(error(with(damping.clone(), Some(&short))).contains("2 onsets for 3 receivers"));
+        let nan = Arc::new(vec![0.1f32, f32::NAN, 0.3]);
+        assert!(error(with(damping.clone(), Some(&nan))).contains("finite"));
+        let sloped = MuteConfig {
+            velocity: Some(2000.0),
+            ..damping.clone()
+        };
+        assert!(error(with(sloped, Some(&onsets))).contains("no velocity"));
+        // Without such a mute the onsets are neither needed nor held.
+        let plain = MuteConfig {
+            onsets: false,
+            velocity: Some(2000.0),
+            ..damping.clone()
+        };
+        assert!(with(plain.clone(), None).is_ok());
+        assert!(
+            with(plain, Some(&onsets))
+                .unwrap()
+                .transform
+                .onsets
+                .is_none()
+        );
+    }
+
     /// What a mute removes no longer counts: changing a synthetic only where it is muted
     /// changes neither the misfit nor its adjoint source; where it is down-weighted, a misfit
     /// there counts by the weight squared.
@@ -2696,6 +2969,7 @@ mod tests {
             shot: None,
             spare: None,
             spare_taper: 0.0,
+            onsets: false,
         };
         let measure = |weight| Measure {
             mutes: vec![mute(weight)],
@@ -2858,11 +3132,13 @@ mod tests {
         let obs = Arc::new(vec![vec![0.5f32; 4 * samples], vec![1.0f32; 4 * samples]]);
         let components = [Component::Vx, Component::P];
         for kind in ALL_KINDS {
-            for (max_frequency, mutes) in [
-                (None, Vec::new()),
-                (Some(20.0), Vec::new()),
-                (None, window()),
-                (Some(20.0), window()),
+            for (max_frequency, mutes, offset_gain) in [
+                (None, Vec::new(), None),
+                (Some(20.0), Vec::new(), None),
+                (None, window(), None),
+                (Some(20.0), window(), None),
+                (None, Vec::new(), Some(2.0)),
+                (Some(20.0), window(), Some(1.0)),
             ] {
                 let measure = Measure {
                     kind,
@@ -2872,6 +3148,7 @@ mod tests {
                     balance: true,
                     dominant_frequency: Some(12.0),
                     mutes,
+                    offset_gain,
                 };
                 let offsets = [10.0, 20.0, 30.0, 40.0];
                 let m = Misfit::new(measure.clone(), &obs, &components, samples, 1e-3, &offsets)

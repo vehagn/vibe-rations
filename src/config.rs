@@ -846,6 +846,13 @@ pub struct MuteConfig {
     /// 0 (the default) brings it in at once.
     #[serde(default)]
     pub spare_taper: f64,
+    /// Begin the line at each trace's own onset instead of at |offset| / velocity: the
+    /// observed shot's `onset.npy` (s from the run's start, one a receiver, as
+    /// `examples/overthrust-elastic/first_breaks.py` writes them), plus `delay`. The time
+    /// damping of frequency-domain FWI from each trace's first-arrival time; it takes no
+    /// `velocity`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onsets: bool,
 }
 
 /// One stage of an inversion: its iterations, on traces low-pass filtered up to
@@ -862,6 +869,13 @@ pub struct StageConfig {
     /// The stage's mutes (`[[inversion.stage.mute]]`), besides the inversion's.
     #[serde(default, rename = "mute", skip_serializing_if = "Vec::is_empty")]
     pub mutes: Vec<MuteConfig>,
+    /// A gain with offset, as Brossier, Operto & Virieux (2009) used: each
+    /// trace, observed and synthetic alike, multiplied by (|x| / 1 km) to this power before
+    /// the filter, x its horizontal offset from the shot's source, so that the L2 misfit
+    /// weighs it by twice the power and long offsets, whose diving waves reach deepest, count
+    /// for more. Positive; none by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_gain: Option<f64>,
 }
 
 /// An L-BFGS inversion of the observed traces for the model (`invert`).
@@ -960,6 +974,14 @@ pub struct InversionConfig {
     /// parameters' shares of it (the relative unknowns and `scale` set those).
     #[serde(default)]
     pub hessian_balance: bool,
+    /// Smooth every step with a Gaussian of this width (σ, in metres) along every axis, each
+    /// parameter's apart, as Brossier, Operto & Virieux (2009) smoothed their updates: the
+    /// initial inverse Hessian of L-BFGS becomes G P G, P the diagonal preconditioner and G a
+    /// Gaussian of width σ/√2 over the whole grid, so that it stays symmetric and positive
+    /// semi-definite and the pairs keep their meaning ([`crate::inversion::Smoothing`]). Not
+    /// on truncated Newton's steps, which take the diagonal alone. None by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_smoothing: Option<f64>,
     /// Factors on the preconditioner for the inverted parameters: a change of variables that
     /// sets each one's share of the steps, e.g. `rho = 0.3` where density takes up what the
     /// velocities should explain. Positive, 1 by default. Only their ratios matter: one
@@ -1090,6 +1112,7 @@ impl InversionConfig {
                 iterations: self.iterations.unwrap_or(10),
                 misfit: Some(self.misfit),
                 mutes: Vec::new(),
+                offset_gain: None,
             }]);
         }
         ensure!(
@@ -1104,6 +1127,15 @@ impl InversionConfig {
                 ..s.clone()
             })
             .collect())
+    }
+
+    /// Whether any mute, the inversion's or a stage's, begins at the traces' onsets, which
+    /// the observed traces must then bring and the inversion holds for every shot.
+    pub fn uses_onsets(&self) -> bool {
+        self.mutes
+            .iter()
+            .chain(self.stages.iter().flat_map(|s| &s.mutes))
+            .any(|m| m.onsets)
     }
 }
 

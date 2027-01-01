@@ -4,7 +4,11 @@
 use std::collections::VecDeque;
 
 use anyhow::Result;
+use rayon::prelude::*;
 use serde::Serialize;
+
+use crate::grid::Grid;
+use crate::maths;
 
 /// The limited-memory BFGS approximation of the inverse Hessian: the last few changes of the
 /// unknowns (s) and of the gradient (y).
@@ -12,6 +16,8 @@ use serde::Serialize;
 pub struct Lbfgs {
     memory: usize,
     pub(super) pairs: VecDeque<(Vec<f64>, Vec<f64>)>,
+    /// The smoothing in its initial inverse Hessian, if any ([`Lbfgs::smoothing`]).
+    smoothing: Option<Smoothing>,
 }
 
 impl Lbfgs {
@@ -19,7 +25,15 @@ impl Lbfgs {
         Self {
             memory,
             pairs: VecDeque::with_capacity(memory),
+            smoothing: None,
         }
+    }
+
+    /// With `smoothing` G in the initial inverse Hessian: G P G in place of the diagonal P
+    /// ([`Lbfgs::direction`]), kept through [`Lbfgs::clear`].
+    pub fn smoothing(mut self, smoothing: Smoothing) -> Self {
+        self.smoothing = Some(smoothing);
+        self
     }
 
     /// Pairs remembered.
@@ -35,18 +49,21 @@ impl Lbfgs {
         self.pairs.clear();
     }
 
-    /// Bytes its pairs hold.
+    /// Bytes its pairs hold, and its smoothing's copy of the free nodes' indices.
     pub fn memory_bytes(&self) -> usize {
         8 * self
             .pairs
             .iter()
             .map(|(s, y)| s.len() + y.len())
             .sum::<usize>()
+            + self.smoothing.as_ref().map_or(0, Smoothing::memory_bytes)
     }
 
     /// -H g by the two-loop recursion (Nocedal & Wright 2006, algorithm 7.4), with the initial
     /// inverse Hessian γP: P the diagonal `preconditioner` (or the identity), γ = sᵀy / yᵀPy of
-    /// the newest pair, or 1 if there are none.
+    /// the newest pair, or 1 if there are none. With a [`Smoothing`] G, P becomes G P G,
+    /// symmetric and positive semi-definite as an initial matrix must be, and every step
+    /// ends smoothed.
     pub fn direction(&self, g: &[f64], preconditioner: Option<&[f64]>) -> Vec<f64> {
         let mut q = g.to_vec();
         let mut alphas = Vec::with_capacity(self.pairs.len());
@@ -56,9 +73,18 @@ impl Lbfgs {
             axpy(&mut q, -a, y);
             alphas.push(a);
         }
-        let apply = |v: &mut [f64]| {
-            if let Some(p) = preconditioner {
-                v.iter_mut().zip(p).for_each(|(v, p)| *v *= p);
+        let apply = |v: &mut [f64]| match &self.smoothing {
+            None => {
+                if let Some(p) = preconditioner {
+                    v.iter_mut().zip(p).for_each(|(v, p)| *v *= p);
+                }
+            }
+            Some(smoothing) => {
+                smoothing.apply(v);
+                if let Some(p) = preconditioner {
+                    v.iter_mut().zip(p).for_each(|(v, p)| *v *= p);
+                }
+                smoothing.apply(v);
             }
         };
         if let Some((s, y)) = self.pairs.back() {
@@ -93,6 +119,102 @@ impl Lbfgs {
         self.pairs.push_back((s, y));
         true
     }
+}
+
+/// A Gaussian smoothing G of each parameter's unknowns, for L-BFGS's initial inverse
+/// Hessian G P G: the unknowns of one parameter put on the grid (zero elsewhere), convolved
+/// with a Gaussian of width σ/√2 along every axis whose weights sum to one (zero beyond the
+/// grid's edges), and read back. G is a symmetric matrix, so G P G = (√P G)ᵀ (√P G) is
+/// positive semi-definite for any diagonal P ≥ 0, exactly, and where P is even G P G
+/// smooths by a Gaussian of σ. Smoothing through the fixed nodes between the free ones
+/// (water, a fixed top) keeps it symmetric; the parameters don't mix. Smoothing the
+/// preconditioned gradient alone, S P g, would not be symmetric, and L-BFGS's pairs would
+/// then no longer describe one matrix.
+#[derive(Clone, Debug)]
+pub struct Smoothing {
+    /// The grid's interior nodes along each axis.
+    n: [usize; 3],
+    /// Each axis's weights from the centre out, for G (none along an axis one node across).
+    kernels: [Vec<f64>; 3],
+    /// Each parameter's free nodes (interior indices), in the unknowns' order.
+    parts: Vec<Vec<usize>>,
+}
+
+impl Smoothing {
+    /// Width `sigma` (metres) on `grid`, for unknowns made of `parts`, each parameter's free
+    /// nodes in order.
+    pub fn new(grid: &Grid, parts: Vec<Vec<usize>>, sigma: f64) -> Self {
+        let width = sigma / std::f64::consts::SQRT_2;
+        let kernels = std::array::from_fn(|axis| {
+            let len = grid.n[axis];
+            if len < 2 {
+                return Vec::new();
+            }
+            let reach = ((3.0 * width / grid.h[axis]).ceil() as usize).min(len - 1);
+            let raw: Vec<f64> = (0..=reach)
+                .map(|j| maths::exp(-0.5 * (j as f64 * grid.h[axis] / width).powi(2)))
+                .collect();
+            let total = raw[0] + 2.0 * raw[1..].iter().sum::<f64>();
+            raw.iter().map(|w| w / total).collect()
+        });
+        Self {
+            n: grid.n,
+            kernels,
+            parts,
+        }
+    }
+
+    /// Bytes it holds: the free nodes' indices. The two fields on the grid that [`Smoothing::apply`]
+    /// convolves are held only while a direction is computed, between a search's trials.
+    pub fn memory_bytes(&self) -> usize {
+        std::mem::size_of::<usize>() * self.parts.iter().map(Vec::len).sum::<usize>()
+    }
+
+    /// G applied to `v`, the unknowns, in place.
+    pub fn apply(&self, v: &mut [f64]) {
+        let len: usize = self.n.iter().product();
+        let mut field = vec![0.0; len];
+        let mut other = vec![0.0; len];
+        let mut start = 0;
+        for nodes in &self.parts {
+            let part = &mut v[start..start + nodes.len()];
+            start += nodes.len();
+            field.iter_mut().for_each(|f| *f = 0.0);
+            for (&node, &x) in nodes.iter().zip(part.iter()) {
+                field[node] = x;
+            }
+            for (axis, kernel) in self.kernels.iter().enumerate() {
+                if !kernel.is_empty() {
+                    convolve(&field, &mut other, self.n, axis, kernel);
+                    std::mem::swap(&mut field, &mut other);
+                }
+            }
+            for (&node, x) in nodes.iter().zip(part.iter_mut()) {
+                *x = field[node];
+            }
+        }
+    }
+}
+
+/// `src` (interior nodes, x fastest) convolved along `axis` with the symmetric `kernel`
+/// (weights from the centre out) into `dst`, nothing beyond the grid's edges.
+fn convolve(src: &[f64], dst: &mut [f64], n: [usize; 3], axis: usize, kernel: &[f64]) {
+    let [nx, ny, _] = n;
+    let stride = [1, nx, nx * ny][axis];
+    let len = n[axis];
+    let reach = kernel.len() - 1;
+    dst.par_chunks_mut(nx * ny)
+        .enumerate()
+        .for_each(|(k, plane)| {
+            for (q, out) in plane.iter_mut().enumerate() {
+                let i = [q % nx, q / nx, k][axis];
+                let base = k * nx * ny + q - i * stride;
+                let (lo, hi) = (i.saturating_sub(reach), (i + reach).min(len - 1));
+                *out = (lo..=hi)
+                    .map(|j| kernel[i.abs_diff(j)] * src[base + j * stride])
+                    .sum();
+            }
+        });
 }
 
 /// How far a step may go.

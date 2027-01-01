@@ -4,6 +4,28 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
 2026-12-27 as they stood. A note is cited by its title, in this file or another
 (`grep -rn '\*\*<title>' docs/notes` finds it). Add a note where its area's are, newest first.
 
+- **Damping from each trace's onset** (`[[inversion.mute]] onsets`, `onset.npy`; the log's
+  2026-12-29 entry). Brossier, Operto & Virieux (2009) damp each trace from its own
+  first-arrival time. One straight line on the Overthrust's offsets to 20 km lay 0.12–0.22 s
+  before the first breaks at the median from 6 to 12 km and 1.37 s at worst, so the
+  strongest damping ($\tau$ 0.67 s) took 16–28% of the diving waves there, and 87% at worst:
+  the very arrivals it is meant to keep. The onsets are picked once, outside the solver (`first_breaks.py --onsets`), and
+  travel with the observed traces, one file a shot like `time.npy`, rather than through the
+  configuration: the picks belong to the data. Only an inversion with such a mute keeps them,
+  shared by every stage's misfit and counted once in its plan (4 bytes a receiver).
+
+- **A step smoothed inside L-BFGS** (`update_smoothing`, `inversion::Smoothing`; the log's
+  2026-12-29 entry). Brossier, Operto & Virieux (2009) smooth their updates. In L-BFGS's
+  two-loop recursion the preconditioner is the initial inverse Hessian, applied between the
+  two loops (Nocedal & Wright 2006), so the smoothing is made part of it, not a filter on
+  the gradient. Smoothing the preconditioned gradient, $S P g$, is not symmetric,
+  and L-BFGS's pairs would then not describe one matrix. The first symmetric form tried,
+  $\sqrt P\, G G \sqrt P$, left steps rougher than none on the test's survey: the outer
+  $\sqrt P$ is largest where the illumination is weakest, and multiplied the smoothed
+  field's tails there node by node. $G P G$ ends every step with $G$, so the step is
+  smooth whatever $P$ is, and stays positive semi-definite exactly because $G$ is
+  symmetric; with $G$ of $\sigma/\sqrt 2$ it smooths by $\sigma$ where $P$ is even.
+  Off by default, every existing run's bits unchanged.
 - **Ocean-bottom receiver gathers by reciprocity** (`vibe-rations gathers`,
   `src/gathers.rs`, `src/segy.rs`; the log's "Ocean-bottom receiver gathers by
   reciprocity", 2026-12-22; README, "Ocean-bottom data"). Paper 3's first step: each OBS a

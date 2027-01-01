@@ -11564,6 +11564,140 @@ the study's doc says. Then run `points` (the blocks), `assemble` (the approximat
 posterior), `lowrank` (minutes and about 10 GiB a survey) and `cg` (hours a unit, units shared
 as the products'). The units ran with c0397d5 to 706e1bc, all of which give the same bits.
 
+## 2026-12-29 — The Overthrust as Brossier et al. ran it: offset gain, the pseudo-Hessian's stand-in, a smoothed update and damping from each pick
+
+**Question.** Our replication of Brossier, Operto & Virieux's Overthrust worked in kind (2026-12-24,
+"A long-offset inversion that worked, replicated"), but it left five things of theirs out, and its
+$v_p$ barely moved below 1.5 km. Vegard, 2026-12-29: "Did we get long-offset to work? Were we able
+to replicate a paper? If not. Replicate a paper." Does the inversion, done as they did it as far as
+the paper says, reach their errors of 0.0503 in $v_p$ and 0.0539 in $v_s$ [@brossier2009]? And
+which of the five matters?
+
+**Method.**
+
+- *What was added to the code* (off unless a configuration asks):
+  - `[[inversion.stage]] offset_gain = p`: each trace and its residual times
+    $(\lvert x\rvert/1\ \text{km})^p$ with the mutes, so L2 weighs it by $\lvert x\rvert^{2p}$.
+    Their equation 10 multiplies the residuals by $S_d = e^{\gamma t_0}\lvert x\rvert^2$, so
+    their gain is $p = 2$ (read first as the misfit's weight, $p = 1$, until the PDF settled it).
+  - `[inversion] update_smoothing = σ`: L-BFGS's initial inverse Hessian $G P G$, $G$ a Gaussian
+    of $\sigma/\sqrt 2$ over each parameter's free nodes (`docs/notes/inversion.md`, "A step
+    smoothed inside L-BFGS"). In the two-loop recursion the preconditioner is the initial inverse
+    Hessian [@nocedal2006]; smoothing $P g$ afterwards is not symmetric.
+  - `[[inversion.mute]] onsets = true`: the damping's line at each trace's own onset, from
+    `onset.npy` beside the observed traces, which `first_breaks.py --onsets` writes from its
+    picks (`docs/notes/inversion.md`, "Damping from each trace's onset"). One straight line lay
+    0.12–0.22 s before the first breaks at the median from 6 to 12 km and 1.37 s at worst.
+  - `make_configs.py`: `--name N` with `--groups`, `--iterations`, `--gain`, `--probes`
+    `--smoothing`, `--smooth`, `--shots-every`, `--twice` (their two steps: a band's five
+    dampings plain, then all five again with the gain) and `--onsets`; its default files are byte for byte as before.
+- *Screens* (single changes on the first band's five damped stages, 50 shots, 50 iterations, to
+  set beside the damped run's iteration 50, which ended the same stages): `screen-gain`
+  (`offset_gain = 2` in every stage) and `screen-probes` (the Gauss–Newton diagonal from 2 probes,
+  smoothed over 100 m, for the illumination: our stand-in for their diagonal pseudo-Hessian).
+- *The full run* (`full-every2.toml`, the illumination kept after the screens): every second
+  shot (100, 200 m apart), both bands, each of the five dampings from each trace's first break,
+  first the five plain, then the five with the gain ($p = 2$): 20 stages of 10 iterations; every
+  step smoothed by a Gaussian of $\sigma$ = 150 m, a width we chose.
+- **Still not theirs:** the time domain and low-pass bands holding everything below each corner
+  (theirs a few frequencies from 1.7 Hz up); 100 of their 199 shots; 10 iterations a stage where
+  they allowed up to 45 or a misfit change under $5\times10^{-5}$; their pseudo-Hessian (Shin et
+  al.'s, built from the virtual sources, scaled by each class's mean squared and damped by
+  $\epsilon I$ [@brossier2011]) against our illumination or probes; their flat spectrum (each
+  frequency from a unit impulse) against our 4 Hz Ricker; and the smoothing's width, which
+  neither paper gives. Their error measure, equation 12, is printed as
+  $\frac1N\lVert (m_f - m_\text{true})/m_\text{true}\rVert_2$, which taken literally would be
+  near $10^{-4}$ for errors of a few per cent on their 265,675 cells, so we give both the mean
+  and the RMS of the relative error; the paper gives no value for its start.
+
+**Results.**
+
+*Screens* (gauss's and noether's cards with gauss's CPU, 50 shots, the first band's five damped
+stages, 50 iterations; RMS of the relative error, $v_p$ | $v_s$; the damped run is
+`start.toml`'s iteration 50, the same stages without either change):
+
+| | whole | 0–1.5 km | 1.5–3 km | 3–4.675 km |
+|---|---|---|---|---|
+| start | 0.0964 \| 0.0964 | 0.1127 \| 0.1127 | 0.1072 \| 0.1072 | 0.0656 \| 0.0656 |
+| damped, illumination | 0.0869 \| 0.0713 | 0.0914 \| 0.0611 | 0.1021 \| 0.0916 | 0.0652 \| 0.0578 |
+| `screen-gain` ($p = 2$) | 0.0869 \| 0.0701 | 0.0931 \| 0.0645 | 0.1009 \| 0.0872 | 0.0647 \| 0.0563 |
+| `screen-probes` | 0.0902 \| 0.0761 | 0.0981 \| 0.0675 | 0.1045 \| 0.0963 | 0.0656 \| 0.0616 |
+
+Means: damped $v_p$ 0.0725, $v_s$ 0.0582; gain 0.0717, 0.0559; probes 0.0754, 0.0628. The gain
+(29–30 Dec, 21:31–02:33Z, 46 of 50 steps whole at the first trial) moved $v_s$ faster from the
+start (iteration 10: 0.0834 against 0.0928) and ended a little better below 1.5 km and a little
+worse above it, $v_p$ the same overall. The Gauss–Newton diagonal from two probes (02:34–09:15Z,
+49 of 50 whole) was behind both in every band at iteration 50, and left the deepest $v_p$ where it
+started, though it was still falling fastest at its end ($v_s$ 0.0797 to 0.0761 over its last ten
+iterations, against 0.0730 to 0.0713 for the damped run). Stage misfits don't compare between the
+runs, since the gain changes what is summed.
+
+*The full run* ran on gauss from 30 Dec 09:57Z to 1 Jan 03:20Z (41 h 22 min, 148,893 s) with
+`invert --gpu --cpu` on both GTX 1080s, noether's as a worker, after the library's six
+real-card tests passed on both. 134,250 forward runs at 1648 Mcell/s; a gradient shot took
+13.4–13.8 s on gauss's card, 12.1–13.5 s on noether's and 65–68 s on gauss's CPU, which took 9
+of the 100. 173 of the 200 iterations took the full step at the first trial (44, 45, 43 and 41
+in each block of 50), the rest mostly a stage's first. RMS of the relative error, $v_p$ \|
+$v_s$, the damped run again `start.toml` (every fourth shot, no gain, no smoothing, damping
+from one line, 100 iterations):
+
+| | whole | 0–1.5 km | 1.5–3 km | 3–4.675 km |
+|---|---|---|---|---|
+| start | 0.0964 \| 0.0964 | 0.1127 \| 0.1127 | 0.1072 \| 0.1072 | 0.0656 \| 0.0656 |
+| full, it 50 (band 1, plain) | 0.0850 \| 0.0790 | 0.0877 \| 0.0729 | 0.1009 \| 0.0994 | 0.0646 \| 0.0617 |
+| damped, it 50 (band 1) | 0.0869 \| 0.0713 | 0.0914 \| 0.0611 | 0.1021 \| 0.0916 | 0.0652 \| 0.0578 |
+| full, it 100 (band 1, gained) | 0.0833 \| 0.0749 | 0.0837 \| 0.0678 | 0.1003 \| 0.0956 | 0.0639 \| 0.0581 |
+| full, it 150 (band 2, plain) | 0.0807 \| 0.0746 | 0.0801 \| 0.0679 | 0.0986 \| 0.0948 | 0.0611 \| 0.0578 |
+| full, it 200 (end) | 0.0801 \| 0.0736 | 0.0792 \| 0.0656 | 0.0992 \| 0.0938 | 0.0591 \| 0.0583 |
+| damped, it 100 (end) | 0.0780 \| 0.0601 | 0.0716 \| 0.0455 | 0.0973 \| 0.0775 | 0.0626 \| 0.0532 |
+
+Means at the end: full $v_p$ 0.0640, $v_s$ 0.0577; damped 0.0637, 0.0473; theirs 0.0503,
+0.0539.
+
+- **Not replicated.** The run as close to theirs as the paper lets us ended at $v_p$ 0.0640 and
+  $v_s$ 0.0577 (means), against their 0.0503 and 0.0539, and it had stopped moving: $v_p$'s RMS
+  was 0.0801 from iteration 170 to 200, $v_s$'s 0.0732–0.0736.
+- **It is behind our simpler run everywhere but deep $v_p$.** `start.toml`, with a quarter of
+  the shots and none of the additions, ended 0.0021 better in $v_p$'s RMS and 0.0135 better in
+  $v_s$'s; only $v_p$ below 3 km is better in the full run (0.0591 against 0.0626). By the mean,
+  that simpler run beats their $v_s$ (0.0473 against 0.0539) and trails their $v_p$ (0.0637
+  against 0.0503).
+- **The second band did almost nothing.** In the damped run the 7.2 Hz band took $v_p$'s RMS
+  from 0.0869 to 0.0780 and $v_s$'s from 0.0713 to 0.0601. In the full run its ten stages took
+  them from 0.0833 to 0.0801 and from 0.0749 to 0.0736: a third as far in $v_p$ and a ninth in
+  $v_s$, though each stage's misfit fell as usual (to 43% of its start in stage 11, 50% in
+  stage 16).
+- **The smoothing is the likeliest cause.** A Gaussian of $\sigma$ passes a wavelength
+  $\lambda$ by $e^{-2\pi^2\sigma^2/\lambda^2}$. At 150 m that is 0.26 for an S wave of 2 km/s at
+  3.5 Hz (571 m) and 0.003 at 7.2 Hz (278 m); 0.55 and 0.08 at 3 km/s. So it removes most of
+  what the second band is there to add, and $v_s$, the slower, loses most. In the first band's
+  plain steps, where the full run differs from the damped run only by the smoothing, the
+  damping from each pick and twice the shots, $v_p$ was already a little ahead at iteration 50
+  (0.0850 against 0.0869) and $v_s$ behind (0.0790 against 0.0713; 0.0729 against 0.0611 in
+  the top 1.5 km). The gained stages after them (51–100) moved $v_s$ most of any block (0.0790
+  to 0.0749) but never caught up. Neither the smoothing nor the damping from each pick was
+  screened alone, so this is an inference from the wavelengths, not a measurement.
+
+**Decision.** The full run took the illumination, not the probes: the probes lost in every
+band at equal iterations and cost 28 minutes more a stage. Brossier et al.'s numbers are not
+reproduced by their recipe as printed, with our choices where it is silent; our simpler
+damped run comes closer, and beats their $v_s$ by the mean. The paper gives no smoothing width, and
+ours, 150 m, most likely took out the scales the second band carries. Next: the same run
+without the smoothing (or with one well under a wavelength), which also tests the damping
+from each pick against the damped run. Still different from theirs after that: the flat
+spectrum, the frequencies below 1.7 Hz and the pseudo-Hessian.
+
+**Reproduce:** as the entry of 2026-12-24 (`make_model.py`, `true.toml`), then
+`vibe-rations run --shots examples/overthrust-elastic/true-every2.toml --out
+out/overthrust-elastic/observed-every2` (written by `make_configs.py --line 4140 0.335 --name
+full-every2 --twice --gain 2 --smooth 150 --onsets --shots-every 2`), `python3
+examples/overthrust-elastic/first_breaks.py out/overthrust-elastic/observed-every2
+examples/overthrust-elastic/true-every2.toml --onsets`, `vibe-rations invert --gpu --worker "ssh
+<host> vibe-rations worker --gpu" examples/overthrust-elastic/full-every2.toml` and `python3
+examples/overthrust-elastic/scores.py out/overthrust-elastic/full-every2`. The screens:
+`make_configs.py --line 4140 0.335 --name screen-gain --groups 1 --gain 2` and `--name
+screen-probes --groups 1 --probes 2 --smoothing 100`, on `observed`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
