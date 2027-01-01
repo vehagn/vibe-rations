@@ -54,7 +54,8 @@ Where plain L2 is published to fail, on Marmousi and the Overthrust, the solver'
 too, and on the 2D Overthrust it ends at the same number. Where a published long-offset
 inversion of the Overthrust works, with its data damped from the first arrivals, the solver's
 works too. Without the damping, where theirs did not converge, ours still goes the right way,
-only slowly.
+only slowly. No run of ours reaches the published error of $\vp$, though, not even one that
+follows the paper's recipe more closely.
 
 On a line of ocean-bottom stations through the benchmark model GO\_3D\_OBS
 \citep{gorszczyk2021}, a first inversion lowers its misfit by a quarter and leaves the model
@@ -1731,6 +1732,11 @@ speeds end nearer the truth at every depth. Without the damping, where theirs di
 converge, ours still goes the right way, only slowly. After 30 iterations its $\vp$ is where
 the damped run's was after 10.
 
+By the mean error our damped run beats the paper's $\vs$, 0.0473 against 0.0539, but no run
+of ours reaches its $\vp$ of 0.0503. A second damped run follows their recipe as closely as the
+paper lets us. It reaches neither of their numbers and ends behind our simpler run, at 0.0640
+in $\vp$ and 0.0577 in $\vs$.
+
 On Marmousi2 in 2D the same damping does most of the work of an offset ladder, though
 nothing below \qty{1.5}{km} improves. The long-offset failure of
 \cref{sec:benchmarks:long-offset} therefore most likely belongs to Marmousi2's soft seabed
@@ -1783,6 +1789,7 @@ our stages has ten iterations, where theirs had up to 45, and we work in time, n
     Damped, iteration 30 & 0.0734, 0.0879 & 0.0641, 0.0775 \\
     Damped, iteration 50, the lower group done & 0.0725, 0.0869 & 0.0582, 0.0713 \\
     Damped, iteration 100 & 0.0637, 0.0780 & 0.0473, 0.0601 \\
+    Their recipe, iteration 200 & 0.0640, 0.0801 & 0.0577, 0.0736 \\
     Undamped, iteration 30 & 0.0786, 0.0941 & 0.0704, 0.0843 \\
     Best of \citet{brossier2009} & 0.0503 & 0.0539 \\
     \addlinespace
@@ -1791,17 +1798,18 @@ our stages has ten iterations, where theirs had up to 45, and we work in time, n
     Start & 0.1127, 0.1072, 0.0656 & 0.1127, 0.1072, 0.0656 \\
     Damped, iteration 30 & 0.0933, 0.1028, 0.0654 & 0.0671, 0.0983, 0.0638 \\
     Damped, iteration 100 & 0.0716, 0.0973, 0.0626 & 0.0455, 0.0775, 0.0532 \\
+    Their recipe, iteration 200 & 0.0792, 0.0992, 0.0591 & 0.0656, 0.0938, 0.0583 \\
     Undamped, iteration 30 & 0.1074, 0.1061, 0.0656 & 0.0885, 0.0990, 0.0634 \\
     \bottomrule
   \end{tabular}
-  \caption{The Overthrust's model against the truth, damped from the first arrivals and, for
-    30 iterations, without the damping. Each cell of the upper part gives the mean of
-    $|v - v_\text{true}|/v_\text{true}$ and the RMS of $(v - v_\text{true})/v_\text{true}$,
-    away from the absorbing layers. The start's two speeds have the same errors, since
-    $\vs = \vp/1.71$ in the start and in the truth. The errors of \citet{brossier2009} are by
-    their equation~12, which is one of the two. From the research log's entries of
-    \mbox{2026-12-24} and \mbox{2026-12-27}, whose commands, in
-    \file{examples/overthrust-elastic}, reproduce them.}
+  \caption{The Overthrust's model against the truth, damped from the first arrivals, damped
+    by the paper's recipe as far as it goes, and, for 30 iterations, without the damping. Each
+    cell of the upper part gives the mean of $|v - v_\text{true}|/v_\text{true}$ and the RMS of
+    $(v - v_\text{true})/v_\text{true}$, away from the absorbing layers. The start's two speeds
+    have the same errors, since $\vs = \vp/1.71$ in the start and in the truth. The errors of
+    \citet{brossier2009} are by their equation~12, which the text discusses. From the research
+    log's entries of \mbox{2026-12-24}, \mbox{2026-12-27}, and \mbox{2026-12-29}, whose
+    commands, in \file{examples/overthrust-elastic}, reproduce them.}
   \label{tab:benchmarks:overthrust}
 \end{table}
 
@@ -1810,15 +1818,52 @@ two GTX 1080s and a CPU, and 93 of them took the full step at the first trial. E
 lowers its own misfit, and none turns the model away. Both speeds end nearer the truth at
 every depth, from a start \qty{9.6}{\percent} off by the RMS of the relative error.
 
-$\vs$ is recovered better than $\vp$, which barely moves below \qty{1.5}{km}. By the mean of
-the relative error our $\vs$ ends below theirs and our $\vp$ above, and by the RMS both end
-above. Which of the two the paper uses we cannot tell, since the copy we read garbled its
-equation~12. Surface waves dominate these records and see $\vs$ near the top, which most
-likely explains the lag of $\vp$, though we have not measured that.
+The inversion recovers $\vs$ better than $\vp$, which barely moves below \qty{1.5}{km}.
+Surface waves dominate these records and see $\vs$ near the top, which most likely explains
+the lag of $\vp$, though we have not measured that.
+
+By the mean of the relative error our $\vs$ ends below theirs and our $\vp$ above, and by the
+RMS both end above. Which of the two the paper uses we cannot tell. Its equation~12 is printed
+as the 2-norm of the relative error over the number of cells. Taken literally, that would be
+near $10^{-4}$ for errors of a few per cent on its \num{265675} cells, so we give both.
 
 Two of the differences above may matter here as well. Their gain with offset weights the
 diving waves which reach $\vp$ at depth, and their stages ran longer. Our errors were still
-falling at iteration 100, and which difference holds $\vp$ back we have not tested.
+falling at iteration 100.
+
+A second run follows their recipe as far as the paper says. It multiplies each trace and its
+residual by the offset squared, as their equation~10 does. Each group passes through its five
+factors twice, first plain and then with that gain. The run damps from each trace's own pick,
+keeps every second shot, and smooths every step by a Gaussian of \qty{150}{m}, a width the
+paper does not give. Its 20 stages of ten iterations took 41 hours on two GTX 1080s and a CPU.
+
+Two screens on the lower group, each 50 iterations on 50 shots, tried the gain and the
+preconditioner alone. The gain moved $\vs$ faster at first, and ended a little better below
+\qty{1.5}{km} and a little worse above, with $\vp$ the same overall. The Gauss--Newton
+diagonal from two probes, our stand-in for their pseudo-Hessian, was behind the illumination
+in every depth band. On the sphere of \cref{sec:hessian:diagonal} it did no better, so the run
+kept the illumination.
+
+The run ends behind our simpler one in both speeds, at 0.0640 in $\vp$ and 0.0577 in $\vs$ by
+the mean (\cref{tab:benchmarks:overthrust}). It had also stopped moving, with the RMS of $\vp$
+at 0.0801 from iteration 170 on. Only $\vp$ below \qty{3}{km} ends better than in the simpler
+run, at an RMS of 0.0591 against 0.0626.
+
+The higher group did almost nothing. Over the last 100 iterations it took the RMS of $\vp$
+from 0.0833 to 0.0801 and that of $\vs$ from 0.0749 to 0.0736. That is a third as far as the
+simpler run's higher group moved $\vp$, and a ninth as far as it moved $\vs$. Each stage's
+misfit still fell as usual.
+
+The smoothing most likely took out what the higher group carries. A Gaussian of standard
+deviation $\sigma$ passes a wavelength $\lambda$ by $e^{-2\pi^2\sigma^2/\lambda^2}$. At
+\qty{150}{m} that is 0.26 for an S wave of \qty{2}{km/s} at \qty{3.5}{Hz}, and 0.003 at
+\qty{7.2}{Hz}. We screened neither the smoothing nor the damping from each pick alone,
+though, so this is an inference from the wavelengths, not a measurement.
+
+So the paper's recipe as printed, with our choices where it is silent, does not reproduce its
+numbers, and our simpler damped run stays the better of the two. We have not yet run it
+without the smoothing. Even then it would differ from theirs in the source's spectrum, the
+frequencies below \qty{1.7}{Hz}, and the preconditioner.
 
 Without the damping our inversion still goes the right way, where theirs did not converge.
 The control has the same start and survey, and runs 20 iterations low-passed to
@@ -2284,7 +2329,8 @@ no better than L2 (\cref{sec:benchmarks:cycle-skipping}).
 
 Damped from the first arrivals, a published long-offset inversion of the Overthrust works
 with the solver too. Both speeds end nearer the truth at every depth, though $\vp$ barely
-moves below \qty{1.5}{km}. Without the damping it still goes the right way, but needs three
+moves below \qty{1.5}{km}. No run of ours reaches the paper's $\vp$, not even one that follows
+its recipe more closely. Without the damping ours still goes the right way, but needs three
 times the iterations to reach the same $\vp$. On Marmousi2 in 2D the damping does most of
 the work of an offset ladder, and the deep part still does not move
 (\cref{sec:benchmarks:damping}).
