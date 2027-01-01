@@ -11663,7 +11663,7 @@ Means at the end: full $v_p$ 0.0640, $v_s$ 0.0577; damped 0.0637, 0.0473; theirs
   that simpler run beats their $v_s$ (0.0473 against 0.0539) and trails their $v_p$ (0.0637
   against 0.0503).
 - **The second band did almost nothing.** In the damped run the 7.2 Hz band took $v_p$'s RMS
-  from 0.0869 to 0.0780 and $v_s$'s from 0.0713 to 0.0601. In the full run its 20 stages took
+  from 0.0869 to 0.0780 and $v_s$'s from 0.0713 to 0.0601. In the full run its ten stages took
   them from 0.0833 to 0.0801 and from 0.0749 to 0.0736: a third as far in $v_p$ and a ninth in
   $v_s$, though each stage's misfit fell as usual (to 43% of its start in stage 11, 50% in
   stage 16).
