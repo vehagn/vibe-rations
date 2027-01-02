@@ -29,7 +29,7 @@ RUN examples/marmousi2/convert.sh
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS page
 
 # Must match the wasm-bindgen crate version in web/Cargo.toml exactly.
-ARG WASM_BINDGEN_VERSION=0.2.130
+ARG WASM_BINDGEN_VERSION=0.2.132
 # WASM_THREADS_TOOLCHAIN in web/build.sh must name the same one.
 ARG WASM_THREADS_TOOLCHAIN=nightly-2026-11-18
 
