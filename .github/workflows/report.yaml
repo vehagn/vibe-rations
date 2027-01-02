@@ -18,7 +18,7 @@ jobs:
   pdf:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # The branch's own commit, not the merge commit GitHub makes for a pull request:
           # the report prints the commit it was built from.
@@ -33,7 +33,7 @@ jobs:
         run: python3 report/report.py list
       - name: Build the PDF
         run: python3 report/report.py pdf
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vibe-rations-report
           path: report/build/vibe-rations-report.pdf
