@@ -806,6 +806,8 @@ fn next_answer(reader: &mut impl BufRead) -> String {
 /// answer itself (RFC 9112, section 9.6). On a connection kept open, the next request was
 /// read from the middle of the body instead. A client refused now sends its body to the end,
 /// however late and however long, hears the whole answer, and is answered again after it.
+/// tiny_http 0.12.3 reads such a body out too, but closes the connection past 256 KiB: this
+/// test's 16 MiB broke after 5 chunks with it, so the vendored copy reads without a limit.
 #[test]
 fn a_body_in_chunks_and_never_read_resets_nothing() {
     let dir = scratch("unread-chunks");
@@ -893,6 +895,61 @@ fn a_body_in_chunks_and_never_read_resets_nothing() {
     let needs = status["needs"].as_array().unwrap();
     assert!(needs.iter().any(|n| n == "model/vp.npy"), "{status}");
     assert!(!data.join(&id).join("model/vp.npy").exists());
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A request whose body's end two readers could put in different places is refused, and its
+/// connection closed: a `Transfer-Encoding` beside a `Content-Length`, one that doesn't end in
+/// `chunked`, two lengths that differ. tiny_http 0.12.0 read any `Transfer-Encoding` as chunked
+/// and ignored the length, so a proxy framing by the length saw one request where `serve`
+/// answered two (CVE-2026-66752; `vendor/tiny_http`, VENDORED.md). 0.12.2 refuses them with a
+/// 400, and a header with a bare CR or LF in it too (CVE-2026-66753).
+#[test]
+fn a_request_framed_two_ways_is_answered_once() {
+    let dir = scratch("framing");
+    let server = Server::start(&dir.join("data"), None);
+    let address = server.url.strip_prefix("http://").unwrap();
+    // The second request hides in the first's body, as a proxy framing by its length reads it.
+    let hidden = "0\r\n\r\nGET /api/runs HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    let length = format!("Content-Length: {}\r\n", hidden.len());
+    for (what, headers) in [
+        (
+            "not chunked, and a length",
+            format!("Transfer-Encoding: identity\r\n{length}"),
+        ),
+        (
+            "chunked, and a length",
+            format!("Transfer-Encoding: chunked\r\n{length}"),
+        ),
+        (
+            "chunked, then not",
+            "Transfer-Encoding: chunked, identity\r\n".into(),
+        ),
+        ("two lengths", format!("{length}Content-Length: 5\r\n")),
+        ("a bare LF in a value", "X-Note: a\nb\r\n".into()),
+    ] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        write!(
+            stream,
+            "GET /api/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             {headers}\r\n{hidden}"
+        )
+        .unwrap();
+        // All of the answer, to the connection's end, which the server makes: after the
+        // refusal, or (0.12.0) after the first request's answer, or the smuggled one's.
+        let mut answers = String::new();
+        stream.read_to_string(&mut answers).unwrap();
+        let codes: Vec<&str> = answers
+            .split("HTTP/1.1 ")
+            .skip(1)
+            .map(|r| &r[..3])
+            .collect();
+        assert_eq!(codes, ["400"], "{what}: {answers}");
+    }
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -1936,7 +1993,9 @@ fn a_file_is_the_runs_once_its_upload_has_ended_well() {
 /// An upload says how long it is. A body sent in chunks ends, for all the server can tell,
 /// wherever its connection does, so a file cut off inside a chunk was taken for the whole;
 /// and a body with no length at all is empty, taken for an empty file. Both are refused
-/// before anything is written, the run needing the file as before.
+/// before anything is written, the run needing the file as before. A length that isn't one
+/// is tiny_http's to refuse (400, since 0.12.2: a body's end must be certain), before
+/// `serve` sees the request; `serve` refused it with 411 before.
 #[test]
 fn an_upload_says_how_long_it_is() {
     let dir = scratch("upload-length");
@@ -1967,29 +2026,38 @@ fn an_upload_says_how_long_it_is() {
         String::from_utf8_lossy(&answer).into_owned()
     };
     let file = data.join(&id).join("model/vp.npy");
-    for (what, headers, body) in [
+    for (what, headers, body, refusal) in [
         // 4 KiB of a chunk declared 64 KiB long, then nothing.
         (
             "cut off inside a chunk",
             "Transfer-Encoding: chunked\r\n",
             [&b"10000\r\n"[..], &[7; 4096]].concat(),
+            "411",
         ),
         // Whole, as far as its chunks say: refused alike, since the one above read the same.
         (
             "in chunks, whole",
             "Transfer-Encoding: chunked\r\n",
             b"5\r\nwhole\r\n0\r\n\r\n".to_vec(),
+            "411",
         ),
-        ("with no length", "", Vec::new()),
+        ("with no length", "", Vec::new(), "411"),
         (
             "with a length that isn't one",
             "Content-Length: some\r\n",
             Vec::new(),
+            "400",
         ),
     ] {
         let answer = answer(headers, &body);
-        assert!(answer.starts_with("HTTP/1.1 411"), "{what}: {answer}");
-        assert!(answer.contains("Content-Length"), "{what}: {answer}");
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {refusal}")),
+            "{what}: {answer}"
+        );
+        // `serve`'s refusal says why; tiny_http's is empty.
+        if refusal == "411" {
+            assert!(answer.contains("Content-Length"), "{what}: {answer}");
+        }
         assert!(needs("model/vp.npy"), "{what}: taken for the file");
         assert!(!file.exists(), "{what}: written");
         let (code, s) = api.call("POST", &format!("runs/{id}/start"));

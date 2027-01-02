@@ -3,9 +3,10 @@ use std::io::{self, Cursor, ErrorKind, Read, Write};
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::str::FromStr;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use crate::util::{EqualReader, FusedReader};
 use crate::{HTTPVersion, Header, Method, Response, StatusCode};
@@ -96,7 +97,105 @@ impl<R: Write> Write for NotifyOnDrop<R> {
 }
 impl<R> Drop for NotifyOnDrop<R> {
     fn drop(&mut self) {
-        self.sender.send(()).unwrap();
+        let _ = self.sender.send(());
+    }
+}
+
+/// How much of a chunked body that the application didn't read is skipped when the request is
+/// dropped. A longer body closes the connection instead, so that a client can't keep the thread
+/// that dropped the request busy.
+///
+/// vibe-rations (VENDORED.md): no limit, where upstream has 256 KiB. Closing on a body still
+/// being sent resets the connection, and the client loses the answer it was sent (a refused
+/// upload's 411); a body with a `Content-Length` is read out whatever its length, and so is this.
+const CHUNKED_BODY_SKIP_LIMIT: usize = usize::MAX;
+
+/// Reads a chunked body, and makes sure that no part of it is parsed as the next request.
+///
+/// When dropped, it reads what is left of the body, as `EqualReader` does for a body with a
+/// `Content-Length`. If the body can't be read to its end, because the decoder failed or more
+/// than `CHUNKED_BODY_SKIP_LIMIT` bytes were left, the next request's position in the stream is
+/// unknown: it then sets `close_connection`, and no more requests are read from the connection.
+struct ChunkedBody<R: Read> {
+    decoder: Decoder<R>,
+    state: ChunkedBodyState,
+    close_connection: Arc<AtomicBool>,
+    // False while a client that sent `Expect: 100-continue` may still be waiting for the
+    // `100 Continue` before it sends the body: skipping the body then would wait for data that
+    // may never come, so the connection is closed instead. Reading the body sends the response.
+    may_skip: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ChunkedBodyState {
+    Reading,
+    // The decoder returned the end of the body. It isn't read again: an older decoder would read
+    // the next request as another body.
+    Finished,
+    // The decoder failed: where it stopped in the stream is unknown.
+    Failed(ErrorKind),
+}
+
+impl<R: Read> ChunkedBody<R> {
+    fn new(decoder: Decoder<R>, close_connection: Arc<AtomicBool>, expects_continue: bool) -> Self {
+        ChunkedBody {
+            decoder,
+            state: ChunkedBodyState::Reading,
+            close_connection,
+            may_skip: !expects_continue,
+        }
+    }
+
+    fn fail(&mut self, kind: ErrorKind) {
+        self.state = ChunkedBodyState::Failed(kind);
+        self.close_connection.store(true, Ordering::Release);
+    }
+}
+
+impl<R: Read> Read for ChunkedBody<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.may_skip = true;
+        match self.state {
+            ChunkedBodyState::Reading => {}
+            ChunkedBodyState::Finished => return Ok(0),
+            ChunkedBodyState::Failed(kind) => {
+                return Err(IoError::new(kind, "the chunked body could not be read"))
+            }
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        match self.decoder.read(buf) {
+            Ok(0) => {
+                self.state = ChunkedBodyState::Finished;
+                Ok(0)
+            }
+            Ok(read) => Ok(read),
+            Err(err) if err.kind() == ErrorKind::Interrupted => Err(err),
+            Err(err) => {
+                self.fail(err.kind());
+                Err(err)
+            }
+        }
+    }
+}
+
+impl<R: Read> Drop for ChunkedBody<R> {
+    fn drop(&mut self) {
+        let mut buf = [0u8; 8192];
+        let mut skipped = 0;
+
+        while let ChunkedBodyState::Reading = self.state {
+            if !self.may_skip || skipped > CHUNKED_BODY_SKIP_LIMIT {
+                self.fail(ErrorKind::Other);
+                break;
+            }
+            // an error other than `Interrupted` ends the loop by setting `Failed`
+            if let Ok(read) = self.read(&mut buf) {
+                skipped += read;
+            }
+        }
     }
 }
 
@@ -106,6 +205,10 @@ pub enum RequestCreationError {
     /// The client sent an `Expect` header that was not recognized by tiny-http.
     ExpectationFailed,
 
+    /// The `Transfer-Encoding` and `Content-Length` headers don't determine where the body ends,
+    /// for example because the final transfer coding isn't `chunked` or both headers are present.
+    InvalidFraming,
+
     /// Error while reading data from the socket during the creation of the `Request`.
     CreationIoError(IoError),
 }
@@ -113,58 +216,6 @@ pub enum RequestCreationError {
 impl From<IoError> for RequestCreationError {
     fn from(err: IoError) -> RequestCreationError {
         RequestCreationError::CreationIoError(err)
-    }
-}
-
-/// vibe-rations (VENDORED.md): a body sent in chunks, read to its end and thrown away when
-/// it is dropped before that, as `EqualReader` reads on what is left of a body with a
-/// length. Upstream left such a body where the handler left it. A request answered before
-/// its body was read (a refusal) then had the connection's next request read from the
-/// middle of that body; and where the connection closed instead, it closed on unread data
-/// or under a client still sending, which resets it, and a reset can cost the client the
-/// response it was sent (RFC 9112, section 9.6).
-struct ReadOut<R: Read> {
-    reader: R,
-    // nothing is left to read: the body's end was read, or an error, past which the decoder
-    // reads nothing sound
-    ended: bool,
-}
-
-impl<R: Read> ReadOut<R> {
-    fn new(reader: R) -> Self {
-        Self {
-            reader,
-            ended: false,
-        }
-    }
-}
-
-impl<R: Read> Read for ReadOut<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        // Past its end the decoder would take the connection's next request for a chunk,
-        // and nothing read into no room would look like the end.
-        if self.ended || buf.is_empty() {
-            return Ok(0);
-        }
-
-        let read = self.reader.read(buf);
-        match &read {
-            Ok(0) => self.ended = true,
-            Ok(_) => (),
-            Err(e) => self.ended = e.kind() != ErrorKind::Interrupted,
-        }
-        read
-    }
-}
-
-impl<R: Read> Drop for ReadOut<R> {
-    fn drop(&mut self) {
-        // a few KiB at a time, as `EqualReader` does: the body is as long as its client likes
-        let mut buf = [0u8; 4096];
-
-        while !self.ended {
-            let _ = self.read(&mut buf);
-        }
     }
 }
 
@@ -187,28 +238,16 @@ pub fn new_request<R, W>(
     remote_addr: Option<SocketAddr>,
     mut source_data: R,
     writer: W,
+    close_connection: Arc<AtomicBool>,
 ) -> Result<Request, RequestCreationError>
 where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    // finding the transfer-encoding header
-    let transfer_encoding = headers
-        .iter()
-        .find(|h: &&Header| h.field.equiv("Transfer-Encoding"))
-        .map(|h| h.value.clone());
-
-    // finding the content-length header
-    let content_length = if transfer_encoding.is_some() {
-        // if transfer-encoding is specified, the Content-Length
-        // header must be ignored (RFC2616 #4.4)
-        None
-    } else {
-        headers
-            .iter()
-            .find(|h: &&Header| h.field.equiv("Content-Length"))
-            .and_then(|h| FromStr::from_str(h.value.as_str()).ok())
-    };
+    // Work out where the body ends. A proxy in front of us must agree with us on this, or a
+    // client can hide a second request inside the body of the first (CVE-2026-66752), so requests
+    // whose framing is ambiguous are rejected, as RFC 9112 section 6 requires.
+    let (has_transfer_encoding, content_length) = body_framing(&version, &headers)?;
 
     // true if the client sent a `Expect: 100-continue` header
     let expects_continue = {
@@ -267,11 +306,14 @@ where
             let (data_reader, _) = EqualReader::new(source_data, content_length); // TODO:
             Box::new(FusedReader::new(data_reader)) as Box<dyn Read + Send + 'static>
         }
-    } else if transfer_encoding.is_some() {
-        // if a transfer-encoding was specified, then "chunked" is ALWAYS applied
-        // over the message (RFC2616 #3.6)
-        Box::new(FusedReader::new(ReadOut::new(Decoder::new(source_data))))
-            as Box<dyn Read + Send + 'static>
+    } else if has_transfer_encoding {
+        // `body_framing` checked that the final transfer coding is chunked
+        let body = ChunkedBody::new(
+            Decoder::new(source_data),
+            close_connection,
+            expects_continue,
+        );
+        Box::new(FusedReader::new(body)) as Box<dyn Read + Send + 'static>
     } else {
         // if we have neither a Content-Length nor a Transfer-Encoding,
         // assuming that we have no data
@@ -292,6 +334,59 @@ where
         must_send_continue: expects_continue,
         notify_when_responded: None,
     })
+}
+
+/// Reads the `Transfer-Encoding` and `Content-Length` headers of a request.
+///
+/// Returns whether the body is chunked, and its length if it has a `Content-Length`. Fails if the
+/// headers don't determine where the body ends without ambiguity.
+fn body_framing(
+    version: &HTTPVersion,
+    headers: &[Header],
+) -> Result<(bool, Option<usize>), RequestCreationError> {
+    let has_transfer_encoding = headers.iter().any(|h| h.field.equiv("Transfer-Encoding"));
+    // Several `Transfer-Encoding` lines together form one list of codings.
+    let chunked_is_last = headers
+        .iter()
+        .filter(|h| h.field.equiv("Transfer-Encoding"))
+        .flat_map(|h| h.value.as_str().split(','))
+        .map(str::trim)
+        .rfind(|coding| !coding.is_empty())
+        .map_or(false, |coding| coding.eq_ignore_ascii_case("chunked"));
+
+    let mut content_lengths = headers
+        .iter()
+        .filter(|h| h.field.equiv("Content-Length"))
+        .map(|h| h.value.as_str());
+    let content_length = match content_lengths.next() {
+        None => None,
+        Some(first) => {
+            // `Content-Length` is 1*DIGIT (RFC 9110 section 8.6). Repeating the same value is
+            // allowed, but different values, a list or a value that is out of range make the
+            // length of the body ambiguous.
+            let length = if first.bytes().all(|b| b.is_ascii_digit()) {
+                first.parse::<usize>().ok()
+            } else {
+                None
+            };
+            if length.is_none() || content_lengths.any(|other| other != first) {
+                return Err(RequestCreationError::InvalidFraming);
+            }
+            length
+        }
+    };
+
+    if has_transfer_encoding {
+        // RFC 9112 section 6.1: the length of the body can only be determined if chunked is the
+        // final coding. HTTP/1.0 has no transfer codings, so its framing is treated as faulty.
+        // Section 6.3 allows rejecting a request that has both `Transfer-Encoding` and
+        // `Content-Length`, which is safer than ignoring one of them.
+        if !chunked_is_last || *version < (1, 1) || content_length.is_some() {
+            return Err(RequestCreationError::InvalidFraming);
+        }
+    }
+
+    Ok((has_transfer_encoding, content_length))
 }
 
 impl Request {
@@ -391,9 +486,9 @@ impl Request {
     /// # Example
     ///
     /// ```no_run
-    /// # extern crate rustc_serialize;
+    /// # extern crate serde_json;
     /// # extern crate tiny_http;
-    /// # use rustc_serialize::json::Json;
+    /// # use serde_json::Value;
     /// # use std::io::Read;
     /// # fn get_content_type(_: &tiny_http::Request) -> &'static str { "" }
     /// # fn main() {
@@ -403,7 +498,7 @@ impl Request {
     /// if get_content_type(&request) == "application/json" {
     ///     let mut content = String::new();
     ///     request.as_reader().read_to_string(&mut content).unwrap();
-    ///     let json: Json = content.parse().unwrap();
+    ///     let json: Value = content.parse().unwrap();
     /// }
     /// # }
     /// ```
@@ -544,7 +639,7 @@ impl Drop for Request {
             let response = Response::empty(500);
             let _ = self.respond_impl(response); // ignoring any potential error
             if let Some(sender) = self.notify_when_responded.take() {
-                sender.send(()).unwrap();
+                let _ = sender.send(());
             }
         }
     }
@@ -558,7 +653,109 @@ impl<T> ReadWrite for T where T: Read + Write {}
 
 #[cfg(test)]
 mod tests {
-    use super::Request;
+    use super::{body_framing, Request, RequestCreationError};
+    use crate::common::{HTTPVersion, Header};
+
+    fn framing(version: (u8, u8), headers: &[&str]) -> Option<(bool, Option<usize>)> {
+        let headers: Vec<Header> = headers.iter().map(|h| h.parse().unwrap()).collect();
+        match body_framing(&HTTPVersion::from(version), &headers) {
+            Ok(framing) => Some(framing),
+            Err(RequestCreationError::InvalidFraming) => None,
+            Err(e) => panic!("unexpected error: {:?}", e),
+        }
+    }
+
+    // CVE-2026-66752: the value of Transfer-Encoding was ignored, so a request could be framed
+    // differently by tiny-http and by a proxy in front of it.
+    #[test]
+    fn transfer_encoding_must_end_with_chunked() {
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: chunked"]),
+            Some((true, None))
+        );
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: Chunked"]),
+            Some((true, None))
+        );
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: gzip, chunked"]),
+            Some((true, None))
+        );
+        assert_eq!(
+            framing(
+                (1, 1),
+                &["Transfer-Encoding: gzip", "Transfer-Encoding: chunked"]
+            ),
+            Some((true, None))
+        );
+
+        assert_eq!(framing((1, 1), &["Transfer-Encoding: identity"]), None);
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: chunked, identity"]),
+            None
+        );
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: chunked;foo=bar"]),
+            None
+        );
+        assert_eq!(
+            framing(
+                (1, 1),
+                &["Transfer-Encoding: chunked", "Transfer-Encoding: gzip"]
+            ),
+            None
+        );
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: chunked, ,"]),
+            Some((true, None))
+        );
+        assert_eq!(framing((1, 1), &["Transfer-Encoding: ,"]), None);
+        assert_eq!(framing((1, 1), &["Transfer-Encoding:"]), None);
+    }
+
+    #[test]
+    fn transfer_encoding_rejected_with_content_length_or_http_1_0() {
+        assert_eq!(
+            framing((1, 1), &["Transfer-Encoding: chunked", "Content-Length: 5"]),
+            None
+        );
+        assert_eq!(
+            framing((1, 1), &["Content-Length: 5", "Transfer-Encoding: chunked"]),
+            None
+        );
+        assert_eq!(framing((1, 0), &["Transfer-Encoding: chunked"]), None);
+    }
+
+    #[test]
+    fn content_length_must_be_unambiguous() {
+        assert_eq!(framing((1, 1), &[]), Some((false, None)));
+        assert_eq!(
+            framing((1, 1), &["Content-Length: 5"]),
+            Some((false, Some(5)))
+        );
+        assert_eq!(
+            framing((1, 0), &["Content-Length: 0"]),
+            Some((false, Some(0)))
+        );
+        assert_eq!(
+            framing((1, 1), &["Content-Length: 5", "Content-Length: 5"]),
+            Some((false, Some(5)))
+        );
+
+        assert_eq!(
+            framing((1, 1), &["Content-Length: 5", "Content-Length: 6"]),
+            None
+        );
+        assert_eq!(framing((1, 1), &["Content-Length: 5, 5"]), None);
+        assert_eq!(framing((1, 1), &["Content-Length: +5"]), None);
+        assert_eq!(framing((1, 1), &["Content-Length: -1"]), None);
+        assert_eq!(framing((1, 1), &["Content-Length: abc"]), None);
+        assert_eq!(framing((1, 1), &["Content-Length: "]), None);
+        assert_eq!(
+            framing((1, 1), &["Content-Length: 99999999999999999999999"]),
+            None
+        );
+    }
 
     #[test]
     fn must_be_send() {
