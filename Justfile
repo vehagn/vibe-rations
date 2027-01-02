@@ -244,23 +244,25 @@ lint: pins
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
 
-# The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
-# for the threaded web build, static-web-server's image, and the Playwright that CI installs
-# and the docs tell you to. A mismatch builds a page that fails at run time, or a different
-# one in each place. So must the two crates' own version, which `just release` sets. And
-# tiny_http must come from vendor/: a `[patch]` that no longer matches the version asked for
-# is dropped with only a warning, and the server would lose its fixes unseen.
+# The versions pinned in several files must agree: Rust's toolchain and the images built on it,
+# the wasm-bindgen crate and CLI, the nightly for the threaded web build, static-web-server's
+# image, and the Playwright that CI installs and the docs tell you to. A mismatch builds a page
+# that fails at run time, or a different one in each place. So must the two crates' own
+# version, which `just release` sets. And tiny_http must come from vendor/: a `[patch]` that no
+# longer matches the version asked for is dropped with only a warning, and the server would
+# lose its fix unseen. Renovate updates each set together (renovate.json5).
 [private]
 pins:
     #!/usr/bin/env bash
     set -euo pipefail
     status=0
-    # <what> <regex matching a pin; the version follows its last =, @ or :> <file>...
+    # <what> <regex matching a pin; the version follows its last =, @ or :, and maybe a space
+    # and a quote> <file>...
     agree() {
       local what=$1 pattern=$2 file found all=""
       shift 2
       for file in "$@"; do
-        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:]//' | sort -u || true)
+        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:] *"?//' | sort -u || true)
         [[ -n $found ]] || { echo "$file pins no $what version" >&2; status=1; }
         all+="$found"$'\n'
       done
@@ -270,6 +272,8 @@ pins:
         status=1
       fi
     }
+    agree rust '(channel = "|docker\.io/library/rust:)[0-9][0-9.]*' \
+      rust-toolchain.toml Containerfile web/Containerfile .devcontainer/Containerfile
     agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=|wasm-bindgen@)[0-9][0-9.]*' \
       web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile \
       .github/workflows/ci.yaml

@@ -47,9 +47,10 @@ host and you can read the PNGs there.
 
 ## Toolchain
 
-Rust is pinned twice and both must agree: the `FROM` line of `.devcontainer/Containerfile`
-(`rust:1.99.1-trixie`) and `rust-toolchain.toml`, which also lists the targets
-(`wasm32-unknown-unknown`, `aarch64-apple-darwin`). zig (`ZIG_VERSION`, with its Linux
+Rust is pinned four times and all must agree (`just lint` checks, and Renovate updates them
+together): the `FROM` lines of `.devcontainer/Containerfile`, `Containerfile` and
+`web/Containerfile` (`rust:<version>-trixie`) and `rust-toolchain.toml`, which also lists the
+targets (`wasm32-unknown-unknown`, `aarch64-apple-darwin`). zig (`ZIG_VERSION`, with its Linux
 wheels' `ZIG_WHEEL_SHA256`) and `CARGO_ZIGBUILD_VERSION` are pinned in
 `.devcontainer/Containerfile` for `just mac`; bump the hashes with the version (PyPI's
 `ziglang` JSON lists them). The web app adds more pins, in several files each:
