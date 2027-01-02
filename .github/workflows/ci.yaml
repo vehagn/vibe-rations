@@ -79,7 +79,7 @@ jobs:
           tool: just@${{ env.JUST_VERSION }},wasm-bindgen@0.2.132
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
       # wasm-opt from npm's binaryen: Ubuntu 24.04's (108) broke wasm-bindgen's externref table. The
       # images take Debian trixie's (120) from apt instead; a page optimised by 120 passed
       # `just web-e2e` too (2026-11-28), so this run speaks for theirs.

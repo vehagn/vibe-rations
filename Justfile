@@ -1,6 +1,7 @@
 # Recipes run inside the dev container, except `dev`, `in`, `serve`, `release` and the remote
 # ones (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
-# need Node 22 (and Playwright), which the dev container hasn't got: run them where those are.
+# need Node 22 or later (and Playwright), which the dev container hasn't got: run them where
+# those are.
 #
 # The container engine for `just dev` and `just in`, e.g. ENGINE=podman. Any Compose
 # implementation works, e.g. COMPOSE=docker-compose.
