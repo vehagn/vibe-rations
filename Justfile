@@ -353,7 +353,7 @@ serve port="8088":
       -v "{{ justfile_directory() }}/web/dist:/public:ro" \
       -v "{{ justfile_directory() }}/web/sws.toml:/etc/sws.toml:ro" \
       -e SERVER_CONFIG_FILE=/etc/sws.toml \
-      ghcr.io/static-web-server/static-web-server:2.44.3
+      ghcr.io/static-web-server/static-web-server:2.44.4
 
 # Releases main as it is on GitHub: sets the version in both crates and commits that, then
 # makes a signed tag whose message is the release's notes, the changes since the last

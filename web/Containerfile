@@ -40,7 +40,7 @@ COPY . .
 COPY --from=marmousi2 /src/examples/marmousi2/ examples/marmousi2/
 RUN WASM_THREADS_TOOLCHAIN="${WASM_THREADS_TOOLCHAIN}" web/build.sh
 
-FROM ghcr.io/static-web-server/static-web-server:2.44.3
+FROM ghcr.io/static-web-server/static-web-server:2.44.4
 
 COPY --from=build /src/web/dist /public
 COPY web/sws.toml /etc/sws.toml
