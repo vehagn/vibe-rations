@@ -27,7 +27,7 @@ concurrency:
 jobs:
   image:
     name: image (${{ matrix.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -96,7 +96,7 @@ jobs:
   release:
     needs: image
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
