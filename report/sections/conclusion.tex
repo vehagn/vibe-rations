@@ -101,6 +101,12 @@ same relative level. Water widens them more than its noise does
 \qty{1}{km}, and alone it gives $\rho$ as little as
 \hpp{gullfaks}{100_alone_over_halo_rho_min} of its error bar (\cref{sec:error-bars:sections}).
 
+Long offsets add curvature, not decoupling. On Marmousi2 at the true model, offsets to
+\qty{16}{km} narrow the exact error bars at nine points by about a fifth against \qty{4.5}{km}.
+They move no correlation by more than 0.053. A low-rank approximation of 752 directions falls
+short of either survey's data. Its error bars come out 2--10 times too wide, and it puts the
+long offsets' gain at a few per cent (\cref{sec:error-bars:long-offsets}).
+
 These results come with caveats, and the free surface is the largest. At
 \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the solver misfits
 Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}. This error falls at an
@@ -160,26 +166,36 @@ Overthrust ends at the published error of $\vp$, about 0.213
 
 Where a published long-offset inversion works, the solver's works too. Damped from the first
 arrivals, its inversion of the 2D Overthrust brings both speeds nearer the truth at every
-depth, though its $\vp$ barely moves below \qty{1.5}{km}. Without the damping, where the
-published inversion did not converge, it still goes the right way, only slower
-(\cref{sec:benchmarks:damping}). Marmousi2's failure at long offsets therefore
-most likely belongs to its soft seabed and a start far off, not to the code.
+depth, though its $\vp$ barely moves below \qty{1.5}{km}. None of our runs reaches the
+published $\vp$, though, not even one that follows the paper's recipe more closely. Without the
+damping, where the published inversion did not converge, ours still goes the right way, only
+slower (\cref{sec:benchmarks:damping}). Marmousi2's failure at long offsets therefore most
+likely belongs to its soft seabed and a start far off, not to the code.
 
 The Hessian's verdict rests on small targets in a homogeneous start, in 2D, with boundaries
 which absorb. Two disks which scatter waves between them did not change it. A pair five to
 thirteen times as fast, a free surface, a 3D target, or a layered model still may
 (\cref{sec:hessian:contrast,sec:error-bars:open}). Its error bars rest on a prior, a noise
 level, and a linearisation, and only the disk's have been calibrated. On LOH.1 they are firm
-only at \qty{100}{\percent} noise, and on larger models only local estimates are affordable.
+only at \qty{100}{\percent} noise, and on larger models only local estimates and exact error
+bars at chosen points are affordable.
 
 Ocean-bottom gathers become an inversion's shots by reciprocity to a few parts in a million
 of the peak, where each hydrophone sits on a node in the water. They have not met field
 data yet, and the misfit does not yet skip the shots a gather lacks
-(\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:limits}). On the solver's own
-data from a line through GO\_3D\_OBS, a first inversion lowered the misfit by a quarter and
-left the model where it began. A few nodes at the stations set the size of its steps. A
-second, with the water held and the update tapered at the stations, improved the model near
-the seabed and made the deep $\vp$ worse (\cref{sec:benchmarks:obs}).
+(\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:limits}).
+
+On the solver's own data from a line through GO\_3D\_OBS, a first inversion lowered the misfit
+by a quarter and left the model where it began. A few nodes at the stations set the size of
+its steps. A second, with the water held and the update tapered at the stations, improved the
+model near the seabed and made the deep $\vp$ worse. A first stage on traveltimes, as on
+Marmousi2, then moved $\vp$ the right way down to \qty{2}{km} under the seabed. It also
+turned $\vs$ away, and the L2 after it failed where the second run's did
+(\cref{sec:benchmarks:obs}).
+
+Holding $\vs$ during the time shifts kept their gain in $\vp$, and holding the first rows of
+rock during L2 stopped a single node from collapsing. That L2 fitted the data best of the four
+runs, but left neither speed nearer the truth over all the rock (\cref{sec:benchmarks:obs}).
 
 Lastly, the checks leave gaps, which \cref{sec:inversion-checks:limits} lists. No closed form
 covers a heterogeneous 3D model. An interface which dips is measured only against a finer

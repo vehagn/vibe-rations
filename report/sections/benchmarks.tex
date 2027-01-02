@@ -54,13 +54,18 @@ Where plain L2 is published to fail, on Marmousi and the Overthrust, the solver'
 too, and on the 2D Overthrust it ends at the same number. Where a published long-offset
 inversion of the Overthrust works, with its data damped from the first arrivals, the solver's
 works too. Without the damping, where theirs did not converge, ours still goes the right way,
-only slowly.
+only slowly. No run of ours reaches the published error of $\vp$, though, not even one that
+follows the paper's recipe more closely.
 
 On a line of ocean-bottom stations through the benchmark model GO\_3D\_OBS
 \citep{gorszczyk2021}, a first inversion lowers its misfit by a quarter and leaves the model
 where it began. A few nodes at the stations set the size of every step. With the water held
 and the update tapered there, a second run improves the model near the seabed and makes the
-deep $\vp$ worse.
+deep $\vp$ worse. A third, which fits traveltimes first, moves $\vp$ the right way down to
+\qty{2}{km} under the seabed, but turns $\vs$ away.
+
+A fourth holds $\vs$ during the time shifts and the first rows of rock during L2. It ends at
+the lowest misfit of the four runs, but over all the rock no nearer the truth than it began.
 
 \Cref{sec:verification} tests the solver against closed-form solutions, which exist only
 for simple media. Here we look at problems without a closed form, where a community has
@@ -1730,6 +1735,11 @@ speeds end nearer the truth at every depth. Without the damping, where theirs di
 converge, ours still goes the right way, only slowly. After 30 iterations its $\vp$ is where
 the damped run's was after 10.
 
+By the mean error our damped run beats the paper's $\vs$, 0.0473 against 0.0539, but no run
+of ours reaches its $\vp$ of 0.0503. A second damped run follows their recipe as closely as the
+paper lets us. It reaches neither of their numbers and ends behind our simpler run, at 0.0640
+in $\vp$ and 0.0577 in $\vs$.
+
 On Marmousi2 in 2D the same damping does most of the work of an offset ladder, though
 nothing below \qty{1.5}{km} improves. The long-offset failure of
 \cref{sec:benchmarks:long-offset} therefore most likely belongs to Marmousi2's soft seabed
@@ -1782,6 +1792,7 @@ our stages has ten iterations, where theirs had up to 45, and we work in time, n
     Damped, iteration 30 & 0.0734, 0.0879 & 0.0641, 0.0775 \\
     Damped, iteration 50, the lower group done & 0.0725, 0.0869 & 0.0582, 0.0713 \\
     Damped, iteration 100 & 0.0637, 0.0780 & 0.0473, 0.0601 \\
+    Their recipe, iteration 200 & 0.0640, 0.0801 & 0.0577, 0.0736 \\
     Undamped, iteration 30 & 0.0786, 0.0941 & 0.0704, 0.0843 \\
     Best of \citet{brossier2009} & 0.0503 & 0.0539 \\
     \addlinespace
@@ -1790,17 +1801,18 @@ our stages has ten iterations, where theirs had up to 45, and we work in time, n
     Start & 0.1127, 0.1072, 0.0656 & 0.1127, 0.1072, 0.0656 \\
     Damped, iteration 30 & 0.0933, 0.1028, 0.0654 & 0.0671, 0.0983, 0.0638 \\
     Damped, iteration 100 & 0.0716, 0.0973, 0.0626 & 0.0455, 0.0775, 0.0532 \\
+    Their recipe, iteration 200 & 0.0792, 0.0992, 0.0591 & 0.0656, 0.0938, 0.0583 \\
     Undamped, iteration 30 & 0.1074, 0.1061, 0.0656 & 0.0885, 0.0990, 0.0634 \\
     \bottomrule
   \end{tabular}
-  \caption{The Overthrust's model against the truth, damped from the first arrivals and, for
-    30 iterations, without the damping. Each cell of the upper part gives the mean of
-    $|v - v_\text{true}|/v_\text{true}$ and the RMS of $(v - v_\text{true})/v_\text{true}$,
-    away from the absorbing layers. The start's two speeds have the same errors, since
-    $\vs = \vp/1.71$ in the start and in the truth. The errors of \citet{brossier2009} are by
-    their equation~12, which is one of the two. From the research log's entries of
-    \mbox{2026-12-24} and \mbox{2026-12-27}, whose commands, in
-    \file{examples/overthrust-elastic}, reproduce them.}
+  \caption{The Overthrust's model against the truth, damped from the first arrivals, damped
+    by the paper's recipe as far as it goes, and, for 30 iterations, without the damping. Each
+    cell of the upper part gives the mean of $|v - v_\text{true}|/v_\text{true}$ and the RMS of
+    $(v - v_\text{true})/v_\text{true}$, away from the absorbing layers. The start's two speeds
+    have the same errors, since $\vs = \vp/1.71$ in the start and in the truth. The errors of
+    \citet{brossier2009} are by their equation~12, which the text discusses. From the research
+    log's entries of \mbox{2026-12-24}, \mbox{2026-12-27}, and \mbox{2026-12-29}, whose
+    commands, in \file{examples/overthrust-elastic}, reproduce them.}
   \label{tab:benchmarks:overthrust}
 \end{table}
 
@@ -1809,15 +1821,52 @@ two GTX 1080s and a CPU, and 93 of them took the full step at the first trial. E
 lowers its own misfit, and none turns the model away. Both speeds end nearer the truth at
 every depth, from a start \qty{9.6}{\percent} off by the RMS of the relative error.
 
-$\vs$ is recovered better than $\vp$, which barely moves below \qty{1.5}{km}. By the mean of
-the relative error our $\vs$ ends below theirs and our $\vp$ above, and by the RMS both end
-above. Which of the two the paper uses we cannot tell, since the copy we read garbled its
-equation~12. Surface waves dominate these records and see $\vs$ near the top, which most
-likely explains the lag of $\vp$, though we have not measured that.
+The inversion recovers $\vs$ better than $\vp$, which barely moves below \qty{1.5}{km}.
+Surface waves dominate these records and see $\vs$ near the top, which most likely explains
+the lag of $\vp$, though we have not measured that.
+
+By the mean of the relative error our $\vs$ ends below theirs and our $\vp$ above, and by the
+RMS both end above. Which of the two the paper uses we cannot tell. Its equation~12 is printed
+as the 2-norm of the relative error over the number of cells. Taken literally, that would be
+near $10^{-4}$ for errors of a few per cent on its \num{265675} cells, so we give both.
 
 Two of the differences above may matter here as well. Their gain with offset weights the
 diving waves which reach $\vp$ at depth, and their stages ran longer. Our errors were still
-falling at iteration 100, and which difference holds $\vp$ back we have not tested.
+falling at iteration 100.
+
+A second run follows their recipe as far as the paper says. It multiplies each trace and its
+residual by the offset squared, as their equation~10 does. Each group passes through its five
+factors twice, first plain and then with that gain. The run damps from each trace's own pick,
+keeps every second shot, and smooths every step by a Gaussian of \qty{150}{m}, a width the
+paper does not give. Its 20 stages of ten iterations took 41 hours on two GTX 1080s and a CPU.
+
+Two screens on the lower group, each 50 iterations on 50 shots, tried the gain and the
+preconditioner alone. The gain moved $\vs$ faster at first, and ended a little better below
+\qty{1.5}{km} and a little worse above, with $\vp$ the same overall. The Gauss--Newton
+diagonal from two probes, our stand-in for their pseudo-Hessian, was behind the illumination
+in every depth band. On the sphere of \cref{sec:hessian:diagonal} it did no better, so the run
+kept the illumination.
+
+The run ends behind our simpler one in both speeds, at 0.0640 in $\vp$ and 0.0577 in $\vs$ by
+the mean (\cref{tab:benchmarks:overthrust}). It had also stopped moving, with the RMS of $\vp$
+at 0.0801 from iteration 170 on. Only $\vp$ below \qty{3}{km} ends better than in the simpler
+run, at an RMS of 0.0591 against 0.0626.
+
+The higher group did almost nothing. Over the last 100 iterations it took the RMS of $\vp$
+from 0.0833 to 0.0801 and that of $\vs$ from 0.0749 to 0.0736. That is a third as far as the
+simpler run's higher group moved $\vp$, and a ninth as far as it moved $\vs$. Each stage's
+misfit still fell as usual.
+
+The smoothing most likely took out what the higher group carries. A Gaussian of standard
+deviation $\sigma$ passes a wavelength $\lambda$ by $e^{-2\pi^2\sigma^2/\lambda^2}$. At
+\qty{150}{m} that is 0.26 for an S wave of \qty{2}{km/s} at \qty{3.5}{Hz}, and 0.003 at
+\qty{7.2}{Hz}. We screened neither the smoothing nor the damping from each pick alone,
+though, so this is an inference from the wavelengths, not a measurement.
+
+So the paper's recipe as printed, with our choices where it is silent, does not reproduce its
+numbers, and our simpler damped run stays the better of the two. We have not yet run it
+without the smoothing. Even then it would differ from theirs in the source's spectrum, the
+frequencies below \qty{1.7}{Hz}, and the preconditioner.
 
 Without the damping our inversion still goes the right way, where theirs did not converge.
 The control has the same start and survey, and runs 20 iterations low-passed to
@@ -2004,6 +2053,17 @@ under the seabed. It brings $\vp$ down to \qty{1}{km} below the seabed and $\vs$
 \qtyrange{1}{2}{km} nearer the truth, and takes the deeper $\vp$ further away. A single node
 away from the stations then sets the size of every step.
 
+A third run fits the traveltimes of the first arrivals before it runs L2. This first stage
+brings $\vp$ at \qtyrange{1}{2}{km} below the seabed \qty{30}{\percent} nearer the truth, where
+neither run before had moved it the right way. It also turns $\vs$ away at most depths and
+takes the $\vp$ below \qty{2}{km} further away. In the L2 stage that follows, the second run's
+node again sets the size of the steps.
+
+A fourth run holds $\vs$ during the time shifts and the first \qty{250}{m} of rock during L2.
+The shifts then keep their gain in $\vp$ and do less harm below \qty{2}{km}, and no single node
+collapses in L2. The run ends at the lowest misfit of the four, but over all the rock neither
+speed ends nearer the truth than the start.
+
 We invert the central line of GO\_3D\_OBS (\cref{sec:benchmarks:models}), \qty{175}{km} long
 and \qty{30}{km} deep with \qtyrange{2}{8}{km} of water on top. It stands in for the field data
 whose gathers \cref{sec:inversion-checks:reciprocity} turns into shots. On it lie 29
@@ -2017,11 +2077,12 @@ $\vs$ below \qty{1900}{m}, the shallowest seabed, and holds the density, which m
 \num{3607836} unknowns on $3501 \times 601$ nodes at \qty{50}{m}. The observed traces are the
 solver's own, so the gathers are not used yet.
 
-Two GTX 1080s shared the shots, and each run's ten iterations took 14.5--14.6 hours. The
-gradients rebuild the forward wavefield from the band (\cref{sec:numerics:reverse}). Replaying
-checkpoints instead, planned at \qty{7.05}{GiB} of a card's \qty{8}{GiB}, ran out of the
-card's memory at the first shot, for a reason we have not traced. A plan within a gibibyte of
-a card's memory is therefore no promise that the run fits.
+Two GTX 1080s shared the shots. The first two runs' ten iterations took 14.5--14.6 hours each,
+the third run's 20 took 28.8 hours, and the fourth run's two stages took 16.7 and 14.2 hours.
+The gradients rebuild the forward wavefield from the band (\cref{sec:numerics:reverse}).
+Replaying checkpoints instead, planned at \qty{7.05}{GiB} of a card's \qty{8}{GiB}, ran out of
+the card's memory at the first shot, for a reason we have not traced. A plan within a gibibyte
+of a card's memory is therefore no promise that the run fits.
 
 \begin{table}[htb]
   \centering\small
@@ -2110,8 +2171,178 @@ removing it.
 Holding the water and tapering at the stations did what they were for, though the run still
 failed, in a second way. We have not tested whether the deep $\vp$ makes up for the
 traveltimes through the sediments, still far too fast, or takes up cross-talk from $\vs$.
-Nor have we tested whether a first stage on traveltimes, or a start that keeps the slow
-sediments, would let L2 follow.
+
+The third run tries the remedy that worked on the long-offset Marmousi2 survey, a first stage
+on traveltimes (\cref{sec:benchmarks:cycle-skipping}). It starts from the same model, with the
+second run's settings. Its first ten iterations fit the time shifts of the first arrivals, and
+ten of L2 on the whole record follow. A shift is sought within \qty{0.9}{s}, and a trace that
+lies further off gives no gradient, as its shift saturates.
+
+The first stage sees only a window around the first arrivals in each gather. The script
+\file{examples/go_3d_obs/windows.py} makes these windows. It picks the onset in the observed
+traces and in the start's, where the envelope first reaches $10^{-3}$ of its largest value.
+The window ends along at most four straight lines in offset, never sooner than \qty{2}{s}
+after the later of the two onsets. It tapers over \qty{1.25}{s}, one period at the wavelet's
+peak frequency.
+
+In each gather the window ends a median of \qtyrange{2.4}{3.1}{s} after the later onset. The
+start's first arrivals come a median of \qty{0.24}{s} early, by \qtyrange{0.22}{0.38}{s} in
+each band of offset beyond \qty{10}{km} but not within it. Of the \num{24824} traces,
+\qty{5.0}{\percent} lie more than \qty{0.9}{s} off and give no gradient. That share is
+\qty{15.9}{\percent} at offsets of \qtyrange{10}{20}{km}, and no trace beyond \qty{120}{km}
+is that far off.
+
+The windows cost memory. A misfit with mutes holds a muted copy of the observed traces,
+\qty{2.13}{GiB} here, so the inversion's plan came to \qty{7.26}{GiB} against the second
+run's \qty{5.13}{GiB}. A gradient took as long as in the second run, and every step was taken
+whole at its first trial.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{After the time shifts} & \multicolumn{2}{c}{At the end} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    Below the seabed & $\vp$ & $\vs$ & $\vp$ & $\vs$ \\
+    \midrule
+    \qtyrange{0}{250}{m} & 0.993, $+0.20$ & 1.013, $-0.19$ & 0.972, $+0.35$ & 1.012, $-0.18$ \\
+    \qtyrange{250}{500}{m} & 0.961, $+0.62$ & 1.027, $-0.21$ & 0.931, $+0.73$
+      & 1.028, $-0.19$ \\
+    \qtyrange{500}{1000}{m} & 0.876, $+0.72$ & 1.073, $-0.40$ & 0.855, $+0.76$
+      & 1.069, $-0.33$ \\
+    \qtyrange{1}{2}{km} & 0.705, $+0.71$ & 1.095, $-0.25$ & 0.707, $+0.70$ & 1.063, $-0.17$ \\
+    \qtyrange{2}{4}{km} & 1.412, $+0.08$ & 1.041, $+0.13$ & 1.468, $+0.09$ & 1.042, $+0.08$ \\
+    \qtyrange{4}{8}{km} & 1.345, $-0.01$ & 1.201, $-0.27$ & 1.340, $-0.03$ & 1.226, $-0.27$ \\
+    \qtyrange{8}{16}{km} & 1.824, $-0.06$ & 1.042, $+0.04$ & 1.763, $-0.06$ & 1.031, $+0.06$ \\
+    Below \qty{16}{km} & 1.847, $0.00$ & 1.186, $-0.06$ & 1.730, $0.00$ & 1.175, $-0.07$ \\
+    \addlinespace
+    All the rock & 1.067, $+0.13$ & 1.044, $-0.13$ & 1.046, $+0.15$ & 1.040, $-0.12$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The third run on the ocean-bottom line, by depth below the seabed, after its ten
+    iterations of time shifts and at the end of its ten of L2. Each cell gives the model's RMS
+    relative error over the start's, and the cosine between the update and the true update,
+    over the nodes of \cref{tab:benchmarks:obs}. From the research log's entry of
+    \mbox{2026-12-29}, whose commands reproduce them after \code{just in go-3d-obs}.}
+  \label{tab:benchmarks:obs-shifts}
+\end{table}
+
+The misfit of the time shifts fell to \qty{35.7}{\percent} of its start in ten iterations.
+The stage moved $\vp$ the right way further down than any run before
+(\cref{tab:benchmarks:obs-shifts}). Its error fell by \qty{12}{\percent} at
+\qtyrange{0.5}{1}{km} below the seabed and by \qty{30}{\percent} at \qtyrange{1}{2}{km}, with
+cosines of $+0.72$ and $+0.71$. Where $\vp$ changed most, in a patch \qty{1.1}{km} under the
+seabed and \qty{1.15}{km} from a station, it fell from 4095 to \qty{2853}{m/s}, past the
+truth's \qty{3180}{m/s}.
+
+Below \qty{2}{km} the shifts moved $\vp$ a long way with no relation to the truth. There the
+cosines were between $-0.06$ and $+0.08$, and the error grew by \qtyrange{35}{85}{\percent}.
+
+The shifts also turned $\vs$ away from the truth in six bands of eight, with cosines down to
+$-0.40$. Where $\vs$ changed most, in a patch \qty{700}{m} under the seabed, it rose by
+\qty{29}{\percent}, though the truth there is 0.6 of the start. With $\vp$ falling and $\vs$
+rising, \num{29825} nodes of the rock ended the first stage on the bound $\lambda = 0$, a
+median of \qty{2.95}{km} under the seabed. The start had none, as its smallest $\vp/\vs$ is
+1.669, and the second run's end had 23.
+
+The L2 stage began at \qty{96.1}{\percent} of the misfit that the first two runs began from. It
+ended at \qty{84.4}{\percent} of it, where the second run ended at \qty{82.4}{\percent}. It
+gained a little in the top kilometre, where the error of $\vp$ fell by another
+\qtyrange{2}{3}{\percent} of the start's, and changed little elsewhere. It moved
+\qty{27.8}{\percent} of the rock's nodes by more than \qty{1}{\percent} in $\vp$ and
+\qty{33.6}{\percent} in $\vs$, but only \qty{0.2}{\percent} and \qty{0.9}{\percent} by more
+than \qty{5}{\percent}.
+
+From the L2 stage's second iteration, the second run's node set the size of every step again.
+Its $\vp$ ended at \qty{766}{m/s}, against the second run's \qty{743}{m/s}, and its $\vs$ at
+\qty{542}{m/s}, against \qty{525}{m/s}. Most of the other large changes lie on the same first
+row of rock, \qtyrange{1.2}{2.5}{km} from a station, falling towards a soft truth and some past
+it. Elsewhere on the line, at \qty{85.4}{km}, the first stage took one node's $\vp$ from 3761
+to \qty{2730}{m/s}, near the truth's \qty{2410}{m/s}. L2 then took it to \qty{4556}{m/s}, where
+the second run had taken it to \qty{5054}{m/s}.
+
+So a first stage on traveltimes moves $\vp$ the right way down to \qty{2}{km} under this
+seabed, but as run it gives no start that L2 can follow. Most likely the first arrivals at the
+airguns' positions, in the water, are P waves, whose traveltimes $\vs$ barely changes. From
+them, $\vs$ takes only cross-talk. The first row of rock, about twice too fast in the
+start, is where L2 puts its largest steps, as in the second run.
+
+A fourth run asks whether each stage keeps what it gains when $\vs$ is held during the time
+shifts and the first rows of rock during L2. Its first stage is the third run's, in the same
+windows, but in $\vp$ alone. Ten iterations of L2 in $\vp$ and $\vs$ follow from the model it
+leaves. They hold the first \qty{250}{m} of rock under the seabed, five rows of nodes, through
+a new setting, \code{fixed_under_fluids}. It holds every node of the rock that has fluid within
+that distance above it.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & After the time shifts & \multicolumn{2}{c}{At the end} & L2 alone \\
+    \cmidrule(lr){2-2}\cmidrule(lr){3-4}\cmidrule(l){5-5}
+    Below the seabed & $\vp$ & $\vp$ & $\vs$ & $\vp$ \\
+    \midrule
+    \qtyrange{0}{250}{m} & 0.994, $+0.20$ & 0.994, $+0.20$ & held & held \\
+    \qtyrange{250}{500}{m} & 0.962, $+0.65$ & 0.850, $+0.70$ & 1.009, $+0.02$
+      & 0.883, $+0.59$ \\
+    \qtyrange{500}{1000}{m} & 0.882, $+0.74$ & 0.834, $+0.70$ & 1.000, $+0.18$
+      & 0.946, $+0.33$ \\
+    \qtyrange{1}{2}{km} & 0.728, $+0.71$ & 0.799, $+0.59$ & 0.983, $+0.23$ & 1.097, $-0.19$ \\
+    \qtyrange{2}{4}{km} & 1.301, $+0.10$ & 1.530, $+0.11$ & 1.203, $-0.08$ & 1.176, $-0.29$ \\
+    \qtyrange{4}{8}{km} & 1.337, $-0.12$ & 1.319, $0.00$ & 1.364, $0.00$ & 0.987, $+0.31$ \\
+    \qtyrange{8}{16}{km} & 1.461, $-0.02$ & 1.285, $+0.15$ & 1.281, $-0.01$ & 0.880, $+0.46$ \\
+    Below \qty{16}{km} & 1.629, $+0.01$ & 1.694, $+0.07$ & 1.590, $-0.03$ & 1.040, $+0.40$ \\
+    \addlinespace
+    All the rock & 1.023, $+0.14$ & 1.007, $+0.20$ & 1.027, $+0.05$ & 0.984, $+0.21$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The fourth run on the ocean-bottom line, by depth below the seabed. Its time
+    shifts move $\vp$ alone, and its L2 stage holds the first \qty{250}{m} of rock. Each cell
+    gives the model's RMS relative error over the start's, and the cosine between the update
+    and the true update, over the nodes of \cref{tab:benchmarks:obs}. The last column sets the
+    end against the model that the time shifts left. From the research log's entry of
+    \mbox{2027-01-02}, whose commands reproduce them after \code{just in go-3d-obs}.}
+  \label{tab:benchmarks:obs-held}
+\end{table}
+
+With $\vs$ held, the time shifts gain as much in $\vp$ down to \qty{2}{km} and do less harm
+below (\cref{tab:benchmarks:obs-held}). At \qtyrange{0.5}{2}{km} under the seabed the error of
+$\vp$ ends within 0.02 of the third run's first stage. Below \qty{2}{km} it grows by
+\qtyrange{30}{63}{\percent}, against \qtyrange{35}{85}{\percent}. Where $\vp$ changes most, in
+the third run's patch again, it falls from 4046 to \qty{3125}{m/s}, just past the truth's
+\qty{3169}{m/s}. Only 894 nodes end on the bound $\lambda = 0$, against \num{29825}, and the
+misfit ends at \qty{40.4}{\percent} of its start, against \qty{35.7}{\percent}.
+
+With the first \qty{250}{m} held, the largest changes of L2 move to the rows just below, at the
+same place. There, \qtyrange{250}{300}{m} under the seabed and just below the earlier runs'
+node, $\vp$ falls from 4296 to \qty{2615}{m/s}, where the truth is \qty{2475}{m/s}. Nearby,
+$\vs$ falls from 2469 to \qty{901}{m/s}, past the truth's \qty{1172}{m/s}. Both stop far nearer
+the truth than that node, which fell to about a third of it. As in the second and third runs,
+L2 also raises $\vp$ near \qty{85}{km}, here from 3524 to \qty{4459}{m/s}, where the truth is
+\qty{2907}{m/s}.
+
+Against the model that the shifts left, the update of $\vp$ in L2 points the right way at
+\qtyrange{250}{1000}{m} and below \qty{4}{km}. It gives back part of the shifts' gain at
+\qtyrange{1}{4}{km}, though, with cosines of $-0.19$ and $-0.29$. It moves $\vs$ a little the
+right way at \qtyrange{0.5}{2}{km} and the wrong way below. At the end \num{16678} nodes of the
+rock lie on the bound $\lambda = 0$, against 894 after the shifts.
+
+L2 begins at \qty{94.0}{\percent} of the misfit that the first two runs began from, and ends at
+\qty{66.0}{\percent}, the lowest of the four runs. Over all the rock, though, neither speed
+ends nearer the truth than the start, with $\vp$ at 1.007 and $\vs$ at 1.027 of its error. The
+error of $\vp$ at \qtyrange{250}{1000}{m} under the seabed, 0.850 and 0.834 of the start's, is
+the lowest of any run. At \qtyrange{1}{2}{km}, 0.799, only the third run ends lower.
+
+So both holds do what they were for. Holding $\vs$ keeps the time shifts' gain in $\vp$ and
+spares $\vs$, though the deep $\vp$ still gets worse. Holding the first rows stops a single
+node from collapsing. L2 then fits the data better than any run before, but still leaves no
+better model over all the rock.
+
+We have not traced why L2 still worsens $\vs$ and the $\vp$ at \qtyrange{1}{4}{km}. Its largest
+steps stay in patches \qtyrange{250}{650}{m} under the seabed, within \qty{2.5}{km} of a
+station. Nor have we traced why it raises $\vp$ near \qty{85}{km}, or why the deep $\vp$ moves
+so far in the time shifts. Three options remain untried: L2 in $\vp$ alone after the shifts, a
+longer stage of time shifts, and lower frequencies first.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
@@ -2180,7 +2411,8 @@ no better than L2 (\cref{sec:benchmarks:cycle-skipping}).
 
 Damped from the first arrivals, a published long-offset inversion of the Overthrust works
 with the solver too. Both speeds end nearer the truth at every depth, though $\vp$ barely
-moves below \qty{1.5}{km}. Without the damping it still goes the right way, but needs three
+moves below \qty{1.5}{km}. No run of ours reaches the paper's $\vp$, not even one that follows
+its recipe more closely. Without the damping ours still goes the right way, but needs three
 times the iterations to reach the same $\vp$. On Marmousi2 in 2D the damping does most of
 the work of an offset ladder, and the deep part still does not move
 (\cref{sec:benchmarks:damping}).
@@ -2192,7 +2424,13 @@ On a line of ocean-bottom stations through GO\_3D\_OBS the misfit falls by a qua
 the model stays where it began. A few nodes at the stations take every step, so a falling
 misfit is no sign of a moving model. With the water held and the update tapered at the
 stations, a second run improves the model near the seabed and makes the deep $\vp$ worse.
-Another node then takes every step (\cref{sec:benchmarks:obs}).
+Another node then takes every step.
+
+A third run fits time shifts first, the remedy that worked on Marmousi2. It brings $\vp$ at
+\qtyrange{1}{2}{km} under the seabed \qty{30}{\percent} nearer the truth, but turns $\vs$ away,
+and the L2 after it fails at the same node. A fourth holds $\vs$ during the shifts and the
+first rows of rock during L2. It ends at the lowest misfit of the four, but over all the rock
+no nearer the truth than the start (\cref{sec:benchmarks:obs}).
 
 Three comparisons remain to be made. SW4 is a finite-difference code like ours, and Axitra
 handles flat layers alone. We have not run a general code of another kind, e.g.\ the

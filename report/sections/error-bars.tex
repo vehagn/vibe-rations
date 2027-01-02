@@ -19,15 +19,20 @@ Under LOH.1's free surface the error bars grow with depth, and below its interfa
 correlates with $\vs$ and $\rho$. Under water they come out about half as wide in the rock's
 top kilometre, though at a noise level where the posterior is not firm
 (\cref{sec:error-bars:loh1}). On sections of Marmousi2 and Gullfaks a window's error bars
-need a halo of about \qty{1}{km}, density's most (\cref{sec:error-bars:sections}).
+need a halo of about \qty{1}{km}, density's most (\cref{sec:error-bars:sections}). With
+offsets to \qty{16}{km} the exact error bars at points of Marmousi2 shrink by about a fifth,
+and the trade-offs stay as they are (\cref{sec:error-bars:long-offsets}).
 
 This section takes up the second half of the question in \cref{sec:hessian}, the error
 estimates. We first take the linearised posterior on the disk of \cref{sec:hessian:setup},
 and test its error bars against the inversions' actual errors and against truths drawn from
-the prior. We then take it from wells beside the disk, and under a free surface and water above
-it. Next, we read the error bars by depth under LOH.1's free surface, and under water. Lastly,
-we take local error bars on sections of Marmousi2 and Gullfaks, where the whole posterior is
-out of reach.
+the prior. We also take it from wells beside the disk, and under a free surface and water
+above it.
+
+Next, we read the error bars by depth under LOH.1's free surface, and under water. We then take
+local error bars on sections of Marmousi2 and Gullfaks, where the whole posterior is out of
+reach. Lastly, we ask what long offsets add to the error bars on Marmousi2, where we take the
+posterior exactly at chosen points.
 
 \subsection{Error bars and cross-talk on the disk}
 \label{sec:error-bars:posterior}
@@ -1660,6 +1665,156 @@ with its three halos is about a thousand products.
 The experiments' data are not in this build yet, so their figure is left out.
 \fi
 
+\FloatBarrier
+\subsection{What long offsets add to the error bars}
+\label{sec:error-bars:long-offsets}
+
+On Marmousi2 in 2D, at the true model, offsets to \qty{16}{km} narrow the error bars at nine
+points by about a fifth against offsets to \qty{4.5}{km}. They leave the trade-offs between the
+parameters as they are. What long offsets add is curvature, not decoupling. A low-rank
+approximation of 752 directions falls short of either survey's data. Its error bars come out
+2--10 times too wide, and it puts the long offsets' gain at a few per cent.
+
+The question comes from the long-offset survey of \cref{sec:benchmarks:long-offset}. From a
+start smoothed over \qty{1}{km} its far offsets led L-BFGS astray, as their first arrivals lie
+more than half a period off. At the true model nothing is a cycle off, so the Gauss--Newton
+Hessian there says what the data hold. We ask whether offsets to \qty{16}{km} narrow the error
+bars beyond what \qty{4.5}{km} gives. We also ask whether they loosen the coupling of the
+parameters, which on the disk depended on the survey (\cref{sec:hessian:transmission}).
+
+\paragraph{The section and its survey.} The survey is that of
+\cref{sec:benchmarks:long-offset}, cut to 2D. It has $681 \times 141$ nodes at \qty{25}{m},
+nine explosions \qty{2}{km} apart in the water, and 641 receivers of $v_x$ and $v_z$ on the
+seafloor's first solid nodes. The source is a \qty{1.2}{Hz} Ricker wavelet, and the record
+lasts \qty{14}{s}, as a diving S wave needs about \qty{12}{s} to cross \qty{16}{km}. The survey
+with every offset keeps them all. The near survey mutes whole traces beyond \qty{4.5}{km},
+tapered over \qty{350}{m}.
+
+The unknowns are $\vp$, $\vs$, and $\rho$, relative, at the \num{68145} nodes below
+\qty{500}{m} outside the absorbing layers, \num{204435} in all. Unlike on the disk, the misfit
+is plain L2, with one absolute noise for both surveys. That noise is a fraction $\eta$ of the
+whole survey's clean rms, so the far traces only add data. The weight $\sigma^2 c$ is then 2.59
+at $\eta = \qty{100}{\percent}$ and 28.8 at \qty{30}{\percent}. The prior is that of
+\cref{sec:error-bars:sections}, with $\sigma = 0.1$ and a Gaussian smoothing of \qty{250}{m}.
+
+\paragraph{Three steps.} We first take the Gauss--Newton blocks between the three parameters'
+bumps at nine points, for three products a point. The points lie at $x = 4.5$, 8.5, and
+\qty{12.5}{km}, at depths of 750, 1500, and \qty{2500}{m}. We then form a randomised Nystr\"om
+approximation $\hat{\tens{A}}$ of each survey's $\tens{A} = \tens{L}\T \tens{G} \tens{L}$ from
+768 products, drawn from one seed for both, and keep 752 eigenpairs. Lastly, we take the
+posterior at the nine points exactly, at \qty{100}{\percent} and \qty{30}{\percent} noise.
+
+The posterior variance of a parameter at a point is $\sigma^2 \vect b\T \vect x$, where
+$\vect b = \tens{L}\T \vect e$ for its unit vector $\vect e$, and $\vect x$ solves
+\begin{equation}
+  \label{eq:error-bars:point}
+  \left(\tens{I} + \sigma^2 c\, \tens{A}\right) \vect x = \vect b .
+\end{equation}
+We solve it by conjugate gradients on exact products, preconditioned by
+$(\tens{I} + \sigma^2 c\, \hat{\tens{A}})^{-1}$. At every step Gauss's quadrature bounds the
+variance from below \citep{hestenes1952,strakos2002,strakos2005}, and the Gauss--Radau rule
+bounds it from above \citep{meurant2013,meurant2019}. A solve stops when the gap is
+\qty{1}{\percent} of the lower bound. The three parameters of both surveys are solved for at
+once, which gives the correlations at the point as well.
+
+\paragraph{Curvature.} The blocks show how much curvature the long offsets add. With every
+offset a block's diagonal is 1.1--3.1 times the near offsets', with medians of 2.1 for $\vp$
+and 1.5 for $\vs$ and $\rho$. It grows least at the deepest point in the west, 1.1--1.2 times.
+The normalised couplings move by 0.06 at most, and that of $\vp$ and $\rho$ weakens at eight
+points of nine.
+
+The spectra agree. Every offset's eigenvalues are 1.57 times the near offsets' at rank 1,
+1.8--1.9 times from rank 30 to 200, and 1.65 times from 400 to 752. The last kept eigenvalue
+$\mu_{752}$ is 3.90 with every offset and 2.35 near, which makes
+$\lambda_{752} = \sigma^2 c\, \mu_{752}$ 112 and 68 at \qty{30}{\percent} noise, and 10.1 and
+6.1 at \qty{100}{\percent}. So the data outweigh the prior along every kept direction, at both
+levels. Both surveys are \emph{rank-limited}, meaning that the approximation runs out of rank
+before the data run out of directions.
+
+The approximation's error bars are therefore set by its rank, not by the data. With 176
+directions they were the same at 10, 30, and \qty{100}{\percent} noise, and 752 made them three
+to four times narrower again. Extrapolated, the spectra put the directions where the data
+outweigh the prior at \numrange{1200}{2400} at \qty{100}{\percent} noise and
+\numrange{2200}{8000} at \qty{30}{\percent}.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    & & \multicolumn{2}{c}{Over the prior's} & & \multicolumn{2}{c}{Approximation over exact} \\
+    \cmidrule(lr){3-4}\cmidrule(l){6-7}
+    Depth & & Every offset & Near & Every over near & Every offset & Near \\
+    \midrule
+    \qty{750}{m} & $\vp$ & 0.013--0.017 & 0.016--0.024 & 0.71--0.78 & 6.2--7.6 & 5.1--6.2 \\
+    & $\vs$ & 0.008--0.015 & 0.010--0.018 & 0.79--0.83 & 6.4--7.7 & 5.2--6.2 \\
+    & $\rho$ & 0.029--0.051 & 0.036--0.069 & 0.74--0.82 & 8.8--9.2 & 6.9--7.2 \\
+    \addlinespace
+    \qty{1500}{m} & $\vp$ & 0.018--0.023 & 0.023--0.029 & 0.74--0.83 & 6.1--6.6 & 5.3--5.5 \\
+    & $\vs$ & 0.014--0.017 & 0.019--0.021 & 0.74--0.78 & 6.3--7.3 & 5.1--5.8 \\
+    & $\rho$ & 0.057--0.085 & 0.075--0.118 & 0.72--0.77 & 8.7--10.2 & 6.4--7.9 \\
+    \addlinespace
+    \qty{2500}{m} & $\vp$ & 0.042--0.060 & 0.050--0.069 & 0.84--0.90 & 5.2--5.4 & 4.3--4.7 \\
+    & $\vs$ & 0.026--0.041 & 0.031--0.050 & 0.74--0.84 & 5.6--6.2 & 5.0--5.2 \\
+    & $\rho$ & 0.046--0.058 & 0.061--0.072 & 0.75--0.80 & 7.5--8.7 & 5.8--7.1 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Exact error bars at nine points of Marmousi2's section at the true model, at
+    \qty{30}{\percent} noise, with every offset to \qty{16}{km} and with the near ones to
+    \qty{4.5}{km}. Each cell is the range over the three points at that depth. The first two
+    columns give the posterior's standard deviation over the prior's, and the third the ratio
+    of the two surveys' exact error bars. The last two give the low-rank approximation's error
+    bar over the exact one. From the research log's entry of \mbox{2026-12-28}, which says how
+    to reproduce them with \code{just long-offset-posterior}.}
+  \label{tab:error-bars:long-offsets}
+\end{table}
+
+\paragraph{Exact error bars.} The exact error bars are 2--10 times narrower than the
+approximation's (\cref{tab:error-bars:long-offsets}). Every solve converged, its bounds within
+\qtyrange{0.63}{1.0}{\percent} of each other, in 10--13 steps at \qty{100}{\percent} noise and
+30--44 at \qty{30}{\percent}. At \qty{100}{\percent} the approximation's error bars are
+2.3--3.3 times the exact ones with every offset and 2.0--2.6 times near, and at
+\qty{30}{\percent} 5.2--10.2 and 4.3--7.9 times. The survey with every offset is overstated
+more, as more of its curvature lies past rank 752.
+
+From \qty{100}{\percent} to \qty{30}{\percent} noise the exact error bars shrink 2.2--3.1
+times. Error bars that the data alone set would shrink $\sqrt{28.8 / 2.59} = 3.3$ times, so the
+prior still has a say at these points.
+
+\paragraph{What the long offsets add.} Long offsets narrow the exact error bars by about a
+fifth. With every offset they are 0.71--0.91 of the near ones'. Their means are 0.80, 0.79, and
+0.76 for $\vp$, $\vs$, and $\rho$ at \qty{30}{\percent} noise, and 0.80, 0.79, and 0.78 at
+\qty{100}{\percent}. Error bars set by 1.6--1.9 times the curvature alone would be 0.73--0.79
+of the near ones', and they are, except for $\vp$ at \qty{2.5}{km}. Whether an inversion can
+reach that curvature from a start is the question of cycle skipping
+(\cref{sec:benchmarks:cycle-skipping}), not of the Hessian.
+
+The approximation put that ratio at 0.82--1.09, with means of 0.93--0.98, and some of its error
+bars were wider with the long offsets. That is its rank, not the data.
+
+\paragraph{Correlations.} The correlations hardly move with the long offsets. No exact
+correlation moves by more than 0.053, and most move by 0.01--0.03. The correlation of $\vp$ and
+$\rho$ lies between $-0.39$ and $-0.52$ at \qty{750}{m}, and between $-0.15$ and $-0.29$ at
+\qty{1.5}{km}. That of $\vp$ and $\vs$ is $-0.13$ to $+0.39$, positive at \qty{2.5}{km}. The
+deep correlations strengthen as the noise falls, and the shallow ones hardly change.
+
+The approximation misses some of them. The correlation of $\vs$ and $\rho$ is $+0.07$ to
+$+0.15$ in the top \qty{1.5}{km}. At \qty{2.5}{km} it is $-0.22$, $-0.20$, and $-0.38$ at
+\qty{30}{\percent} noise with every offset, where the approximation has $+0.05$, $-0.01$, and
+$-0.14$. The approximation's correlation of $\vp$ and $\rho$ is off by up to 0.15.
+
+\paragraph{The cost.} The approximations took 768 products a survey. The exact solves took
+\num{2648} products in 18 units, one for each point and noise level, and 60.8 hours summed over
+the units. A point cost about 70 products at \qty{100}{\percent} noise and 220 at
+\qty{30}{\percent}. A product took \qtyrange{66}{79}{s} on a GTX 1080 and
+\qtyrange{210}{270}{s} on six CPU threads. The work ran in units shared across two cards and a
+CPU over four days.
+
+\paragraph{What to quote.} A low-rank posterior short of its data should not be used to compare
+surveys. Here it put the long offsets' gain at a few per cent, where it is a fifth, and it
+missed the deep correlation of $\vs$ and $\rho$. With such a posterior we therefore quote
+$\lambda$ at the last kept direction. Where that is large, we take the error bars at chosen
+points by conjugate gradients instead.
+
 \subsection{What this does not settle}
 \label{sec:error-bars:open}
 
@@ -1679,8 +1834,12 @@ suggests. Lastly, we have not tested contrasts from five up to the thirteen of
 
 The error bars of \cref{sec:error-bars:posterior} rest on a prior, a noise level, and a
 linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
-Gullfaks, only local estimates are affordable. LOH.1 says a window needs a halo of about two
-correlation lengths, and Marmousi2 and Gullfaks agree
-(\cref{tab:error-bars:local,tab:error-bars:sections}). All three were taken at the true model,
-where the second-order part vanishes. Away from it, a free
-surface's surface waves may make that part matter more than on the disk.
+Gullfaks, only local estimates and exact error bars at chosen points are affordable. A low-rank
+approximation of Marmousi2's whole posterior falls short of its data at 752 directions
+(\cref{sec:error-bars:long-offsets}). LOH.1 says a window needs a halo of about two correlation lengths, and
+Marmousi2 and Gullfaks agree (\cref{tab:error-bars:local,tab:error-bars:sections}).
+
+The posteriors on LOH.1, Marmousi2, and Gullfaks were all taken at the true model, where the
+second-order part vanishes. Away from it, a free surface's surface waves may make that part
+matter more than on the disk. Away from it, too, Marmousi2's far offsets are a cycle off, and
+we have not taken their posterior there, nor under other priors or in 3D.
