@@ -672,6 +672,87 @@ fn fixed_fluids_hold_the_water() {
     m.validate().unwrap();
 }
 
+/// `fixed_under_fluids` holds every parameter at each solid node with a fluid node of its
+/// column within that distance above it, a node exactly that far up included: under a
+/// water layer, the first rows of rock; under a fluid sphere, the rock below it column by
+/// column. The fluids themselves follow `fixed_fluids` as before, and a distance that
+/// isn't positive is refused.
+#[test]
+fn fixed_under_fluids_hold_the_rock_under_them() {
+    let water = "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0";
+    let parameters = r#"parameters = ["vs", "vp", "rho"]"#;
+    let cfg = survey(water, &format!("{parameters}\nfixed_under_fluids = 20.0"));
+    let inv = setup(&cfg).unwrap();
+    let interior = 8 * 8 * 10;
+    let fluid = 8 * 8 * 3; // z = 0, 10, 20 m
+    let under = 8 * 8 * 2; // z = 30 and 40 m, 10 and 20 m under the water's last nodes
+    assert_eq!(
+        inv.unknowns(),
+        (interior - fluid - under) + 2 * (interior - under)
+    );
+    let both = format!("{parameters}\nfixed_fluids = true\nfixed_under_fluids = 20.0");
+    assert_eq!(
+        setup(&survey(water, &both)).unwrap().unknowns(),
+        3 * (interior - fluid - under)
+    );
+    // Pushed hard, the held rows stay as they start and the rock below them moves.
+    let mut x = vec![0.5; inv.unknowns()];
+    inv.unknowns.project(&inv.model, &mut x);
+    let m = inv.unknowns.model_at(&inv.model, &x);
+    let s = start(&cfg);
+    let held = 16 * 16 * 3..16 * 16 * 5;
+    assert_eq!(m.vp[held.clone()], s.vp[held.clone()]);
+    assert_eq!(m.vs[held.clone()], s.vs[held.clone()]);
+    assert_eq!(m.rho[held.clone()], s.rho[held]);
+    let below = 16 * 16 * 5..;
+    assert!(
+        m.vp[below.clone()]
+            .iter()
+            .zip(&s.vp[below])
+            .any(|(a, b)| a != b)
+    );
+    m.validate().unwrap();
+
+    // A fluid sphere in rock: each column holds what lies within 20 m under its fluid.
+    let sphere = "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0\n\
+                  [[model.sphere]]\ncenter = [60.0, 100.0, 40.0]\nradius = 15.0\n\
+                  vp = 1500.0\nvs = 0.0\nrho = 1000.0";
+    let cfg = survey(sphere, &both);
+    let inv = setup(&cfg).unwrap();
+    let s = start(&cfg);
+    let g = s.grid;
+    let fluid = |i, j, k| s.vs[g.interior_idx(i, j, k)] == 0.0;
+    let mut expected = Vec::new();
+    let mut held = 0;
+    for k in 0..10 {
+        for j in 4..12 {
+            for i in 4..12 {
+                if fluid(i, j, k) {
+                    continue;
+                }
+                if (k.saturating_sub(2)..k).any(|above| fluid(i, j, above)) {
+                    held += 1;
+                } else {
+                    expected.push(g.interior_idx(i, j, k));
+                }
+            }
+        }
+    }
+    assert!(held > 0 && expected.len() + held < interior, "{held}");
+    for (p, nodes) in &inv.unknowns.free {
+        assert_eq!(nodes, &expected, "{}", p.name());
+    }
+
+    let refused = setup(&survey(SOLID, "fixed_under_fluids = 0.0"))
+        .err()
+        .unwrap();
+    assert!(
+        refused.to_string().contains("fixed_under_fluids"),
+        "{refused}"
+    );
+}
+
 /// `source_taper` multiplies each unknown's preconditioner by sin²(π d / 2r) within r of
 /// the source, d the node's distance from it: nothing at the source's own node, the
 /// preconditioner as it was from r out. Without other factors the preconditioner is the

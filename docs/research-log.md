@@ -11564,6 +11564,210 @@ the study's doc says. Then run `points` (the blocks), `assemble` (the approximat
 posterior), `lowrank` (minutes and about 10 GiB a survey) and `cg` (hours a unit, units shared
 as the products'). The units ran with c0397d5 to 706e1bc, all of which give the same bits.
 
+## 2026-12-29 — GO_3D_OBS: the third inversion, time shifts before L2
+
+**Question.** The second run (2026-12-27) moved the shallow $v_p$ towards the truth and the
+deep $v_p$ away from it, and one node under the seabed set its steps. Does a first stage on the
+first arrivals' traveltimes, the remedy that worked on the long-offset Marmousi2 survey
+(2026-12-13), move $v_p$ the right way below 1 km, and can L2 follow from there?
+
+**Method.** `examples/go_3d_obs/elastic-shift.toml`: `elastic.toml`'s inversion (water held,
+the update tapered within 1 km of each OBS, $v_p$ and $v_s$ free) in two stages, ten iterations
+of `misfit = "traveltime"` with `max_shift = 0.9` s, then ten of L2 on the whole record. The
+first stage sees only a window round each OBS's first arrivals. `examples/go_3d_obs/windows.py`
+makes them: it picks the onset in the observed traces and in the start's (the first sample
+whose envelope reaches $10^{-3}$ of the trace's largest), takes the later of the two plus 2 s,
+and writes the upper hull of those times along offset as at most four lines a gather, mutes
+with a taper of a period (1.25 s). On main at 1dc5d63 with c6d6cfa, as the second run; the
+cards' tests passed on both machines first (13 on gauss, 6 on noether); then the start's shots
+on gauss's card (31 min), the windows, and the inversion on both cards. The model was set
+against the truth by depth after the first stage and at the end (`compare_depth.py`).
+
+**Results.** *The windows*: 115 mutes for the 29 OBS, ending a median 2.4–3.1 s after the later
+onset by gather. The start's first arrivals were early by a median 0.24 s (0.22–0.38 s in each
+band of offset beyond 10 km, none within it), and 5.0% of the 24,824 traces were more than
+`max_shift` off (15.9% at 10–20 km offset, none beyond 120 km), where the shift saturates and
+gives no gradient. *Time and memory*: 28.8 hours (1,729 min), a gradient round 4,540–4,660 s as
+in the second run, every step taken whole at its first trial. The inversion's plan came to 7.26
+GiB against the second run's 5.13: a misfit with mutes holds a muted copy of the observed
+traces (`Misfit::held_bytes`), 2.13 GiB here. *Misfit*: the time shifts fell to 78.6, 61.9,
+58.0, 51.4, 48.4, 43.5, 40.4, 38.9, 37.2 and 35.7% of their start, `largest_change` 0.017–0.111
+(over 0.1 only in the fourth and tenth). The L2 stage began at 96.1% of the L2 misfit the first
+two runs started from, and fell to 99.5, 96.5, 94.0, 91.8, 90.4, 89.6, 89.1, 88.7, 88.3 and
+87.9% of its own start: 84.4% of theirs, where the second run reached 82.4% and the first
+73.5%. By depth below the seabed (ratios of the error to the start's, cosines of the update
+with the true one):
+
+| Below the seabed | $v_p$ start | run 2 | after the shifts | cosine | end | cosine |
+|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.970 | 0.993 | +0.20 | 0.972 | +0.35 |
+| 250–500 m | 0.438 | 0.961 | 0.961 | +0.62 | 0.931 | +0.73 |
+| 500–1000 m | 0.344 | 0.974 | 0.876 | +0.72 | 0.855 | +0.76 |
+| 1000–2000 m | 0.180 | 1.031 | 0.705 | +0.71 | 0.707 | +0.70 |
+| 2000–4000 m | 0.083 | 1.045 | 1.412 | +0.08 | 1.468 | +0.09 |
+| 4000–8000 m | 0.055 | 1.186 | 1.345 | −0.01 | 1.340 | −0.03 |
+| 8–16 km | 0.045 | 1.128 | 1.824 | −0.06 | 1.763 | −0.06 |
+| 16 km on | 0.024 | 1.234 | 1.847 | 0.00 | 1.730 | 0.00 |
+| All rock | 0.106 | 1.006 | 1.067 | +0.13 | 1.046 | +0.15 |
+
+| Below the seabed | $v_s$ start | run 2 | after the shifts | cosine | end | cosine |
+|---|---|---|---|---|---|---|
+| 0–250 m | 1.277 | 0.997 | 1.013 | −0.19 | 1.012 | −0.18 |
+| 250–500 m | 0.977 | 0.996 | 1.027 | −0.21 | 1.028 | −0.19 |
+| 500–1000 m | 0.727 | 0.989 | 1.073 | −0.40 | 1.069 | −0.33 |
+| 1000–2000 m | 0.312 | 0.951 | 1.095 | −0.25 | 1.063 | −0.17 |
+| 2000–4000 m | 0.127 | 1.017 | 1.041 | +0.13 | 1.042 | +0.08 |
+| 4000–8000 m | 0.068 | 1.070 | 1.201 | −0.27 | 1.226 | −0.27 |
+| 8–16 km | 0.059 | 0.987 | 1.042 | +0.04 | 1.031 | +0.06 |
+| 16 km on | 0.028 | 1.079 | 1.186 | −0.06 | 1.175 | −0.07 |
+| All rock | 0.209 | 0.993 | 1.044 | −0.13 | 1.040 | −0.12 |
+
+*The time shifts move the shallow $v_p$ the right way, and further down than any run before*:
+12% closer to the truth at 0.5–1 km and 30% closer at 1–2 km, cosines +0.72 and +0.71, where
+the second run's $v_p$ went the wrong way from 1 km down. Its largest change, a patch 1.1 km
+under the seabed at 123 km, 1.15 km from an OBS, went from 4095 to 2853 m/s, past the truth's
+3180. *Below 2 km they move $v_p$ a long way with no relation to the truth* (cosines −0.06 to
++0.08), and its error grows by 35–85%. *They turn $v_s$ away in six bands of eight* (cosines
+down to −0.40); its largest change, a patch 700 m under the seabed at 163.5 km, rose by 29%
+where the truth is 0.6 of the start. With $v_p$ falling and $v_s$ rising, 29,825 nodes of the
+rock were at $\lambda = 0$ after the first stage, a median 2.95 km under the seabed, where the
+start had none (its smallest $v_p/v_s$ 1.669) and the second run's end 23. *L2 then gains a
+little in the top kilometre and finds the second run's node again.* It moved 27.8% of the
+rock's nodes by more than 1% in $v_p$ and 33.6% in $v_s$ but only 0.2% and 0.9% by more than
+5%, and left the first stage's patches nearly where they were ($v_p$ at 123 km 2957 m/s, $v_s$
+at 163.5 km 3071). From its second iteration `largest_change` was 0.116, 0.132, 0.124, 0.134,
+0.155, 0.183, 0.199, 0.248 and 0.330, the cap taken by a node falling towards zero: the same
+node as in the second run, 50 m under the seabed at 156.55 km, 2.45 km from an OBS, whose $v_p$
+ended at 766 m/s (the truth 2084, the second run 743) and $v_s$ at 542 (the truth 665, the
+second run 525). Its other large changes are on the same first row of rock, 1.2–2.5 km from an
+OBS (154.2, 156.95, 168.55 and 168.85 km), all falling towards a soft truth and some past it,
+and at 85.4 km, where the first stage had brought $v_p$ from 3761 to 2730 m/s (the truth 2410)
+and L2 took it to 4556 (the second run 5054). At the end 5,878 nodes were at $\lambda = 0$ and
+76,880 had $v_p/v_s$ under 1.5.
+
+**Decision.** A first stage on the first arrivals' traveltimes is the first thing that has
+moved $v_p$ the right way below 1 km under this seabed (to 2 km), but run as it was it is not a
+start L2 can follow: it spoils $v_s$ and the deep $v_p$ on the way, and L2 after it fails as
+the second run did, at the first row of rock under the seabed. Most likely, from what the data
+hold: the first arrivals at the shots, in the water, are P waves, whose traveltimes $v_s$
+barely changes, so $v_s$ takes only cross-talk from them; and the first row of rock, about
+twice too fast in the start where the truth's sediments are soft, is where L2 puts its largest
+steps, as it did in the second run. Why the deep $v_p$ moves so far is not traced. Not tested:
+time shifts in $v_p$ alone, $v_s$ held; and an L2 stage after them that holds or smooths the
+first rows under the seabed. Which comes next is the maintainer's choice.
+
+**Reproduce.** On gauss's and noether's cards, from the repository's root, with the observed
+traces of `examples/go_3d_obs/elastic-true.toml` in `out/go_3d_obs/elastic-observed` (`run
+--shots`), as for the earlier runs:
+`vibe-rations run --shots --gpu examples/go_3d_obs/elastic-shift.toml --out out/go_3d_obs/elastic-start`;
+`python3 -I examples/go_3d_obs/windows.py out/go_3d_obs/elastic-observed out/go_3d_obs/elastic-start examples/go_3d_obs/elastic-shift.toml examples/go_3d_obs/elastic-shift-windowed.toml`;
+`vibe-rations invert --gpu --worker "ssh noether vibe-rations worker --gpu" examples/go_3d_obs/elastic-shift-windowed.toml`;
+then `examples/go_3d_obs/compare_depth.py` on `out/go_3d_obs/elastic-shift`, as before.
+
+## 2027-01-02 — GO_3D_OBS: the fourth inversion, $v_p$'s time shifts, then L2 held under the seabed
+
+**Question.** In the third run (2026-12-29) the first arrivals' time shifts moved $v_p$ the
+right way down to 2 km under the seabed, but spoiled $v_s$ and the deep $v_p$, and L2 after them
+again put every step's cap on one node of the first row of rock. With $v_s$ held during the time
+shifts, and the first rows of rock under the seabed held during L2, does each stage keep what it
+gains?
+
+**Method.** Two inversions, each from the model the one before left. First,
+`examples/go_3d_obs/elastic-shift-vp.toml`: the third run's first stage (ten iterations of
+`misfit = "traveltime"`, `max_shift = 0.9` s, in the same 115 windows, which `windows.py` made
+again from the third run's start shots), with `parameters = ["vp"]`. Then
+`examples/go_3d_obs/elastic-l2-held.toml`: ten iterations of L2 on the whole record in $v_p$
+and $v_s$, with the water held and the update tapered within 1 km of each OBS as before, and the
+first 250 m of rock under the seabed held too: five rows of the 50 m grid. A new setting does
+that: `[inversion] fixed_under_fluids = 250.0` holds every parameter at a solid node with a fluid
+node of its column no further than 250 m above it. The build was the branch at bfb7feb, whose
+src is main's with that setting added. The card tests passed on both machines first (13 on
+gauss, 6 on noether). Both inversions ran on both cards, noether's as a worker, and
+`compare_depth.py` set each result against the truth by depth.
+
+**Results.** *Time and memory*: the time shifts took 1,003 min (their plan 7.04 GiB), and L2
+took 850 min (5.13 GiB). Every step was whole at its first trial, but for the time shifts'
+ninth: a step of 0.06 after four trials. *Unknowns*: 1,728,513 in the time shifts, $v_p$
+alone. L2 had 3,422,416: the third run's 3,457,026 less the 17,305 nodes of the first 250 m of
+rock, in $v_p$ and in $v_s$. None of those nodes changed. *Misfit*: the time shifts started
+where the third run's had (916.8) and fell to 78.9, 62.1, 58.1, 49.8, 47.6, 44.9, 42.0, 41.0,
+40.9 and 40.4% of their start (the third run: 35.7%), with `largest_change` 0.005–0.110. L2
+started at 19.56, 94.0% of the 20.81 the first two runs started from (the third run's L2:
+96.1%). It fell to 98.7, 93.3, 88.6, 84.4, 81.4, 78.5, 76.1, 74.1, 72.0 and 70.2% of its own
+start: 66.0% of the shared start, the lowest of the four runs (the first 73.5%, whose water
+moved; the second 82.4%; the third 84.4%). Its `largest_change` was 0.020 at the first
+iteration, then 0.102–0.184. By depth below the seabed, the ratio of the error to the smoothed
+start's error, and the cosine of the update with the true one ("L2 alone" is against the time
+shifts' model):
+
+| Below the seabed | $v_p$ start | run 3's end | after the shifts | cosine | end | cosine | L2 alone | cosine |
+|---|---|---|---|---|---|---|---|---|
+| 0–250 m | 0.614 | 0.972 | 0.994 | +0.20 | 0.994 | +0.20 | held | |
+| 250–500 m | 0.438 | 0.931 | 0.962 | +0.65 | 0.850 | +0.70 | 0.883 | +0.59 |
+| 500–1000 m | 0.344 | 0.855 | 0.882 | +0.74 | 0.834 | +0.70 | 0.946 | +0.33 |
+| 1000–2000 m | 0.180 | 0.707 | 0.728 | +0.71 | 0.799 | +0.59 | 1.097 | −0.19 |
+| 2000–4000 m | 0.083 | 1.468 | 1.301 | +0.10 | 1.530 | +0.11 | 1.176 | −0.29 |
+| 4000–8000 m | 0.055 | 1.340 | 1.337 | −0.12 | 1.319 | 0.00 | 0.987 | +0.31 |
+| 8–16 km | 0.045 | 1.763 | 1.461 | −0.02 | 1.285 | +0.15 | 0.880 | +0.46 |
+| 16 km on | 0.024 | 1.730 | 1.629 | +0.01 | 1.694 | +0.07 | 1.040 | +0.40 |
+| All rock | 0.106 | 1.046 | 1.023 | +0.14 | 1.007 | +0.20 | 0.984 | +0.21 |
+
+| Below the seabed | $v_s$ start | run 3's end | end (L2 alone) | cosine |
+|---|---|---|---|---|
+| 0–250 m | 1.277 | 1.012 | held | |
+| 250–500 m | 0.977 | 1.028 | 1.009 | +0.02 |
+| 500–1000 m | 0.727 | 1.069 | 1.000 | +0.18 |
+| 1000–2000 m | 0.312 | 1.063 | 0.983 | +0.23 |
+| 2000–4000 m | 0.127 | 1.042 | 1.203 | −0.08 |
+| 4000–8000 m | 0.068 | 1.226 | 1.364 | 0.00 |
+| 8–16 km | 0.059 | 1.031 | 1.281 | −0.01 |
+| 16 km on | 0.028 | 1.175 | 1.590 | −0.03 |
+| All rock | 0.209 | 1.040 | 1.027 | +0.05 |
+
+*With $v_s$ held, the time shifts gain as much in the top 2 km and spoil less below.* $v_p$
+0.5–2 km under the seabed is within 0.02 of the third run's first stage (0.882 and 0.728 against
+0.876 and 0.705). Below 2 km $v_p$ is still worse than the start, but less so (1.30–1.63
+against 1.41–1.85), and over all the rock it ends at 1.023 against 1.067. Only 894 nodes were at
+$\lambda = 0$ after them, against 29,825. Their largest change is the third run's patch again,
+1 km under the seabed at 123 km: 4046 m/s went to 3125, just past the truth's 3169 (the third
+run: 2853). The misfit ends 4.7 points higher than with $v_s$ free.
+*With the first 250 m held, no node runs through the truth, but L2's largest steps move to the
+next rows down at the same place.* Its largest change in $v_p$ is a patch 250–300 m under the
+seabed at 156.6–156.75 km, just below the second and third runs' node at 156.55 km, 2.3–2.4 km
+from an OBS. $v_p$ there went from 4296 to 2615 m/s, the truth 2475. In $v_s$ it is a patch
+250–350 m down at 157.5–157.6 km, 1.5 km from that OBS: 2469 went to 901, past the truth's 1172.
+Where the second and third runs' node fell to 0.36 of the truth, these stop near it, and
+`largest_change` stayed at 0.184 or below (the third run's L2 rose to 0.330). Its other large changes in $v_p$ are falls 600–650 m under the seabed within 0.71
+km of an OBS (153.1, 158.8 and 165.05 km; two end within 3% of the truth, one 16% below it), and a
+rise at 85.4 km, 250 m down, from 3524 to 4459 m/s, where the truth is 2907. The second and third
+runs' L2 raised $v_p$ there too. In $v_s$, 84.5 km rose 54% where the truth is 12% above the start.
+*Against the time shifts' model, L2 moved $v_p$ the right way at 250–1000 m and below 4 km*
+(cosines +0.31 to +0.46 there), taking back part of the time shifts' damage at depth. But it gave
+back part of their gain at 1–4 km (1.097 and 1.176, cosines −0.19 and −0.29). It moved $v_s$ a little the right way at 0.5–2 km
+and the wrong way below 2 km. 13,363 nodes' $v_s$ changed by more than 20%, and 16,678 nodes of
+the rock ended at $\lambda = 0$ (the third run's end: 5,878). *Over all the rock neither
+parameter beats the smoothed start*: $v_p$ ends at 1.007 and $v_s$ at 1.027. $v_p$ at 250–1000 m
+(0.850 and 0.834) is the best of any run, and at 1–2 km (0.799) second to the third run (0.707).
+
+**Decision.** Both holds did what they were for. Holding $v_s$ during the time shifts keeps
+their gain in $v_p$ and removes most of their damage, as the third run's entry expected. Holding
+the first rows under the seabed stops a single node collapsing. L2 then reaches a lower misfit
+than any run so far, but still doesn't leave a better model overall. Why it still worsens $v_s$
+and the $v_p$ at 1–4 km is not traced: its largest steps stay in patches 250–650 m under the
+seabed within 2.5 km of an OBS. The rise at 85 km, in the second and third runs too, is not
+traced either. Not tested: L2 in $v_p$ alone
+after the time shifts, $v_s$ held throughout; a longer traveltime stage before L2; lower
+frequencies first. Which comes next is the maintainer's choice.
+
+**Reproduce.** On gauss's and noether's cards, from the repository's root, with the observed
+traces in `out/go_3d_obs/elastic-observed` and the third run's start shots in
+`out/go_3d_obs/elastic-start` (both `run --shots`, as before):
+`python3 -I examples/go_3d_obs/windows.py out/go_3d_obs/elastic-observed out/go_3d_obs/elastic-start examples/go_3d_obs/elastic-shift-vp.toml examples/go_3d_obs/elastic-shift-vp-windowed.toml`;
+`vibe-rations invert --gpu --worker "ssh noether vibe-rations worker --gpu" examples/go_3d_obs/elastic-shift-vp-windowed.toml`;
+`vibe-rations invert --gpu --worker "ssh noether vibe-rations worker --gpu" examples/go_3d_obs/elastic-l2-held.toml`;
+then `examples/go_3d_obs/compare_depth.py` on `out/go_3d_obs/elastic-shift-vp` and
+`out/go_3d_obs/elastic-l2-held`, as before.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

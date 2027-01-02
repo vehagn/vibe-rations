@@ -924,6 +924,12 @@ pub struct InversionConfig {
     /// density are known, however deep its bottom lies. Off, only vs is held there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed_fluids: bool,
+    /// Hold the model fixed within this many metres under the start's fluids: at each solid
+    /// node with a fluid node of its column (the same x and y) no further than this above it,
+    /// e.g. the first rows of rock under the seabed, however deep it lies. Data recorded in
+    /// water change most there, and a single node can otherwise take every step's largest
+    /// change, which `max_step` then caps for the whole model.
+    pub fixed_under_fluids: Option<f64>,
     /// Taper the update to nothing at each source over this many metres: the preconditioner
     /// takes a factor sin²(π d / 2r) at a distance d < r from a source (several sources
     /// within reach, the product of theirs), a change of variables as `scale`'s factors
