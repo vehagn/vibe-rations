@@ -82,6 +82,14 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
   this pressure data the first arrivals are P waves, so most likely **a traveltime stage that
   frees $v_s$ gives it only cross-talk**: hold it there next (not yet tried). A misfit with
   mutes holds a muted copy of the observed traces, 2.13 GiB more here (7.26 GiB planned).
+  **The fourth, with both held** (the log's "GO_3D_OBS: the fourth inversion, $v_p$'s time
+  shifts, then L2 held under the seabed", 2027-01-02; `elastic-shift-vp.toml`, then
+  `elastic-l2-held.toml` with `fixed_under_fluids = 250.0`): with $v_s$ held the time shifts
+  kept their gain in $v_p$ down to 2 km and spoiled the deep $v_p$ less (894 nodes at
+  $\lambda = 0$, not 29,825). With the first five rows of rock held, no node fell to a third of
+  the truth as before, but **L2's largest steps moved to the next rows down at the same place**, and it still
+  worsened $v_s$ and the $v_p$ at 1–4 km. So a hold under the seabed stops a collapse there, but it
+  doesn't keep L2's steps out of the shallow rock near the OBS.
 
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
