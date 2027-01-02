@@ -615,3 +615,68 @@ what = """A test target, `long_offset_posterior` (studies/long_offset_posterior.
 and the library and every other target are built as they were."""
 checked = """With the src entry of the same day: the same experiments and checks, the same result. \
 The new target's check, conjugate_gradients_bound_the_posterior_from_both_sides, passed."""
+
+[[change]]
+path = "Cargo.lock"
+before = "0da67ac5f153e540ff116571c63a17ad7487ddfa"
+after = "ffbd2ba0fa941b3b921aa8bbf3ae0e0e8d31d637"
+commit = "20dcf5c5877a64a1723b3c7cafdecd52d508e1a3"
+what = """Renovate's first updates of the crates: anyhow 1.0.106, clap 4.6.10, serde 1.0.230, \
+serde_json 1.0.158, toml 1.2.3, toml_edit 0.25.22 and ureq 3.6.1, with the crates they bring. \
+They read the command line, the configuration and JSON, and carry the client's requests; \
+none of them takes part in a step."""
+checked = """With the src entry of the same branch: the same experiments and checks, the same \
+result."""
+
+[[change]]
+path = "Cargo.lock"
+before = "ffbd2ba0fa941b3b921aa8bbf3ae0e0e8d31d637"
+after = "668269b75c7ad1e66095ff2b44ec47de12b1a523"
+commit = "0cca3c70a564514390b4d4b08ff0f4c36e4de721"
+what = """wasm-bindgen 0.2.132, with js-sys and web-sys 0.3.109: the web crate's alone. The \
+command line's build takes none of them."""
+checked = """With the src entry of the same branch: the same experiments and checks, the same \
+result."""
+
+[[change]]
+path = "Cargo.lock"
+before = "668269b75c7ad1e66095ff2b44ec47de12b1a523"
+after = "7ec0dfbe049308eb4f8360adcc8f8d4ac923ee61"
+commit = "6e90b342bfcf662c2caa913e53ec9756d1c0d8af"
+what = """tiny_http 0.12.4 in vendor/ where it was 0.12.0 (vendor/tiny_http/VENDORED.md): the \
+run server's HTTP library, which no run computes through."""
+checked = """With the src entry of the same branch: the same experiments and checks, the same \
+result. The server's tests (40) passed."""
+
+[[change]]
+path = "rust-toolchain.toml"
+before = "16b999867609bbdf6a9de66fae29f9460fc9ec8b"
+after = "f10d9192de769e313290775e8203461f6c445460"
+commit = "752855c70973f30c62583ead6700e88baba8b7a9"
+what = """Rust 1.101.0 where it was 1.99.1. A new compiler could change a result only by doing \
+a run's arithmetic in another order, which Rust does not do to floating-point numbers \
+unasked; the checks below say every bit stayed."""
+checked = """With the src entry of the same commit: the same experiments and checks, the same \
+result."""
+
+[[change]]
+path = "src"
+before = "aa9db139d5cb7fb288746288f8e917f32a446011"
+after = "056926c177b8415bdb93b23161c4c6ed9a2bdf29"
+commit = "752855c70973f30c62583ead6700e88baba8b7a9"
+what = """Clippy 1.101's one finding: a loop in src/cuda.rs that gave each axis's layers their \
+start in `profile_at` by index walks `profile_at` itself, setting the same values. Nothing \
+else in src changed."""
+checked = """On 2 Jan 2027 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+c03a7c6 (every path as after, built with Rust 1.101.0): every file was the committed one \
+byte for byte apart from provenance.json and the line of usage/explosion/memory.txt that \
+gives the machine's free memory. Against main (e2fae41) built with Rust 1.99.1, the physics \
+suite printed main's 399 lines, line for line, and the 148 command-line cases of the \
+solver-cleanup kit wrote main's 1,494 files byte for byte. The lib tests (394), the GPU \
+tests through PoCL's OpenCL (32), the command line's (20), the server's (40), \
+tests/memory.rs, the examples, the studies' checks and the web crate's tests (102) passed, \
+and `just lint` found nothing."""

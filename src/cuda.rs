@@ -730,8 +730,8 @@ impl<D: Device> GpuSolver<D> {
         // Each axis's layers: at the nodes a, b and 1/κ for every slab node, then the same
         // at the half nodes.
         let mut profile = Vec::new();
-        for axis in 0..3 {
-            gpu.args.profile_at[axis] = int(profile.len());
+        for (axis, start) in gpu.args.profile_at.iter_mut().enumerate() {
+            *start = int(profile.len());
             for at in [Stagger::Node, Stagger::Half] {
                 let p = solver.cpml()[axis].profile(at);
                 for part in [&p.a, &p.b, &p.inv_kappa] {

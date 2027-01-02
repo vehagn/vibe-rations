@@ -1,4 +1,4 @@
-use ascii::AsciiString;
+use ascii::{AsciiStr, AsciiString};
 
 use std::io::Error as IoError;
 use std::io::Result as IoResult;
@@ -109,6 +109,10 @@ impl ClientConnection {
             let (method, path, version) = {
                 let line = self.read_next_line().map_err(ReadError::ReadIoError)?;
 
+                if has_bare_cr_or_lf(&line) {
+                    return Err(ReadError::WrongRequestLine);
+                }
+
                 parse_request_line(
                     line.as_str().trim(), // TODO: remove this conversion
                 )?
@@ -123,6 +127,9 @@ impl ClientConnection {
                     if line.is_empty() {
                         break;
                     };
+                    if has_bare_cr_or_lf(&line) {
+                        return Err(ReadError::WrongHeader(version));
+                    }
                     headers.push(match FromStr::from_str(line.as_str().trim()) {
                         // TODO: remove this conversion
                         Ok(h) => h,
@@ -144,15 +151,21 @@ impl ClientConnection {
         std::mem::swap(&mut self.next_header_source, &mut data_source);
 
         // building the next reader
+        let remote_addr = match self.remote_addr.as_ref() {
+            Ok(addr) => *addr,
+            Err(e) => return Err(ReadError::ReadIoError(IoError::from(e.kind()))),
+        };
+
         let request = crate::request::new_request(
             self.secure,
             method,
             path,
             version.clone(),
             headers,
-            *self.remote_addr.as_ref().unwrap(),
+            remote_addr,
             data_source,
             writer,
+            self.source.close_flag(),
         )
         .map_err(|e| {
             use crate::request;
@@ -161,6 +174,9 @@ impl ClientConnection {
                 request::RequestCreationError::ExpectationFailed => {
                     ReadError::ExpectationFailed(version)
                 }
+                // answered with 400, then the connection is closed: we can't tell where the next
+                // request would start
+                request::RequestCreationError::InvalidFraming => ReadError::WrongHeader(version),
             }
         })?;
 
@@ -263,6 +279,13 @@ impl Iterator for ClientConnection {
             return Some(rq);
         }
     }
+}
+
+/// Returns true if a line contains a CR or LF. Lines end at CRLF, so any CR or LF left in a line
+/// is a bare one. RFC 9112 section 2.2 does not allow these inside a request line or header
+/// line, and keeping them would pass them on to the application (CVE-2026-66753).
+fn has_bare_cr_or_lf(line: &AsciiStr) -> bool {
+    line.as_bytes().iter().any(|&b| b == b'\r' || b == b'\n')
 }
 
 /// Parses a "HTTP/1.1" string.

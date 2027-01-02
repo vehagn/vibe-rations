@@ -26,9 +26,10 @@ step   1783/1783  t 2.5000 s  peak |v| 2.447e-3 m/s  200 Mcells/s  0s left
 
 ## Getting started
 
-Development happens in the dev container (`.devcontainer/`): Rust 1.99.1, `just`, and a
-cargo cache and build directory in volumes. Open the repository in VS Code or RustRover and
-reopen it in the container, or open a shell in it from the host:
+Development happens in the dev container (`.devcontainer/`): the Rust that
+`rust-toolchain.toml` pins, `just`, and a cargo cache and build directory in volumes. Open the
+repository in VS Code or RustRover and reopen it in the container, or open a shell in it from
+the host:
 
 ```bash
 just dev

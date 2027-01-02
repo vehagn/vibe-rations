@@ -52,7 +52,7 @@ opens a shell there instead.
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test or a study for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
-| `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
+| `just web-test` / `just web-e2e` | Where Node 22 or later (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
 | `just web-check` | Where Node and TypeScript are: tsc over the page's files marked `// @ts-check`, protocol.js's messages among them (`web/jsconfig.json`) | seconds |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
@@ -278,7 +278,7 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
                  once, a body declared huge and never read, one sent in chunks and never
-                 read, the machine described naming
+                 read, a request framed two ways answered once, the machine described naming
                  nobody, GPU drivers that crash or hang leaving it answering, finished
                  runs' speeds kept across a restart, requests for other
                  names or from other sites refused, a running run found near where it got
@@ -437,11 +437,11 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  Brossier et al.'s (2009) elastic long-offset inversion of the same model,
                  its scripts making the model files, the damped start from the observed
                  first breaks (`first_breaks.py`, `make_configs.py --line`) and the scores
-vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
-                 unread read out a few KiB at a time, one sent in chunks too, taken in
-                 crates.io's place
-                 (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
-                 it is from, what differs, and why a fork's fixes for two CVEs are not taken
+vendor/tiny_http/  the server's HTTP library, 0.12.4 with a body sent in chunks and left
+                 unread read to its end however long (upstream stops at 256 KiB and closes),
+                 taken in crates.io's place (`[patch.crates-io]`) and kept out of the
+                 workspace; VENDORED.md says where it is from, what differs, and what
+                 0.12.1 to 0.12.4 brought in place of the fixes it carried
 ```
 
 ## Conventions
@@ -519,8 +519,9 @@ which says why and what it cost to learn.
   (`docs/notes/project.md`, `report/README.md`).
 - **Subnormal numbers are flushed only by the program's option**, never by a library or the
   environment (`docs/notes/numerics.md`).
-- **tiny_http is vendored with fixes**; `just lint` fails if `Cargo.lock` takes it from
-  crates.io (`docs/notes/server.md`, `vendor/tiny_http/VENDORED.md`).
+- **tiny_http is vendored with a fix**; `just lint` fails if `Cargo.lock` takes it from
+  crates.io, and Renovate waits for approval on its releases (`docs/notes/server.md`,
+  `vendor/tiny_http/VENDORED.md`).
 
 ## Notes
 

@@ -10,8 +10,8 @@ All building, testing and running happens in the dev container defined in
 `/workspaces/vibe-rations`). The host has Docker (Colima) and `just`, but no Rust: never
 install a toolchain on the host. Tools the project needs go in `.devcontainer/Containerfile`.
 The one exception so far is the page's Node tests (`just web-test`, `just web-e2e`): they
-need Node 22 and Playwright, which the container hasn't got, so they run in CI, in a cloud
-container, or on a host where you choose to install those (`docs/notes/page.md`, "The
+need Node 22 or later and Playwright, which the container hasn't got, so they run in CI, in a
+cloud container, or on a host where you choose to install those (`docs/notes/page.md`, "The
 page's tests").
 
 ## Running things
@@ -47,9 +47,10 @@ host and you can read the PNGs there.
 
 ## Toolchain
 
-Rust is pinned twice and both must agree: the `FROM` line of `.devcontainer/Containerfile`
-(`rust:1.99.1-trixie`) and `rust-toolchain.toml`, which also lists the targets
-(`wasm32-unknown-unknown`, `aarch64-apple-darwin`). zig (`ZIG_VERSION`, with its Linux
+Rust is pinned four times and all must agree (`just lint` checks, and Renovate updates them
+together): the `FROM` lines of `.devcontainer/Containerfile`, `Containerfile` and
+`web/Containerfile` (`rust:<version>-trixie`) and `rust-toolchain.toml`, which also lists the
+targets (`wasm32-unknown-unknown`, `aarch64-apple-darwin`). zig (`ZIG_VERSION`, with its Linux
 wheels' `ZIG_WHEEL_SHA256`) and `CARGO_ZIGBUILD_VERSION` are pinned in
 `.devcontainer/Containerfile` for `just mac`; bump the hashes with the version (PyPI's
 `ziglang` JSON lists them). The web app adds more pins, in several files each:

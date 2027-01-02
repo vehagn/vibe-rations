@@ -10,7 +10,7 @@
 # layer of its own that only the checksums change, so a build cache keeps it, then sections a
 # few hundred kilobytes each made with the solver's `extrude`. The solver's image
 # (Containerfile) has the same stage for its page; keep the two alike.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS marmousi2
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-trixie AS marmousi2
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /src
 COPY examples/marmousi2/fetch.sh examples/marmousi2/marmousi2.sha256 examples/marmousi2/
@@ -18,10 +18,10 @@ RUN examples/marmousi2/fetch.sh
 COPY . .
 RUN examples/marmousi2/convert.sh
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-trixie AS build
 
 # Must match the wasm-bindgen crate version in web/Cargo.toml exactly.
-ARG WASM_BINDGEN_VERSION=0.2.130
+ARG WASM_BINDGEN_VERSION=0.2.132
 # For the web app's threaded build (a std rebuilt with atomics); WASM_THREADS_TOOLCHAIN in
 # web/build.sh must name the same one.
 ARG WASM_THREADS_TOOLCHAIN=nightly-2026-11-18
@@ -40,7 +40,7 @@ COPY . .
 COPY --from=marmousi2 /src/examples/marmousi2/ examples/marmousi2/
 RUN WASM_THREADS_TOOLCHAIN="${WASM_THREADS_TOOLCHAIN}" web/build.sh
 
-FROM ghcr.io/static-web-server/static-web-server:2.44.3
+FROM ghcr.io/static-web-server/static-web-server:2.44.4
 
 COPY --from=build /src/web/dist /public
 COPY web/sws.toml /etc/sws.toml

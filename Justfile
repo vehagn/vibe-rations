@@ -1,6 +1,7 @@
 # Recipes run inside the dev container, except `dev`, `in`, `serve`, `release` and the remote
 # ones (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
-# need Node 22 (and Playwright), which the dev container hasn't got: run them where those are.
+# need Node 22 or later (and Playwright), which the dev container hasn't got: run them where
+# those are.
 #
 # The container engine for `just dev` and `just in`, e.g. ENGINE=podman. Any Compose
 # implementation works, e.g. COMPOSE=docker-compose.
@@ -244,23 +245,25 @@ lint: pins
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
 
-# The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
-# for the threaded web build, static-web-server's image, and the Playwright that CI installs
-# and the docs tell you to. A mismatch builds a page that fails at run time, or a different
-# one in each place. So must the two crates' own version, which `just release` sets. And
-# tiny_http must come from vendor/: a `[patch]` that no longer matches the version asked for
-# is dropped with only a warning, and the server would lose its fixes unseen.
+# The versions pinned in several files must agree: Rust's toolchain and the images built on it,
+# the wasm-bindgen crate and CLI, the nightly for the threaded web build, static-web-server's
+# image, and the Playwright that CI installs and the docs tell you to. A mismatch builds a page
+# that fails at run time, or a different one in each place. So must the two crates' own
+# version, which `just release` sets. And tiny_http must come from vendor/: a `[patch]` that no
+# longer matches the version asked for is dropped with only a warning, and the server would
+# lose its fix unseen. Renovate updates each set together (renovate.json5).
 [private]
 pins:
     #!/usr/bin/env bash
     set -euo pipefail
     status=0
-    # <what> <regex matching a pin; the version follows its last =, @ or :> <file>...
+    # <what> <regex matching a pin; the version follows its last =, @ or :, and maybe a space
+    # and a quote> <file>...
     agree() {
       local what=$1 pattern=$2 file found all=""
       shift 2
       for file in "$@"; do
-        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:]//' | sort -u || true)
+        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:] *"?//' | sort -u || true)
         [[ -n $found ]] || { echo "$file pins no $what version" >&2; status=1; }
         all+="$found"$'\n'
       done
@@ -270,6 +273,8 @@ pins:
         status=1
       fi
     }
+    agree rust '(channel = "|docker\.io/library/rust:)[0-9][0-9.]*' \
+      rust-toolchain.toml Containerfile web/Containerfile .devcontainer/Containerfile
     agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=|wasm-bindgen@)[0-9][0-9.]*' \
       web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile \
       .github/workflows/ci.yaml
@@ -348,7 +353,7 @@ serve port="8088":
       -v "{{ justfile_directory() }}/web/dist:/public:ro" \
       -v "{{ justfile_directory() }}/web/sws.toml:/etc/sws.toml:ro" \
       -e SERVER_CONFIG_FILE=/etc/sws.toml \
-      ghcr.io/static-web-server/static-web-server:2.44.3
+      ghcr.io/static-web-server/static-web-server:2.44.4
 
 # Releases main as it is on GitHub: sets the version in both crates and commits that, then
 # makes a signed tag whose message is the release's notes, the changes since the last

@@ -1,0 +1,130 @@
+// Renovate (https://docs.renovatebot.com) proposes the dependency updates, fitted here to
+// two rules of this repository:
+//
+// - A version pinned in several files must be the same in all of them (`just lint`, the
+//   Justfile's `pins`). Each such set is one dependency here, updated everywhere in one pull
+//   request: Rust's toolchain and images, wasm-bindgen's crate and CLI, static-web-server,
+//   Playwright, TypeScript. The pins Renovate can't follow stay by hand: the threaded web
+//   build's nightly, and zig with its wheels' hashes (.devcontainer/Containerfile).
+// - A change to Cargo.lock or rust-toolchain.toml makes every report experiment stale unless
+//   it is recorded as a checked change (report/checked-changes.toml, with the quick
+//   experiments rerun as its evidence). So the crates' updates come in one pull request, the
+//   toolchain's in another, once a week.
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended'],
+  timezone: 'Europe/Oslo',
+  schedule: ['* 0-5 * * 1'],
+  semanticCommits: 'enabled',
+  customManagers: [
+    {
+      customType: 'regex',
+      // CI's is found already, as a tool of taiki-e/install-action.
+      description: "wasm-bindgen's CLI, which must be the crate's version exactly",
+      managerFilePatterns: ['/(^|/)Containerfile$/'],
+      matchStrings: ['ARG WASM_BINDGEN_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'wasm-bindgen-cli',
+      datasourceTemplate: 'crate',
+      versioningTemplate: 'semver', // exact: Cargo's versioning reads 1.2.3 as ^1.2.3
+    },
+    {
+      customType: 'regex',
+      description: 'static-web-server in `just serve`, the same as web/Containerfile serves with',
+      managerFilePatterns: ['/^Justfile$/'],
+      matchStrings: ['ghcr\\.io/static-web-server/static-web-server:(?<currentValue>[0-9][0-9.]*)'],
+      depNameTemplate: 'ghcr.io/static-web-server/static-web-server',
+      datasourceTemplate: 'docker',
+    },
+    {
+      customType: 'regex',
+      description: 'Playwright, installed globally in CI and where the docs say',
+      managerFilePatterns: [
+        '/^\\.github/workflows/ci\\.yaml$/',
+        '/^Justfile$/',
+        '/^README\\.md$/',
+        '/^web/e2e/lib\\.mjs$/',
+        '/^\\.claude/skills/web-app/SKILL\\.md$/',
+      ],
+      matchStrings: ['playwright@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)'],
+      depNameTemplate: 'playwright',
+      datasourceTemplate: 'npm',
+    },
+    {
+      customType: 'regex',
+      description: "TypeScript's compiler, for `just web-check`",
+      managerFilePatterns: [
+        '/^\\.github/workflows/ci\\.yaml$/',
+        '/^Justfile$/',
+        '/^README\\.md$/',
+        '/^\\.claude/skills/web-app/SKILL\\.md$/',
+      ],
+      matchStrings: ['typescript@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)'],
+      depNameTemplate: 'typescript',
+      datasourceTemplate: 'npm',
+    },
+    {
+      customType: 'regex',
+      description: "wasm-opt, from npm's binaryen, in CI",
+      managerFilePatterns: ['/^\\.github/workflows/ci\\.yaml$/'],
+      matchStrings: ['binaryen@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)'],
+      depNameTemplate: 'binaryen',
+      datasourceTemplate: 'npm',
+    },
+    {
+      customType: 'regex',
+      description: 'just in CI',
+      managerFilePatterns: ['/^\\.github/workflows/ci\\.yaml$/'],
+      matchStrings: ['JUST_VERSION: (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)'],
+      depNameTemplate: 'just',
+      datasourceTemplate: 'crate',
+      versioningTemplate: 'semver', // exact: Cargo's versioning reads 1.2.3 as ^1.2.3
+    },
+    {
+      customType: 'regex',
+      description: 'cargo-zigbuild in the dev container, for `just mac`',
+      managerFilePatterns: ['/^\\.devcontainer/Containerfile$/'],
+      matchStrings: ['ARG CARGO_ZIGBUILD_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'cargo-zigbuild',
+      datasourceTemplate: 'crate',
+      versioningTemplate: 'semver', // exact: Cargo's versioning reads 1.2.3 as ^1.2.3
+    },
+  ],
+  packageRules: [
+    {
+      description: 'Conventional commits as the repository writes them: a dependency is `build`',
+      matchPackageNames: ['*'],
+      semanticCommitType: 'build',
+      semanticCommitScope: 'deps',
+    },
+    {
+      description: "The crates' minor and patch updates together: one checked change for the report",
+      matchManagers: ['cargo'],
+      matchPackageNames: ['!tiny_http'],
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'Rust crates',
+    },
+    {
+      description: 'The toolchain and the images built on it, pinned alike (`just lint`)',
+      matchDepNames: ['rust', 'docker.io/library/rust'],
+      groupName: 'Rust',
+    },
+    {
+      description: "wasm-bindgen's crate and CLI, the same version exactly (`just lint`)",
+      matchPackageNames: ['wasm-bindgen', 'wasm-bindgen-cli'],
+      groupName: 'wasm-bindgen',
+    },
+    {
+      description: 'static-web-server in web/Containerfile and `just serve`, alike (`just lint`)',
+      matchPackageNames: ['ghcr.io/static-web-server/static-web-server'],
+      groupName: 'static-web-server',
+    },
+    {
+      description: 'tiny_http comes from vendor/ with a fix of ours: a new release is vendored by hand',
+      matchPackageNames: ['tiny_http'],
+      dependencyDashboardApproval: true,
+      prBodyNotes: [
+        'tiny_http is vendored with a fix (vendor/tiny_http/VENDORED.md), and `just lint` fails while Cargo.lock takes it from crates.io. Vendor the new release with the fix carried over instead of merging this.',
+      ],
+    },
+  ],
+}

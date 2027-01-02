@@ -4,6 +4,28 @@ Decisions and lessons the code doesn't show, newest first, moved here from AGENT
 2026-12-27 as they stood. A note is cited by its title, in this file or another
 (`grep -rn '\*\*<title>' docs/notes` finds it). Add a note where its area's are, newest first.
 
+- **tiny_http 0.12.4, with one fix** (2027-01-02, with Renovate's first updates;
+  `vendor/tiny_http/VENDORED.md`). Upstream released 0.12.1 to 0.12.4 from 2026-12-28, the
+  first releases since 0.12.0, and they hold the three fixes this directory carried (the
+  pool's lost wake-up, a body declared huge read through a small buffer, a body in chunks
+  left unread read out) and the fixes for both CVEs of 2026-07-28, which "Remote runs"
+  below judged unfit in a fork's version. Upstream's body in chunks is read out only to
+  256 KiB; past that the connection closes after the answer, so that a client can't hold a
+  thread. Against the server's tests, 0.12.4 as published failed two of 39:
+  `a_body_in_chunks_and_never_read_resets_nothing` (its client, refused first, then sends
+  16 MiB: a broken pipe after 5 chunks of 64 KiB, the reset the old fix was for) and
+  `an_upload_says_how_long_it_is` (a `Content-Length: some` answered 400 by tiny_http,
+  where `serve` answered 411). So 0.12.4 is vendored with the limit lifted, one line, and
+  the test now expects the 400: tiny_http refuses a length that isn't one before `serve`
+  sees the request, as RFC 9112, 6.3 has a server do. `a_request_framed_two_ways_is_answered_once`
+  holds CVE-2026-66752's fix: a request whose body's end two readers could put in different
+  places (a `Transfer-Encoding` beside a `Content-Length`, one not ending in `chunked`, two
+  lengths that differ) and a header with a bare LF each get one 400 and a closed
+  connection, where 0.12.0 answered the smuggled request too. So a proxy in front of `serve`
+  no longer needs tiny_http's framing made strict first; it still needs the authentication
+  any wider exposure does. Renovate waits for approval on tiny_http's releases
+  (`renovate.json5`), since it would take them from crates.io, which `just lint` refuses.
+
 - **The solver image's page has Marmousi2's examples** (M6 B2, 2026-12-10; the
   `remote-runs` skill). The root `Containerfile` has web/Containerfile's `marmousi2` stage,
   instruction for instruction, and its `page` stage copies the model files in before

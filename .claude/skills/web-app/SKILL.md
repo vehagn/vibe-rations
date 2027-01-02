@@ -250,8 +250,8 @@ it overrides `?example=`).
 
 ## Testing
 
-Most of that list is automated, against the built page, where Node 22 and Playwright are
-installed: CI, a cloud container, or a host where you choose to install them; not the dev
+Most of that list is automated, against the built page, where Node 22 or later and Playwright
+are installed: CI, a cloud container, or a host where you choose to install them; not the dev
 container, which has no Node (`docs/notes/page.md`, "The page's tests"):
 
 ```bash

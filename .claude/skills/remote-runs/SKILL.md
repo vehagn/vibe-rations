@@ -74,11 +74,11 @@ fail the same way; a real browser doesn't.
   served from elsewhere can't drive one. `tests/remote.rs`'s
   `requests_for_other_names_or_from_other_sites_are_refused` and
   `names_allowed_by_hand_are_answered` hold it; a raw request with a made-up Host there
-  needs `Host: localhost`. Anything wider needs auth first, and an
-  HTTP proxy in front (for that auth, say) needs tiny_http's request framing made strict
-  before it: tiny_http 0.12 reads any `Transfer-Encoding` as chunked (CVE-2026-66752), so a
-  proxy that frames by `Content-Length` lets a request be smuggled past it
-  (`vendor/tiny_http/VENDORED.md`, "Not carried over").
+  needs `Host: localhost`. Anything wider needs auth first. tiny_http frames a request one
+  way only since 0.12.2 (CVE-2026-66752: an ambiguous `Transfer-Encoding` or `Content-Length`
+  is answered 400 and the connection closed; `a_request_framed_two_ways_is_answered_once`),
+  so an HTTP proxy in front, for that auth, can't have a request smuggled past it
+  (`vendor/tiny_http/VENDORED.md`).
 - **The image's page is the hosted page** (`Containerfile`): its `marmousi2` and `page`
   stages are web/Containerfile's `marmousi2` and `build`, instruction for instruction, so
   BuildKit makes the same graph of them (the same cache keys: on one machine the second
@@ -133,23 +133,24 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http is vendored, with three fixes** (`vendor/tiny_http`, its VENDORED.md;
-  `docs/notes/server.md`, "Remote runs"). Upstream's pool counted a thread woken but not yet
-  run as idle, so a page load's burst of new connections could leave a file waiting until
-  another connection closed, on idle cores too (a fresh server's first load stalled in 8 of
-  40, and in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted
-  idle than connections are queued. And upstream drained a body its handler left unread into one
-  buffer as long as the client declared, so one request declaring 2^62 bytes aborted the
-  server; `EqualReader`'s `Drop` now reads it 4 KiB at a time. And upstream never read
-  out a body sent in chunks, so a request answered before its body was read (an upload
-  in chunks, refused with 411) had its connection reset under a client still sending, who
-  got a broken pipe in place of the reason, or its next request read from the middle of
-  the body; `ReadOut` in `request.rs` now reads such a body to its end as the request is
-  dropped. Keep the three: a newer
-  tiny_http, or another HTTP server, comes in only with them carried over or
+- **tiny_http is vendored, with one fix** (`vendor/tiny_http`, its VENDORED.md;
+  `docs/notes/server.md`, "tiny_http 0.12.4, with one fix"). 0.12.0's pool counted a thread
+  woken but not yet run as idle, so a page load's burst of new connections could leave a
+  file waiting until another connection closed, on idle cores too (a fresh server's first
+  load stalled in 8 of 40, and in 0 of 40 since). It drained a body its handler left unread
+  into one buffer as long as the client declared, so one request declaring 2^62 bytes
+  aborted the server. And it never read out a body sent in chunks, so a request answered
+  before its body was read (an upload in chunks, refused with 411) had its connection reset
+  under a client still sending, who got a broken pipe in place of the reason, or its next
+  request read from the middle of the body. This directory carried fixes for all three
+  until 0.12.1 to 0.12.4 (from 2026-12-28) brought them upstream, with both CVEs' fixes;
+  upstream reads a body in chunks out only to 256 KiB and then closes the connection, the
+  reset again, so the vendored copy reads it without a limit. Keep it: a newer tiny_http,
+  or another HTTP server, comes in only with it carried over or
   `a_burst_of_new_connections_is_answered_at_once`,
-  `a_body_declared_huge_and_never_read_aborts_nothing` and
-  `a_body_in_chunks_and_never_read_resets_nothing` passing without them, and `just lint`
+  `a_body_declared_huge_and_never_read_aborts_nothing`,
+  `a_body_in_chunks_and_never_read_resets_nothing` and
+  `a_request_framed_two_ways_is_answered_once` passing without it, and `just lint`
   fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that stops matching the
   version asked for is dropped with only a warning).
   `web/e2e/server.test.mjs` loads its pages on the server cold, as a visitor does; it

@@ -11,12 +11,19 @@
 
 [package]
 edition = "2018"
+rust-version = "1.60"
 name = "tiny_http"
-version = "0.12.0"
+version = "0.12.4"
 authors = [
     "pierre.krieger1708@gmail.com",
     "Corey Farwell <coreyf@rwell.org>",
 ]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 description = "Low level HTTP server library"
 documentation = "https://tiny-http.github.io/tiny-http/tiny_http/index.html"
 readme = "README.md"
@@ -31,6 +38,88 @@ repository = "https://github.com/tiny-http/tiny-http"
 [package.metadata.docs.rs]
 features = ["ssl-openssl"]
 
+[features]
+default = ["log"]
+rustls-pemfile = []
+ssl = ["ssl-openssl"]
+ssl-native-tls = [
+    "native-tls",
+    "zeroize",
+]
+ssl-openssl = [
+    "openssl",
+    "zeroize",
+]
+ssl-rustls = [
+    "rustls",
+    "rustls-pki-types",
+    "zeroize",
+]
+
+[lib]
+name = "tiny_http"
+path = "src/lib.rs"
+
+[[example]]
+name = "hello-world"
+path = "examples/hello-world.rs"
+
+[[example]]
+name = "php-cgi"
+path = "examples/php-cgi.rs"
+
+[[example]]
+name = "readme-example"
+path = "examples/readme-example.rs"
+
+[[example]]
+name = "serve-root"
+path = "examples/serve-root.rs"
+
+[[example]]
+name = "ssl"
+path = "examples/ssl.rs"
+
+[[example]]
+name = "websockets"
+path = "examples/websockets.rs"
+
+[[test]]
+name = "input-tests"
+path = "tests/input-tests.rs"
+
+[[test]]
+name = "network"
+path = "tests/network.rs"
+
+[[test]]
+name = "non-chunked-buffering"
+path = "tests/non-chunked-buffering.rs"
+
+[[test]]
+name = "promptness"
+path = "tests/promptness.rs"
+
+[[test]]
+name = "simple-test"
+path = "tests/simple-test.rs"
+
+[[test]]
+name = "tls-handshake"
+path = "tests/tls-handshake.rs"
+
+[[test]]
+name = "unblock-test"
+path = "tests/unblock-test.rs"
+
+[[test]]
+name = "unix-test"
+path = "tests/unix-test.rs"
+
+[[bench]]
+name = "bench"
+path = "benches/bench.rs"
+
 [dependencies.ascii]
 version = "1.0"
 
@@ -42,44 +131,47 @@ version = "1.0.2"
 
 [dependencies.log]
 version = "0.4.4"
+optional = true
+
+[dependencies.native-tls]
+version = "0.2"
+optional = true
 
 [dependencies.openssl]
 version = "0.10"
 optional = true
 
 [dependencies.rustls]
-version = "0.20"
+version = "0.23"
+features = [
+    "ring",
+    "logging",
+    "std",
+    "tls12",
+]
 optional = true
+default-features = false
 
-[dependencies.rustls-pemfile]
-version = "0.2.1"
+[dependencies.rustls-pki-types]
+version = "1.10.1"
+features = ["std"]
 optional = true
 
 [dependencies.zeroize]
 version = "1"
 optional = true
 
+[dev-dependencies.base64]
+version = "0.22"
+
 [dev-dependencies.fdlimit]
 version = "0.1"
 
-[dev-dependencies.rustc-serialize]
-version = "0.3"
+[dev-dependencies.serde_json]
+version = "1"
 
 [dev-dependencies.sha1]
-version = "0.6.0"
-
-[features]
-default = []
-ssl = ["ssl-openssl"]
-ssl-openssl = [
-    "openssl",
-    "zeroize",
-]
-ssl-rustls = [
-    "rustls",
-    "rustls-pemfile",
-    "zeroize",
-]
+version = "0.10.0"
 
 # Added by vibe-rations (VENDORED.md): cargo silences a registry crate's warnings but not a
 # path's, and every build would print this one's two.

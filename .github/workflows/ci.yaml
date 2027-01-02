@@ -19,9 +19,9 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -32,14 +32,14 @@ jobs:
 
   # Whether a change can affect the web page: the web job runs only then.
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       pull-requests: read
     outputs:
       web: ${{ steps.filter.outputs.web }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: filter
         uses: dorny/paths-filter@v4
         with:
@@ -60,14 +60,14 @@ jobs:
   web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # A few minutes when it works; a hung browser or page shouldn't hold the runner for hours.
     timeout-minutes: 30
     env:
       # The threaded build's nightly, which web/build.sh reads; `just lint` checks the pins agree.
       WASM_THREADS_TOOLCHAIN: nightly-2026-11-18
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install the Rust toolchains, rust-toolchain.toml's and the nightly for threads
         run: |
           rustup toolchain install
@@ -76,11 +76,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: just@${{ env.JUST_VERSION }},wasm-bindgen@0.2.130
-      - uses: actions/setup-node@v5
+          tool: just@${{ env.JUST_VERSION }},wasm-bindgen@0.2.132
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      # wasm-opt from npm's binaryen: Ubuntu's (108) breaks wasm-bindgen's externref table. The
+          node-version: 26
+      # wasm-opt from npm's binaryen: Ubuntu 24.04's (108) broke wasm-bindgen's externref table. The
       # images take Debian trixie's (120) from apt instead; a page optimised by 120 passed
       # `just web-e2e` too (2026-11-28), so this run speaks for theirs.
       - name: Install wasm-opt, TypeScript's compiler, and Playwright with Chromium
@@ -101,7 +101,7 @@ jobs:
       - run: cargo build --release --locked --bin vibe-rations
       - run: just web-e2e
       - if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: web
           path: |

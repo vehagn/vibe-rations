@@ -27,7 +27,7 @@ concurrency:
 jobs:
   image:
     name: image (${{ matrix.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -44,7 +44,7 @@ jobs:
             file: Containerfile
             image: vibe-rations
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # A tag made by hand may name another version than the crates', and the images would
       # be published under one version while saying they are another.
       - name: Check the crates' version is the tag's
@@ -55,15 +55,15 @@ jobs:
             [[ "v$version" == "$GITHUB_REF_NAME" ]] \
               || { echo "$file has $version, the tag is $GITHUB_REF_NAME" >&2; exit 1; }
           done
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           # `latest` follows main, as in Innby, not the newest release: a release tag would
@@ -80,7 +80,7 @@ jobs:
       # Marmousi2's 467 MB download, which both images make their page's examples from, is
       # fetched again only when its checksums change or the cache drops it (each image's
       # scope keeps its own).
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.file }}
@@ -96,11 +96,11 @@ jobs:
   release:
     needs: image
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The checkout has the tag's commit, not the tag itself, whose message is the notes.
       - name: Fetch the tag
         run: git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"

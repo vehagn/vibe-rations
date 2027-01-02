@@ -52,12 +52,12 @@ pub struct TestRequest {
 
 impl From<TestRequest> for Request {
     fn from(mut mock: TestRequest) -> Request {
-        // if the user didn't set the Content-Length header, then set it for them
-        // otherwise, leave it alone (it may be under test)
+        // if the user didn't set the Content-Length or Transfer-Encoding header, then set
+        // Content-Length for them, otherwise, leave it alone (it may be under test)
         if !mock
             .headers
             .iter_mut()
-            .any(|h| h.field.equiv("Content-Length"))
+            .any(|h| h.field.equiv("Content-Length") || h.field.equiv("Transfer-Encoding"))
         {
             mock.headers.push(Header {
                 field: HeaderField::from_str("Content-Length").unwrap(),
@@ -73,6 +73,7 @@ impl From<TestRequest> for Request {
             Some(mock.remote_addr),
             mock.body.as_bytes(),
             std::io::sink(),
+            Default::default(),
         )
         .unwrap()
     }

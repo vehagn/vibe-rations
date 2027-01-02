@@ -17,7 +17,7 @@
 # the same files the same way; keep the two alike. The 467 MB download is a layer of its
 # own that only the checksums change, so a build cache keeps it; a download that fails, or
 # doesn't match them, fails the build, so no page is built without the examples.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS marmousi2
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-trixie AS marmousi2
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /src
 COPY examples/marmousi2/fetch.sh examples/marmousi2/marmousi2.sha256 examples/marmousi2/
@@ -26,10 +26,10 @@ COPY . .
 RUN examples/marmousi2/convert.sh
 
 # The web page, as in web/Containerfile, with the Marmousi2 examples.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS page
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-trixie AS page
 
 # Must match the wasm-bindgen crate version in web/Cargo.toml exactly.
-ARG WASM_BINDGEN_VERSION=0.2.130
+ARG WASM_BINDGEN_VERSION=0.2.132
 # WASM_THREADS_TOOLCHAIN in web/build.sh must name the same one.
 ARG WASM_THREADS_TOOLCHAIN=nightly-2026-11-18
 
@@ -48,7 +48,7 @@ COPY --from=marmousi2 /src/examples/marmousi2/ examples/marmousi2/
 RUN WASM_THREADS_TOOLCHAIN="${WASM_THREADS_TOOLCHAIN}" web/build.sh
 
 # The solver, for the platform the image is for.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS solver
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-trixie AS solver
 
 ARG BUILDARCH
 ARG TARGETARCH
